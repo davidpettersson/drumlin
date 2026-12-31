@@ -9,6 +9,8 @@ use super::parse::parse;
 use super::render::all_labels;
 use super::routing::grown;
 use crate::core::geometry::{Point, Rect};
+use crate::core::router::Router;
+use crate::diagrams::quality::Setup;
 use std::fs;
 use std::path::Path;
 
@@ -37,7 +39,7 @@ fn labels_are_clear_of_each_other_states_and_lines() {
     let all = cases();
     assert!(!all.is_empty());
     for (name, source) in all {
-        let (d, drawn) = super::drawing(&source, None).unwrap();
+        let (d, drawn) = super::drawing(&source, Setup::default()).unwrap();
         let (g, r) = (&drawn.geometry, &drawn.routes);
         assert!(r.failed.is_empty(), "{name}: routing failed for {:?}", r.failed);
         let labels = all_labels(&d, g, r, &drawn.placed);
@@ -67,7 +69,7 @@ fn labels_are_clear_of_each_other_states_and_lines() {
 fn nested_vertices_lie_inside_their_parents() {
     for (name, source) in cases() {
         let d = parse(&source).unwrap();
-        let g = super::routing::arranged(&d);
+        let g = super::routing::arranged(&d, &Router::default());
         for n in 1..d.nodes.len() {
             let Some(p) = d.nodes[n].parent.filter(|&p| p != 0 && !d.nodes[n].kind.is_connection_point()) else { continue };
             let (r, o) = (g.rects[n], g.rects[p]);
@@ -80,7 +82,7 @@ fn nested_vertices_lie_inside_their_parents() {
 fn siblings_do_not_overlap() {
     for (name, source) in cases() {
         let d = parse(&source).unwrap();
-        let g = super::routing::arranged(&d);
+        let g = super::routing::arranged(&d, &Router::default());
         for a in 1..d.nodes.len() {
             for b in a + 1..d.nodes.len() {
                 if d.nodes[a].parent == d.nodes[b].parent
@@ -98,7 +100,7 @@ fn siblings_do_not_overlap() {
 fn the_initial_pseudostate_is_first_in_its_rank_order() {
     for (name, source) in cases() {
         let d = parse(&source).unwrap();
-        let g = super::routing::arranged(&d);
+        let g = super::routing::arranged(&d, &Router::default());
         for n in 1..d.nodes.len() {
             if d.nodes[n].kind != Kind::Initial {
                 continue;
@@ -121,22 +123,23 @@ fn the_initial_pseudostate_is_first_in_its_rank_order() {
 /// settling, to find the stage that changed a line.
 #[test]
 fn debug_stages() {
+    let router = Router::default();
     let Ok(name) = std::env::var("DRUMLIN_STAGES") else { return };
     let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/state").join(format!("{name}.uml"))).unwrap();
     let d = parse(&source).unwrap();
-    let g = super::routing::arranged(&d);
-    let r = super::routing::route(&d, &g);
+    let g = super::routing::arranged(&d, &router);
+    let r = super::routing::route(&d, &router, &g);
     println!("plain {:?}", crate::core::metrics::measure(&r.edges));
     for (i, e) in r.edges.iter().enumerate() {
         println!("  {i}: {e:?}");
     }
-    let g2 = grown(&d, g);
-    let r2 = super::routing::route(&d, &g2);
+    let g2 = grown(&d, &router, g);
+    let r2 = super::routing::route(&d, &router, &g2);
     println!("grown {:?}", crate::core::metrics::measure(&r2.edges));
     for (i, e) in r2.edges.iter().enumerate() {
         println!("  {i}: {e:?}");
     }
-    let s = settle(&d, g2);
+    let s = settle(&d, &router, g2);
     println!("settled {:?}", crate::core::metrics::measure(&s.routes.edges));
 }
 
@@ -145,7 +148,7 @@ fn debug_stages() {
 #[test]
 fn an_entry_point_continues_its_chain() {
     let source = "diagram state\n[*] --> Idle\nIdle --> again : retry\nstate Login {\n  entrypoint again\n  exitpoint aborted\n  again --> Prompt\n  Prompt --> aborted : [locked out]\n}\naborted --> Idle\n";
-    let (d, drawn) = super::drawing(source, None).unwrap();
+    let (d, drawn) = super::drawing(source, Setup::default()).unwrap();
     let id = |name: &str| d.nodes.iter().position(|n| n.name == name).unwrap();
     let (again, prompt, login) = (id("again"), id("Prompt"), id("Login"));
     let line = d.edges.iter().position(|e| e.from == again && e.to == prompt).unwrap();
@@ -162,7 +165,7 @@ fn an_entry_point_continues_its_chain() {
 fn a_return_line_runs_round_the_outside() {
     let source =
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/state/gallery-usb.uml")).unwrap();
-    let (d, drawn) = super::drawing(&source, None).unwrap();
+    let (d, drawn) = super::drawing(&source, Setup::default()).unwrap();
     let id = |name: &str| d.nodes.iter().position(|n| n.name == name).unwrap();
     let (configured, default) = (id("Configured"), id("Default"));
     let line = d.edges.iter().position(|e| e.from == configured && e.to == default).unwrap();
@@ -190,7 +193,7 @@ fn the_spine_keeps_one_line_through_points_and_bars() {
         ("element-entry-and-exit-points", vec!["Idle", "again", "Prompt", "aborted"]),
         ("element-pseudostates", vec!["Ready", "c", "Done"]),
     ] {
-        let (d, drawn) = super::drawing(&golden(name), None).unwrap();
+        let (d, drawn) = super::drawing(&golden(name), Setup::default()).unwrap();
         let centre = |n: usize| drawn.geometry.rects[n].center().0;
         let mut columns: Vec<f64> =
             chain.iter().map(|&c| centre(d.nodes.iter().position(|n| n.name == c).unwrap_or_else(|| panic!("{name}: no {c}")))).collect();

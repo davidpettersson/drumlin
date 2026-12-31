@@ -6,7 +6,7 @@
 use super::geometry::{snap_up, Point, Rect};
 use super::style::{Role, Style};
 use super::svg::{self, n, Anchor, Mark, TextStyle};
-use super::text::{width, wrap, Weight, SMALL};
+use super::text::{Face, Weight, SMALL};
 
 pub const NOTE_WRAP: f64 = 168.0;
 const NOTE_LINE: f64 = 15.0;
@@ -82,8 +82,8 @@ pub fn folder(r: Rect, tab_width: f64, tab_height: f64, class: &str) -> Vec<Mark
 }
 
 /// The size of the note drawn by `note` for this text.
-pub fn note_size(content: &str) -> (f64, f64) {
-    note_size_wrapped(content, NOTE_WRAP)
+pub fn note_size(face: Face, content: &str) -> (f64, f64) {
+    note_size_wrapped(face, content, NOTE_WRAP)
 }
 
 /// A sheet with a folded corner holding wrapped, vertically centred text.
@@ -93,9 +93,10 @@ pub fn note(r: Rect, content: &str, style: Style) -> Vec<Mark> {
 
 /// A folded sheet whose text wraps at `wrap_at`, for notes wider than the default.
 pub fn note_wrapped(r: Rect, content: &str, wrap_at: f64, style: Style) -> Vec<Mark> {
+    let face = style.face();
     let fold = 10.0;
     let (x, y, right, bottom) = (r.x, r.y, r.right(), r.bottom());
-    let lines = wrap(content, SMALL, wrap_at);
+    let lines = face.wrap(content, SMALL, wrap_at);
     let start = r.y + (r.h - lines.len() as f64 * NOTE_LINE) / 2.0 + 11.0;
     let outline = [
         svg::bound(vec![(x, y), (right, bottom)]),
@@ -123,7 +124,7 @@ pub fn note_wrapped(r: Rect, content: &str, wrap_at: f64, style: Style) -> Vec<M
     let text = lines
         .iter()
         .enumerate()
-        .map(|(index, line)| svg::text(r.x + 12.0, start + index as f64 * NOTE_LINE, line, TextStyle::Aside, Anchor::Start));
+        .map(|(index, line)| svg::text(face, r.x + 12.0, start + index as f64 * NOTE_LINE, line, TextStyle::Aside, Anchor::Start));
     outline.into_iter().chain(text).collect()
 }
 
@@ -139,8 +140,8 @@ pub fn filled_triangle(points: &[Point], class: &str) -> Vec<Mark> {
 }
 
 /// The size of a note whose text wraps at `wrap_at`.
-pub fn note_size_wrapped(content: &str, wrap_at: f64) -> (f64, f64) {
-    let lines = wrap(content, SMALL, wrap_at);
-    let max = lines.iter().map(|line| width(line, SMALL, Weight::Regular)).fold(0.0, f64::max);
+pub fn note_size_wrapped(face: Face, content: &str, wrap_at: f64) -> (f64, f64) {
+    let lines = face.wrap(content, SMALL, wrap_at);
+    let max = lines.iter().map(|line| face.width(line, SMALL, Weight::Regular)).fold(0.0, f64::max);
     (snap_up(max + 32.0, 16.0), snap_up(lines.len() as f64 * NOTE_LINE + 16.0, 16.0))
 }

@@ -12,7 +12,7 @@ use crate::core::labels::Placer;
 use crate::core::layered::LabelSpot;
 use crate::core::style::{Extra, Role, Style};
 use crate::core::svg::{bound, circle, document, draw_with, path, rect, text, Anchor, Mark, TextStyle};
-use crate::core::text::small_width;
+use crate::core::text::Face;
 
 /// A state's outline: a rectangle with rounded corners (14.2.4).
 fn rounded_box(r: Rect, role: Role, style: Style) -> Mark {
@@ -36,24 +36,24 @@ fn activity_room(node: &Node) -> f64 {
     }
 }
 
-fn name_marks(node: &Node, r: Rect, (middle, anchor): (f64, Anchor)) -> Vec<Mark> {
+fn name_marks(face: Face, node: &Node, r: Rect, (middle, anchor): (f64, Anchor)) -> Vec<Mark> {
     let row = if node.activities.is_empty() && node.children.is_empty() { r.h } else { header_height(node) - activity_room(node) };
     let baseline = r.y + row / 2.0 + 4.5 - if keyword(node).is_some() { 6.0 } else { 0.0 };
     match keyword(node) {
         Some(k) => vec![
-            text(middle, baseline, &k, TextStyle::Stereotype, anchor),
-            text(middle, baseline + 16.0, &node.name, TextStyle::Name, anchor),
+            text(face, middle, baseline, &k, TextStyle::Stereotype, anchor),
+            text(face, middle, baseline + 16.0, &node.name, TextStyle::Name, anchor),
         ],
-        None => vec![text(middle, baseline, &node.name, TextStyle::Name, anchor)],
+        None => vec![text(face, middle, baseline, &node.name, TextStyle::Name, anchor)],
     }
 }
 
-fn activity_marks(node: &Node, r: Rect) -> Vec<Mark> {
+fn activity_marks(face: Face, node: &Node, r: Rect) -> Vec<Mark> {
     let start = r.y + header_height(node) - node.activities.len() as f64 * ACTIVITY_LINE - 8.0;
     node.activities
         .iter()
         .enumerate()
-        .map(|(i, line)| text(r.x + 12.0, start + 12.0 + i as f64 * ACTIVITY_LINE, line, TextStyle::Small, Anchor::Start))
+        .map(|(i, line)| text(face, r.x + 12.0, start + 12.0 + i as f64 * ACTIVITY_LINE, line, TextStyle::Small, Anchor::Start))
         .collect()
 }
 
@@ -62,6 +62,7 @@ fn separator(r: Rect, y: f64, style: Style) -> Mark {
 }
 
 fn state_marks(d: &Diagram, g: &Geometry, n: usize, r: Rect) -> Vec<Mark> {
+    let face = d.style.face();
     let node = &d.nodes[n];
     let regions = d.regions(n);
     let decomposed = node.children.iter().any(|&c| !d.nodes[c].kind.is_connection_point());
@@ -91,8 +92,15 @@ fn state_marks(d: &Diagram, g: &Geometry, n: usize, r: Rect) -> Vec<Mark> {
         })
         .collect();
     let outline = if decomposed { Role::Container } else { Role::Box };
-    [vec![rounded_box(r, outline, style)], name_marks(node, r, name_place(d, &g.rects, n)), activity_marks(node, r), name_rule, body, tiles]
-        .concat()
+    [
+        vec![rounded_box(r, outline, style)],
+        name_marks(face, node, r, name_place(d, &g.rects, n)),
+        activity_marks(face, node, r),
+        name_rule,
+        body,
+        tiles,
+    ]
+    .concat()
 }
 
 fn connection_point_marks(node: &Node, r: Rect, direction: Direction, parent: Rect, style: Style) -> Vec<Mark> {
@@ -106,7 +114,7 @@ fn connection_point_marks(node: &Node, r: Rect, direction: Direction, parent: Re
     [
         vec![bound(vec![(r.x, r.y), (r.right(), r.bottom())]), circle(c, radius, style.class(Role::Box))],
         cross,
-        vec![text(x, y, &node.name, TextStyle::Aside, anchor)],
+        vec![text(style.face(), x, y, &node.name, TextStyle::Aside, anchor)],
     ]
     .concat()
 }
@@ -121,7 +129,7 @@ fn symbol_marks(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
         Kind::Final => vec![extent, circle(c, r.w / 2.0 - 1.0, outline), circle(c, r.w / 2.0 - 5.5, solid)],
         Kind::Shallow | Kind::Deep => {
             let label = if node.kind == Kind::Deep { "H*" } else { "H" };
-            vec![extent, circle(c, r.w / 2.0 - 1.0, outline), text(c.0, c.1 + 4.5, label, TextStyle::Name, Anchor::Middle)]
+            vec![extent, circle(c, r.w / 2.0 - 1.0, outline), text(style.face(), c.0, c.1 + 4.5, label, TextStyle::Name, Anchor::Middle)]
         }
         Kind::Choice => vec![extent, diamond(r, outline)],
         Kind::Terminate => vec![
@@ -145,7 +153,7 @@ fn draw_node(d: &Diagram, g: &Geometry, n: usize) -> Vec<Mark> {
             if node.name.is_empty() {
                 Vec::new()
             } else {
-                vec![text(r.x + 4.0, r.y + 14.0, &node.name, TextStyle::Aside, Anchor::Start)]
+                vec![text(d.style.face(), r.x + 4.0, r.y + 14.0, &node.name, TextStyle::Aside, Anchor::Start)]
             }
         }
         Kind::EntryPoint | Kind::ExitPoint => Vec::new(),
@@ -181,7 +189,7 @@ fn loop_marks(g: &Geometry, style: Style) -> Vec<Mark> {
 }
 
 /// Lines of a label stacked inside its box, using `anchor` for their alignment.
-pub fn label_marks(label: &PlacedLabel) -> Vec<Mark> {
+pub fn label_marks(face: Face, label: &PlacedLabel) -> Vec<Mark> {
     let x = match label.anchor {
         Anchor::Start => label.rect.x,
         Anchor::Middle => label.rect.x + label.rect.w / 2.0,
@@ -191,7 +199,7 @@ pub fn label_marks(label: &PlacedLabel) -> Vec<Mark> {
         .lines
         .iter()
         .enumerate()
-        .map(|(i, line)| text(x, label.rect.y + 10.5 + i as f64 * LABEL_LINE, line, TextStyle::Small, label.anchor))
+        .map(|(i, line)| text(face, x, label.rect.y + 10.5 + i as f64 * LABEL_LINE, line, TextStyle::Small, label.anchor))
         .collect()
 }
 
@@ -202,7 +210,7 @@ fn reserved_labels(d: &Diagram, g: &Geometry) -> Vec<PlacedLabel> {
         .enumerate()
         .filter_map(|(e, edge)| {
             let spot: &LabelSpot = g.labels[e].as_ref()?;
-            let lines = label_lines(edge);
+            let lines = label_lines(d.style.face(), edge);
             let anchor = if d.direction == Direction::Right {
                 Anchor::Middle
             } else if spot.rect.x > spot.anchor.0 {
@@ -240,8 +248,9 @@ fn occupancy(d: &Diagram, g: &Geometry, r: &Routes, placed: &[PlacedLabel]) -> P
 /// A label with no reserved room, such as on a local transition, goes where it
 /// collides least.
 fn fallback_label(placer: Placer, d: &Diagram, r: &Routes, e: usize) -> (Placer, PlacedLabel) {
+    let face = d.style.face();
     let text_line = d.edges[e].label.as_ref().map_or_else(String::new, |label| label.text());
-    let w = small_width(&text_line) + 4.0;
+    let w = face.small_width(&text_line) + 4.0;
     let (placer, at) = placer.place_around(&r.edges[e], w);
     let left = match at.anchor {
         Anchor::Start => at.x,
@@ -249,7 +258,7 @@ fn fallback_label(placer: Placer, d: &Diagram, r: &Routes, e: usize) -> (Placer,
         Anchor::End => at.x - w,
     };
     let lines = vec![text_line];
-    let size = label_size(&lines);
+    let size = label_size(face, &lines);
     (placer, PlacedLabel { edge: e, lines, rect: Rect { x: left, y: at.y - 10.5, w: size.w, h: size.h }, anchor: Anchor::Start })
 }
 
@@ -276,6 +285,6 @@ pub fn render(d: &Diagram, g: &Geometry, r: &Routes, freed: &[PlacedLabel]) -> S
     let (_, lines) = draw_with((), d.edges.iter().zip(&r.edges), |(), (edge, points)| ((), draw_edge(edge, points, d.style)));
     let loops = loop_marks(g, d.style);
     let points = connection_points(d, g);
-    let labels: Vec<Mark> = all_labels(d, g, r, freed).iter().flat_map(label_marks).collect();
+    let labels: Vec<Mark> = all_labels(d, g, r, freed).iter().flat_map(|label| label_marks(d.style.face(), label)).collect();
     document(d.style, &[nodes, lines, loops, points, labels].concat(), d.title.as_deref(), &[Extra::Solid])
 }

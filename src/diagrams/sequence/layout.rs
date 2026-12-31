@@ -15,7 +15,7 @@ use super::steps::steps;
 use crate::core::geometry::{snap_up, Point, Rect, GRID};
 pub(super) use crate::core::svg::TextBlock;
 use crate::core::svg::{Anchor, TextStyle};
-use crate::core::text::{keyword_width, width, wrap, Weight, SMALL};
+use crate::core::text::{Face, Weight, SMALL};
 
 pub const LINE: f64 = 15.0;
 pub(super) const BAR_HALF: f64 = 6.0;
@@ -32,24 +32,24 @@ pub const TAB_HEIGHT: f64 = 22.0;
 pub const REF_TAB_HEIGHT: f64 = 20.0;
 pub const TAB_SLANT: f64 = 8.0;
 
-pub(super) fn label_width(s: &str) -> f64 {
-    width(s, SMALL, Weight::Regular)
+pub(super) fn label_width(face: Face, s: &str) -> f64 {
+    face.width(s, SMALL, Weight::Regular)
 }
 
-pub(super) fn wrapped(s: &str, max: f64) -> Vec<String> {
-    wrap(s, SMALL, max)
+pub(super) fn wrapped(face: Face, s: &str, max: f64) -> Vec<String> {
+    face.wrap(s, SMALL, max)
 }
 
-pub(super) fn widest(lines: &[String]) -> f64 {
-    lines.iter().map(|l| label_width(l)).fold(0.0, f64::max)
+pub(super) fn widest(face: Face, lines: &[String]) -> f64 {
+    lines.iter().map(|l| label_width(face, l)).fold(0.0, f64::max)
 }
 
 pub(super) fn operator_text(operator: Operator, bounds: &Option<String>) -> String {
     format!("{}{}", operator.keyword(), bounds.as_deref().unwrap_or(""))
 }
 
-pub fn tab_width(text: &str, height: f64) -> f64 {
-    snap_up(keyword_width(text) + 22.0 + height * 0.25, GRID)
+pub fn tab_width(face: Face, text: &str, height: f64) -> f64 {
+    snap_up(face.keyword_width(text) + 22.0 + height * 0.25, GRID)
 }
 
 impl TextBlock {
@@ -142,10 +142,11 @@ pub struct Layout {
 }
 
 pub fn layout(diagram: &Diagram) -> Layout {
+    let face = diagram.style.face();
     let steps = steps(diagram);
-    let head_w: Vec<f64> = diagram.participants.iter().map(head_width).collect();
-    let Columns { xs, reach } = columns(&steps, &head_w);
-    rows(&Grid { participants: &diagram.participants, xs, head_h: head_height(diagram), head_w, reach }, &steps)
+    let head_w: Vec<f64> = diagram.participants.iter().map(|p| head_width(face, p)).collect();
+    let Columns { xs, reach } = columns(face, &steps, &head_w);
+    rows(&Grid { face, participants: &diagram.participants, xs, head_h: head_height(diagram), head_w, reach }, &steps)
 }
 
 #[cfg(test)]

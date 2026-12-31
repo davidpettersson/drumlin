@@ -7,6 +7,7 @@
 use super::super::heads::name_lines;
 use super::super::parse::parse;
 use super::*;
+use crate::core::text::Face;
 
 fn sample(body: &str) -> Layout {
     layout(&parse(&format!("diagram sequence\nparticipant A as a\nparticipant B as b\nparticipant C as c\n{body}")).unwrap())
@@ -230,11 +231,12 @@ fn a_bar_runs_on_past_the_cross_of_another_branch_only_while_it_is_used() {
 /// above and below whatever their number.
 #[test]
 fn a_head_holds_every_line_of_its_name() {
+    let face = Face::default();
     let names = ["Settlement replenishment provisioning scheduling", "Warehouse replenishment orchestration", "Web app", "UI"];
     for (name, lines) in names.into_iter().zip([4, 3, 1, 1]) {
         for (stereotype, keyword) in [("", 0.0), (" <<service>>", 14.0)] {
             let diagram = parse(&format!("diagram sequence\nparticipant \"{name}\" as a{stereotype}\na -> a : x\n")).unwrap();
-            assert_eq!(name_lines(&diagram.participants[0]).len(), lines, "{name}");
+            assert_eq!(name_lines(face, &diagram.participants[0]).len(), lines, "{name}");
             let air = layout(&diagram).lifelines[0].head.h - lines as f64 * 16.0 - keyword;
             assert!((18.0..26.0).contains(&air), "{name}{stereotype}: {air}px of air");
         }

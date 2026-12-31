@@ -45,6 +45,9 @@ impl Memory {
 #[derive(Default)]
 pub(super) struct Searches {
     by_line: Vec<Vec<Searched>>,
+    /// How many searches were run rather than recalled, for tests that bound them.
+    #[cfg(test)]
+    pub run: usize,
 }
 
 /// A search and all it depended on: the part of the grid it looked at, called
@@ -89,6 +92,10 @@ impl Searches {
 
     /// Remembers what a search of `line` found after looking around `seen`.
     pub fn remember(&mut self, line: usize, grid: &Grid, query: &Query, seen: &Seen, found: &Option<Found>) {
+        #[cfg(test)]
+        {
+            self.run += 1;
+        }
         if self.by_line.len() <= line {
             self.by_line.resize_with(line + 1, Vec::new);
         }

@@ -169,10 +169,6 @@ fn is_direct(from: &Terminal, to: &Terminal) -> bool {
     aligned && facing_distance(from, to).is_some_and(|along| along <= NARROW)
 }
 
-thread_local! {
-    static MEMORY: RefCell<Memory> = RefCell::default();
-}
-
 /// Every value in a problem, numbers by their exact bits, so two problems have
 /// the same key only when they are the same. The patterns name every field, so
 /// a field added later must be added here too.
@@ -213,19 +209,33 @@ fn key(problem: &Problem) -> Vec<u64> {
     out
 }
 
-/// Routes all connections: short ones first, then two rip-up rounds to settle
-/// shared-lane conflicts. The same problem always gets the same solution, so a
-/// recent one is answered from memory.
-pub fn route(problem: &Problem) -> Solution {
-    let key = key(problem);
-    MEMORY.with(|memory| {
-        let mut memory = memory.borrow_mut();
+/// Routes problems, and remembers what it worked out. Make one for each
+/// drawing and use it for every layout tried: a later drawing gains nothing
+/// from the memory of an earlier one.
+#[derive(Default)]
+pub struct Router {
+    memory: RefCell<Memory>,
+}
+
+impl Router {
+    /// Routes all connections: short ones first, then two rip-up rounds to
+    /// settle shared-lane conflicts. The same problem always gets the same
+    /// solution, so a recent one is answered from memory.
+    pub fn route(&self, problem: &Problem) -> Solution {
+        let key = key(problem);
+        let mut memory = self.memory.borrow_mut();
         memory.solution(&key).unwrap_or_else(|| {
             let solution = route_afresh(problem, &mut memory.searches);
             memory.remember(key, solution.clone());
             solution
         })
-    })
+    }
+
+    /// How many path searches it has run.
+    #[cfg(test)]
+    pub fn searches(&self) -> usize {
+        self.memory.borrow().searches.run
+    }
 }
 
 /// `route` for a problem it does not remember: settles the stems, builds the grid, routes

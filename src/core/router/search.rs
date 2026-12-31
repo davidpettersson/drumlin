@@ -277,18 +277,10 @@ impl<'a> Query<'a> {
 /// The path a search found, and the lanes it occupies.
 pub(super) type Found = (Vec<Point>, Vec<Lane>);
 
-#[cfg(test)]
-thread_local! {
-    /// How many searches this thread has run, for tests that bound them.
-    pub static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// A* between two stems. `seen` comes back with the cells it looked around.
 /// What it finds depends only on the coordinates and flags at and beside those
 /// cells, which `Searches` relies on.
 pub(super) fn search(grid: &Grid, query: &Query, scratch: &mut Scratch, seen: &mut Seen) -> Option<Found> {
-    #[cfg(test)]
-    SEARCHES.set(SEARCHES.get() + 1);
     let &Query { start, goal, tests, lanes } = query;
     let ny = grid.ys.len();
     let state = |ix: usize, iy: usize, dir: usize| grid.cell(ix, iy) * 4 + dir;

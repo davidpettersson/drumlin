@@ -4,7 +4,7 @@
 //! Resolved state machine model. All references are indices.
 
 use crate::core::geometry::Direction;
-use crate::core::text::{width, wrap, Weight, SMALL};
+use crate::core::text::{Face, Weight, SMALL};
 use crate::diagnostic::Diagnostic;
 use crate::diagrams::engine::LayoutEngine;
 
@@ -86,17 +86,17 @@ impl Label {
     }
 
     /// The lines of a label: a long one breaks before its effect, then wraps.
-    pub fn lines(&self, wrap_at: f64) -> Vec<String> {
+    pub fn lines(&self, face: Face, wrap_at: f64) -> Vec<String> {
         let whole = self.text();
-        if width(&whole, SMALL, Weight::Regular) <= wrap_at {
+        if face.width(&whole, SMALL, Weight::Regular) <= wrap_at {
             return vec![whole];
         }
         let head =
             [self.trigger.clone(), self.guard.as_ref().map(|g| format!("[{g}]"))].into_iter().flatten().collect::<Vec<_>>().join(" ");
-        let head_lines = if head.is_empty() { Vec::new() } else { wrap(&head, SMALL, wrap_at) };
+        let head_lines = if head.is_empty() { Vec::new() } else { face.wrap(&head, SMALL, wrap_at) };
         // The slash stays with the first word of the effect.
         let effect_lines = self.effect.iter().flat_map(|e| {
-            wrap(e, SMALL, wrap_at - width("/ ", SMALL, Weight::Regular)).into_iter().enumerate().map(|(i, line)| {
+            face.wrap(e, SMALL, wrap_at - face.width("/ ", SMALL, Weight::Regular)).into_iter().enumerate().map(|(i, line)| {
                 if i == 0 {
                     format!("/ {line}")
                 } else {

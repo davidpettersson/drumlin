@@ -14,6 +14,7 @@ use crate::core::geometry::{Point, Rect};
 use crate::core::metrics::{tip_box, Scene, Solid};
 use crate::core::style::Style;
 use crate::core::svg::Mark;
+use crate::core::text::Face;
 
 fn shrink_to(r: Rect, side: f64) -> Rect {
     let (cx, cy) = r.center();
@@ -42,22 +43,22 @@ fn ink(marks: &[Mark]) -> Option<Rect> {
 }
 
 /// A node's name, and the part of the node it must stay inside.
-fn name_text(node: &Node) -> Option<(Rect, Rect)> {
+fn name_text(node: &Node, face: Face) -> Option<(Rect, Rect)> {
     let r = node.rect;
     let room = match node.kind {
         NodeKind::Send => Rect { w: r.w - 12.0, ..r },
         NodeKind::Accept => Rect { x: r.x + 12.0, w: r.w - 12.0, ..r },
         _ => r,
     };
-    Some((ink(&node.name.marks())?, room))
+    Some((ink(&node.name.marks(face))?, room))
 }
 
-fn note_text(note: &NoteBox) -> Option<(Rect, Rect)> {
-    Some((ink(&draw_note(note, Style::default()))?, note.rect))
+fn note_text(note: &NoteBox, style: Style) -> Option<(Rect, Rect)> {
+    Some((ink(&draw_note(note, style))?, note.rect))
 }
 
-fn band_text(band: &Band) -> Option<(Rect, Rect)> {
-    Some((ink(&band.name.marks())?, band.head))
+fn band_text(band: &Band, face: Face) -> Option<(Rect, Rect)> {
+    Some((ink(&band.name.marks(face))?, band.head))
 }
 
 /// A straight drop from one node to the next, with no guard beside it: in a
@@ -72,7 +73,9 @@ fn drop_length(e: &Edge, g: &Layout) -> Option<f64> {
     (a.0 == b.0 && b.1 > a.1 && !guarded && !stretches).then_some(b.1 - a.1)
 }
 
-pub fn scene(g: &Layout) -> Scene {
+/// `style` is the one the drawing was laid out in.
+pub fn scene(g: &Layout, style: Style) -> Scene {
+    let face = style.face();
     let lines: Vec<Vec<Point>> = g.edges.iter().map(|e| e.points.clone()).chain(g.links.iter().map(|l| l.to_vec())).collect();
     let solids = g
         .nodes
@@ -85,9 +88,9 @@ pub fn scene(g: &Layout) -> Scene {
     let texts = g
         .nodes
         .iter()
-        .filter_map(name_text)
-        .chain(g.notes.iter().filter_map(note_text))
-        .chain(g.bands.iter().filter_map(band_text))
+        .filter_map(|node| name_text(node, face))
+        .chain(g.notes.iter().filter_map(|note| note_text(note, style)))
+        .chain(g.bands.iter().filter_map(|band| band_text(band, face)))
         .collect();
     Scene {
         lines,
@@ -96,7 +99,7 @@ pub fn scene(g: &Layout) -> Scene {
         backs: Vec::new(),
         rules: Vec::new(),
         borders,
-        labels: g.labels.iter().filter_map(|label| ink(&label.text.marks())).collect(),
+        labels: g.labels.iter().filter_map(|label| ink(&label.text.marks(face))).collect(),
         marks: g.edges.iter().map(|e| tip_box(&e.points, 10.0, 4.5)).collect(),
         texts,
         gaps: g.edges.iter().filter_map(|e| drop_length(e, g)).collect(),

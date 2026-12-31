@@ -5,7 +5,7 @@
 //! bends, crossings and shared lanes, plus helpers that distribute connection
 //! points along box boundaries. Callers describe everything as rectangles and
 //! terminals, and pass per-connection obstacles, so they decide what may be crossed.
-//! The stages live in submodules: `grid` (the grid and the `route` pipeline),
+//! The stages live in submodules: `grid` (the grid and the `Router`),
 //! `search`, `nudge`, `l_over_z` and `slots`; `memory` keeps what need not be
 //! worked out twice. This module holds the problem types.
 
@@ -21,10 +21,8 @@ mod tests;
 
 use super::geometry::{snap, Point, Rect, Side, GRID};
 
-pub use grid::route;
+pub use grid::Router;
 pub use nudge::SLIDE_GAP;
-#[cfg(test)]
-pub use search::SEARCHES;
 pub use slots::{facing, lone, settle_slots, slide_ranges, straighten, Slot};
 
 const STEM: f64 = 16.0;

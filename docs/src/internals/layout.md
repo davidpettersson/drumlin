@@ -486,12 +486,12 @@ styles existed byte for byte; the golden test keeps a few such files under `test
 `pens` stylesheet is scoped under `.drumlin.pens`, more specific than `plain`'s `.drumlin`, and sets every
 property `plain` sets, so drawings in both styles can share one page.
 
-`lettering` is the one style that reaches layout. Each kind's `render` wraps layout and rendering in
-`core::text::with_face`, which sets the face of the drawing for the thread; every text measure
-(`text::width`, `small_width`, `name_width`, `wrap`) asks the face, so box sizes, label boxes, note
-wrapping and the title width come from the lettering's advance widths without passing the style to each
-measure. Outside that scope, and in `pens` and `plain`, the face is Helvetica and the measures are the
-ones drumlin always had. `core::svg::text` then draws a run as `core::lettering::run`: a group with
+`lettering` is the one style that reaches layout. A style gives a `Face` (`Style::face`), and every text
+measure is a method of it (`width`, `small_width`, `name_width`, `wrap`), so box sizes, label boxes, note
+wrapping and the title width come from the lettering's advance widths. Layout takes the face from the
+diagram's style and passes it on; nothing about it is kept outside the drawing. In `pens` and `plain` the
+face is Helvetica and the measures are the ones drumlin always had.
+`core::svg::text` then draws a run as `core::lettering::run`: a group with
 `role="img"` and the text as `aria-label`, holding one `<use>` per letter of a glyph defined once per
 size in the drawing's `<defs>` (ids `dl-` plus the hand and the code point, so drawings on one page that
 share a glyph share an identical definition). Names and the title are in spaced capitals, keywords and

@@ -3,37 +3,37 @@
 
 //! A package drawing as the quality test measures it: the routed lines, its
 //! size, a `core::metrics::Scene` for the label measure and a `core::ends::Figure`
-//! for the end measures, drawn with a `chosen` engine or the source's.
+//! for the end measures, drawn with the engine and style of a `Setup`.
 
 use super::{drawing, layout, model, render};
-use crate::diagrams::engine::LayoutEngine;
+use crate::diagrams::quality::Setup;
 use crate::syntax::Res;
 
 /// The routed lines, for layout quality measurements.
-pub fn lines(source: &str, chosen: Option<LayoutEngine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
-    let (_, _, routes) = drawing(source, chosen)?;
+pub fn lines(source: &str, setup: Setup) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
+    let (_, _, routes) = drawing(source, setup)?;
     Ok(routes.edges)
 }
 
 /// The size measures: the routed lines' length and the drawn document's frame.
-pub fn size(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Size> {
-    let (d, g, r) = drawing(source, chosen)?;
+pub fn size(source: &str, setup: Setup) -> Res<crate::core::metrics::Size> {
+    let (d, g, r) = drawing(source, setup)?;
     let frame = crate::core::svg::frame(&render::render(&d, &g, &r)).expect("a document has a frame");
     Ok(crate::core::metrics::size(&r.edges, frame))
 }
 
 /// The drawing as a scene for the label measure.
-pub fn label_scene(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Scene> {
+pub fn label_scene(source: &str, setup: Setup) -> Res<crate::core::metrics::Scene> {
     use crate::core::geometry::Rect;
-    let (d, g, r) = drawing(source, chosen)?;
+    let (d, g, r) = drawing(source, setup)?;
     let labels = render::edge_labels(&d, &g, &r);
     let leaf = |n: usize| n > 0 && d.nodes[n].children.is_empty();
     let containers: Vec<usize> = (1..d.nodes.len()).filter(|&n| !leaf(n)).collect();
-    let tab = |n: usize| layout::tab_size(&d.nodes[n]);
+    let tab = |n: usize| layout::tab_size(d.style.face(), &d.nodes[n]);
     let tabs = containers.iter().map(|&n| Rect {
         x: g.rects[n].x,
         y: g.rects[n].y,
-        w: tab(n).0.max(crate::core::text::name_width(&d.nodes[n].name)),
+        w: tab(n).0.max(d.style.face().name_width(&d.nodes[n].name)),
         h: tab(n).1,
     });
     let bodies = containers.iter().map(|&n| Rect { y: g.rects[n].y + tab(n).1, h: g.rects[n].h - tab(n).1, ..g.rects[n] });
@@ -54,9 +54,9 @@ pub fn label_scene(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::cor
 
 /// The drawing as a figure for the end measures (`core::ends`). Note links are
 /// left out: they are annotations, not connectors.
-pub fn figure(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::ends::Figure> {
+pub fn figure(source: &str, setup: Setup) -> Res<crate::core::ends::Figure> {
     use model::{Head, Line};
-    let (d, g, r) = drawing(source, chosen)?;
+    let (d, g, r) = drawing(source, setup)?;
     let kept: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].line != Line::NoteLink).collect();
     let marks = |e: usize| {
         let start = if d.edges[e].line == Line::Containment { 12.0 } else { 0.0 };
@@ -68,7 +68,7 @@ pub fn figure(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::en
         (start, end)
     };
     let body = |n: usize| {
-        let tab = layout::tab_size(&d.nodes[n]).1;
+        let tab = layout::tab_size(d.style.face(), &d.nodes[n]).1;
         let top = if d.is_package(n) { tab } else { 0.0 };
         crate::core::geometry::Rect { y: g.rects[n].y + top, h: g.rects[n].h - top, ..g.rects[n] }
     };

@@ -12,6 +12,7 @@ use super::steps::{ArrowStep, Close, OperandSteps, Step};
 use crate::core::geometry::{snap_up, Point, Rect, Side, GRID};
 use crate::core::glyphs::{note_size, note_size_wrapped, NOTE_WRAP};
 use crate::core::svg::{Anchor, TextStyle};
+use crate::core::text::Face;
 
 const LOOP_HEIGHT: f64 = 16.0;
 const DOT_RADIUS: f64 = 4.0;
@@ -21,6 +22,7 @@ const HEAD_CLEAR: f64 = 14.0;
 
 /// Everything fixed across the walk.
 pub(super) struct Grid<'a> {
+    pub(super) face: Face,
     pub(super) participants: &'a [Participant],
     pub(super) xs: Vec<f64>,
     pub(super) head_h: f64,
@@ -63,8 +65,8 @@ fn edge(x: f64, depth: usize, side: Side) -> f64 {
 }
 
 /// A label over the lines, with the last baseline at `baseline`.
-fn label_at(lines: Vec<String>, x: f64, anchor: Anchor, baseline: f64) -> Label {
-    let w = widest(&lines);
+fn label_at(face: Face, lines: Vec<String>, x: f64, anchor: Anchor, baseline: f64) -> Label {
+    let w = widest(face, &lines);
     let h = lines.len() as f64 * LINE;
     let left = match anchor {
         Anchor::Start => x,
@@ -95,21 +97,21 @@ fn free_intervals(g: &Grid, lo: f64, hi: f64) -> Vec<(f64, f64)> {
 
 /// Picks the interval for a label: the one nearest the sender that holds it on
 /// one line, else the one that gives the fewest lines.
-fn label_slot(text: &str, intervals: &[(f64, f64)], toward_right: bool) -> (Vec<String>, f64) {
+fn label_slot(face: Face, text: &str, intervals: &[(f64, f64)], toward_right: bool) -> (Vec<String>, f64) {
     let ordered: Vec<(f64, f64)> = if toward_right { intervals.to_vec() } else { intervals.iter().rev().copied().collect() };
     let room = |i: &(f64, f64)| i.1 - i.0;
-    let natural = label_width(text);
+    let natural = label_width(face, text);
     if let Some(i) = ordered.iter().find(|i| room(i) >= natural) {
         return (vec![text.to_string()], (i.0 + i.1) / 2.0);
     }
-    let by_lines = ordered.iter().map(|i| (wrapped(text, room(i).max(64.0)).len(), i));
+    let by_lines = ordered.iter().map(|i| (wrapped(face, text, room(i).max(64.0)).len(), i));
     let (_, best) = by_lines
         .fold(None, |best: Option<(usize, &(f64, f64))>, (n, i)| match best {
             Some((m, _)) if m <= n => best,
             _ => Some((n, i)),
         })
         .expect("at least one interval");
-    (wrapped(text, room(best).max(64.0)), (best.0 + best.1) / 2.0)
+    (wrapped(face, text, room(best).max(64.0)), (best.0 + best.1) / 2.0)
 }
 
 fn advance(y: f64, gap: f64) -> f64 {
@@ -123,8 +125,8 @@ fn row_y(y: f64, lines: usize) -> f64 {
 }
 
 /// A label centred at `x`, just above the line at `y`.
-fn place_label(lines: Vec<String>, x: f64, y: f64) -> Label {
-    label_at(lines, x, Anchor::Middle, y - 5.0)
+fn place_label(face: Face, lines: Vec<String>, x: f64, y: f64) -> Label {
+    label_at(face, lines, x, Anchor::Middle, y - 5.0)
 }
 
 fn self_step(g: &Grid, mut s: Rows, a: &ArrowStep, life: usize) -> Rows {
@@ -132,7 +134,7 @@ fn self_step(g: &Grid, mut s: Rows, a: &ArrowStep, life: usize) -> Rows {
     let from = edge(x, a.from_depth, Side::Right);
     let land = edge(x, a.to_depth, Side::Right);
     let reach_x = from.max(land) + LOOP_REACH;
-    let lines = a.message.label.as_deref().map_or(Vec::new(), |t| wrapped(t, SELF_WRAP));
+    let lines = a.message.label.as_deref().map_or(Vec::new(), |t| wrapped(g.face, t, SELF_WRAP));
     let label_h = lines.len() as f64 * LINE;
     let height = snap_up(LOOP_HEIGHT.max(label_h - 4.0), GRID);
     let air = (label_h / 2.0 - height / 2.0 + 8.0).max(16.0);
@@ -140,7 +142,7 @@ fn self_step(g: &Grid, mut s: Rows, a: &ArrowStep, life: usize) -> Rows {
     let bottom = top + height;
     let label = (!lines.is_empty()).then(|| {
         let (lx, centre) = (reach_x + LOOP_LABEL_GAP, top + height / 2.0);
-        label_at(lines, lx, Anchor::Start, centre + label_h / 2.0 - 4.0)
+        label_at(g.face, lines, lx, Anchor::Start, centre + label_h / 2.0 - 4.0)
     });
     s.span = widen(s.span, [x - BAR_HALF, reach_x].into_iter().chain(label.iter().map(|l| l.rect.right())));
     s.arrows.push(DrawnArrow {
@@ -162,19 +164,19 @@ fn boundary_arrow(g: &Grid, mut s: Rows, a: &ArrowStep, side: Side, life: usize,
     let depth = if incoming { a.to_depth } else { a.from_depth };
     let near = edge(g.xs[life], depth, side);
     let label = m.label.as_deref().unwrap_or("");
-    let length = stub_length(label);
+    let length = stub_length(g.face, label);
     let far = match side {
         Side::Left => near - length,
         _ => near + length,
     };
-    let lines = if label.is_empty() { Vec::new() } else { wrapped(label, length - STUB_ENDS) };
+    let lines = if label.is_empty() { Vec::new() } else { wrapped(g.face, label, length - STUB_ENDS) };
     let y = row_y(s.y, lines.len());
     // The label sits between the dot and the arrowhead, clear of both: a found
     // message's head is at the lifeline, a lost message's at the dot.
     let outward = if side == Side::Left { -1.0 } else { 1.0 };
     let (from_near, from_far) = if incoming { (HEAD_CLEAR, DOT_RADIUS + 6.0) } else { (8.0, DOT_RADIUS + HEAD_CLEAR) };
     let centre = ((near + outward * from_near) + (far - outward * from_far)) / 2.0;
-    let drawn_label = (!lines.is_empty()).then(|| place_label(lines, centre, y));
+    let drawn_label = (!lines.is_empty()).then(|| place_label(g.face, lines, centre, y));
     let dot_x = match (incoming, side) {
         (true, _) => far,
         (false, Side::Left) => far + DOT_RADIUS,
@@ -205,13 +207,13 @@ fn lifeline_arrow(g: &Grid, mut s: Rows, a: &ArrowStep, from: usize, to: usize) 
     let (lo, hi) = (sender.min(receiver), sender.max(receiver));
     let slots: Vec<(f64, f64)> = free_intervals(g, lo, hi).into_iter().filter(|i| i.1 > i.0).collect();
     let slots = if slots.is_empty() { vec![(lo, hi)] } else { slots };
-    let (lines, centre) = m.label.as_deref().map_or((Vec::new(), (lo + hi) / 2.0), |t| label_slot(t, &slots, rightward));
+    let (lines, centre) = m.label.as_deref().map_or((Vec::new(), (lo + hi) / 2.0), |t| label_slot(g.face, t, &slots, rightward));
     // Keep the label off the arrowhead when it nearly fills its gap.
-    let half_w = widest(&lines) / 2.0;
+    let half_w = widest(g.face, &lines) / 2.0;
     let centre = if rightward { centre.min(receiver - HEAD_CLEAR - half_w) } else { centre.max(receiver + HEAD_CLEAR + half_w) };
     let air = if creating { snap_up(g.head_h / 2.0 + 12.0, GRID) } else { 0.0 };
     let y = row_y(s.y, lines.len()).max(advance(s.y, air));
-    let label = (!lines.is_empty()).then(|| place_label(lines, centre, y));
+    let label = (!lines.is_empty()).then(|| place_label(g.face, lines, centre, y));
     s.span = widen(
         s.span,
         [sender, receiver, g.xs[from] - BAR_HALF, g.xs[from] + BAR_HALF, g.xs[to] - BAR_HALF, g.xs[to] + BAR_HALF]
@@ -265,10 +267,10 @@ fn close_bar(g: &Grid, mut s: Rows, life: usize, close: &Close) -> Rows {
 
 fn place_ref(g: &Grid, mut s: Rows, lo: usize, hi: usize, text: &str) -> Rows {
     let (left, right) = (g.xs[lo] - FRAME_INSET, g.xs[hi] + FRAME_INSET);
-    let tab = tab_width("ref", REF_TAB_HEIGHT);
+    let tab = tab_width(g.face, "ref", REF_TAB_HEIGHT);
     let room = (right - left - tab * 2.0 - 8.0).max(120.0);
-    let lines = wrapped(text, room.max(LABEL_WRAP.min(right - left)));
-    let need = widest(&lines) + 2.0 * tab + 16.0;
+    let lines = wrapped(g.face, text, room.max(LABEL_WRAP.min(right - left)));
+    let need = widest(g.face, &lines) + 2.0 * tab + 16.0;
     let centre = (left + right) / 2.0;
     let half = ((right - left).max(need)) / 2.0;
     let (x0, x1) = (centre - half, centre + half);
@@ -294,22 +296,22 @@ fn place_note(g: &Grid, mut s: Rows, place: &NotePlace, depth: &[usize], text: &
         NotePlace::Over(list) => {
             let (lo, hi) = (*list.iter().min().unwrap(), *list.iter().max().unwrap());
             if lo == hi {
-                let (w, h) = note_size(text);
+                let (w, h) = note_size(g.face, text);
                 (Rect { x: g.xs[lo] - w / 2.0, y, w, h }, NOTE_WRAP)
             } else {
                 let (left, right) = (g.xs[lo] - 16.0, g.xs[hi] + 16.0);
                 let wrap = (right - left - 32.0).max(NOTE_WRAP);
-                let (w, h) = note_size_wrapped(text, wrap);
+                let (w, h) = note_size_wrapped(g.face, text, wrap);
                 let w = w.max(right - left);
                 (Rect { x: (left + right - w) / 2.0, y, w, h }, wrap)
             }
         }
         NotePlace::LeftOf(l) => {
-            let (w, h) = note_size(text);
+            let (w, h) = note_size(g.face, text);
             (Rect { x: edge(g.xs[*l], depth[*l], Side::Left) - 8.0 - w, y, w, h }, NOTE_WRAP)
         }
         NotePlace::RightOf(l) => {
-            let (w, h) = note_size(text);
+            let (w, h) = note_size(g.face, text);
             (Rect { x: edge(g.xs[*l], depth[*l], Side::Right) + 8.0, y, w, h }, NOTE_WRAP)
         }
     };
@@ -342,8 +344,8 @@ fn guard_at(
 ) -> Option<DrawnGuard> {
     let guard = guard.as_deref()?;
     let text = format!("[{guard}]");
-    let lines = wrapped(&text, LABEL_WRAP);
-    let w = widest(&lines);
+    let lines = wrapped(g.face, &text, LABEL_WRAP);
+    let w = widest(g.face, &lines);
     let beside = first.map(|(l, d)| edge(g.xs[l], d, Side::Right) + 8.0);
     let x = beside.unwrap_or(frame_left + 12.0).max(tab_right + 8.0).min(frame_right - w - 8.0).max(tab_right + 8.0);
     let rect = Rect { x, y: y + 4.0, w, h: lines.len() as f64 * LINE };
@@ -353,10 +355,10 @@ fn guard_at(
 
 fn place_frame(g: &Grid, mut s: Rows, operator: Operator, bounds: &Option<String>, operands: &[OperandSteps]) -> Rows {
     let op_text = operator_text(operator, bounds);
-    let tab_w = tab_width(&op_text, TAB_HEIGHT);
+    let tab_w = tab_width(g.face, &op_text, TAB_HEIGHT);
     let top = advance(s.y, 16.0);
     let outer_span = s.span.take();
-    let guard_lines = |o: &OperandSteps| o.guard.as_deref().map_or(0, |t| wrapped(&format!("[{t}]"), LABEL_WRAP).len());
+    let guard_lines = |o: &OperandSteps| o.guard.as_deref().map_or(0, |t| wrapped(g.face, &format!("[{t}]"), LABEL_WRAP).len());
     let first_extra = guard_lines(&operands[0]).saturating_sub(1) as f64 * LINE;
     s.y = top + TAB_HEIGHT + first_extra - 4.0;
     let (mut s, separators) = operands.iter().enumerate().fold((s, Vec::new()), |(s, mut seps), (k, operand)| {
@@ -409,7 +411,7 @@ fn lifelines(g: &Grid, s: &Rows, end_y: f64) -> Vec<Lifeline> {
             let head_top = s.tops[l].unwrap_or(0.0);
             let head = Rect { x: g.xs[l] - w / 2.0, y: head_top, w, h: g.head_h };
             let bottom = s.destroyed[l].map_or(end_y, |d| d.max(s.last_event[l]));
-            lifeline_under(&g.participants[l], g.xs[l], head, bottom)
+            lifeline_under(g.face, &g.participants[l], g.xs[l], head, bottom)
         })
         .collect()
 }

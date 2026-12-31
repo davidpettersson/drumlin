@@ -12,7 +12,7 @@ use crate::core::layered::{
     self, Constraint, EdgeLabel, Gap, Graph, Insets, LabelSide, LabelSpot, Node as LayoutNode, Orders, Size, Spacing,
 };
 use crate::core::svg::Anchor;
-use crate::core::text::{name_width, small_width};
+use crate::core::text::Face;
 use crate::diagrams::boxes;
 
 pub const NAME_ROW: f64 = 32.0;
@@ -33,12 +33,12 @@ const REGION_INSET: f64 = 8.0;
 const REGION_NAME: f64 = 24.0;
 const PADDING: f64 = 24.0;
 
-pub fn label_lines(edge: &Edge) -> Vec<String> {
-    edge.label.as_ref().map_or_else(Vec::new, |label| label.lines(LABEL_WRAP))
+pub fn label_lines(face: Face, edge: &Edge) -> Vec<String> {
+    edge.label.as_ref().map_or_else(Vec::new, |label| label.lines(face, LABEL_WRAP))
 }
 
-pub fn label_size(lines: &[String]) -> Size {
-    let w = lines.iter().map(|line| small_width(line)).fold(0.0, f64::max);
+pub fn label_size(face: Face, lines: &[String]) -> Size {
+    let w = lines.iter().map(|line| face.small_width(line)).fold(0.0, f64::max);
     Size { w: w.ceil() + 2.0, h: lines.len() as f64 * LABEL_LINE + 2.0 }
 }
 
@@ -54,9 +54,9 @@ pub fn header_height(node: &Node) -> f64 {
     name + activities
 }
 
-fn text_width(node: &Node) -> f64 {
-    let name = name_width(&node.name).max(keyword(node).map_or(0.0, |k| small_width(&k)));
-    let activities = node.activities.iter().map(|line| small_width(line)).fold(0.0, f64::max);
+fn text_width(face: Face, node: &Node) -> f64 {
+    let name = face.name_width(&node.name).max(keyword(node).map_or(0.0, |k| face.small_width(&k)));
+    let activities = node.activities.iter().map(|line| face.small_width(line)).fold(0.0, f64::max);
     (name + 32.0).max(activities + 24.0)
 }
 
@@ -89,14 +89,15 @@ fn loops_span(d: &Diagram, n: usize) -> f64 {
     if loops.is_empty() {
         return 0.0;
     }
-    loops.iter().map(|&e| loop_pitch(&d.edges[e])).sum::<f64>() + 16.0
+    loops.iter().map(|&e| loop_pitch(d.style.face(), &d.edges[e])).sum::<f64>() + 16.0
 }
 
-fn loop_pitch(edge: &Edge) -> f64 {
-    (label_lines(edge).len() as f64 * LABEL_LINE + 8.0).max(LOOP_PITCH)
+fn loop_pitch(face: Face, edge: &Edge) -> f64 {
+    (label_lines(face, edge).len() as f64 * LABEL_LINE + 8.0).max(LOOP_PITCH)
 }
 
 fn state_size(d: &Diagram, n: usize) -> Size {
+    let face = d.style.face();
     let node = &d.nodes[n];
     let span = loops_span(d, n);
     let along_side = |h: f64| h.max(span);
@@ -104,11 +105,11 @@ fn state_size(d: &Diagram, n: usize) -> Size {
     let room = (incident * 24.0 + 16.0).min(160.0);
     match d.direction {
         Direction::Down => Size {
-            w: snap_up(text_width(node).max(96.0).max(room), 16.0),
+            w: snap_up(text_width(face, node).max(96.0).max(room), 16.0),
             h: snap_up(along_side(if node.activities.is_empty() { 40.0 } else { header_height(node) + 8.0 }), 16.0),
         },
         Direction::Right => Size {
-            w: snap_up(text_width(node).max(96.0).max(span), 16.0),
+            w: snap_up(text_width(face, node).max(96.0).max(span), 16.0),
             h: snap_up(if node.activities.is_empty() { 40.0 } else { header_height(node) + 8.0 }, 16.0).max(snap_up(room, 16.0)),
         },
     }
@@ -120,7 +121,7 @@ fn leaf_size(d: &Diagram, n: usize) -> Size {
         Kind::State => state_size(d, n),
         Kind::Fork | Kind::Join => along_cross(d.direction, BAR_THICKNESS, bar_length(d, n)),
         Kind::Note => {
-            let (w, h) = note_size(&node.name);
+            let (w, h) = note_size(d.style.face(), &node.name);
             Size { w, h }
         }
         Kind::Region | Kind::Root => Size { w: 96.0, h: 40.0 },
@@ -148,8 +149,9 @@ pub fn insets(d: &Diagram, n: usize) -> Insets {
 /// Local transitions run along the inside of the right border, so their labels
 /// need room between the contents and that border.
 fn local_label_room(d: &Diagram, n: usize) -> f64 {
+    let face = d.style.face();
     let local = d.edges.iter().filter(|e| d.is_local(e) && (e.from == n || e.to == n));
-    local.map(|e| label_size(&label_lines(e)).w + 24.0).fold(0.0, f64::max)
+    local.map(|e| label_size(face, &label_lines(face, e)).w + 24.0).fold(0.0, f64::max)
 }
 
 fn node_spec(d: &Diagram, n: usize, minimum: Size) -> LayoutNode {
@@ -157,7 +159,7 @@ fn node_spec(d: &Diagram, n: usize, minimum: Size) -> LayoutNode {
     let base = if node.children.is_empty() {
         leaf_size(d, n)
     } else {
-        Size { w: if node.kind == Kind::State { text_width(node) + 32.0 } else { 0.0 }, h: 0.0 }
+        Size { w: if node.kind == Kind::State { text_width(d.style.face(), node) + 32.0 } else { 0.0 }, h: 0.0 }
     };
     let size = Size { w: base.w.max(minimum.w), h: base.h.max(minimum.h) };
     LayoutNode { parent: node.parent, size, insets: insets(d, n), margin: layered::Margin::default() }
@@ -180,9 +182,10 @@ fn label_side(d: &Diagram, e: usize) -> LabelSide {
 }
 
 fn edge_spec(d: &Diagram, e: usize) -> layered::Edge {
+    let face = d.style.face();
     let edge = &d.edges[e];
-    let lines = label_lines(edge);
-    let label = (!lines.is_empty()).then(|| EdgeLabel { size: label_size(&lines), side: label_side(d, e) });
+    let lines = label_lines(face, edge);
+    let label = (!lines.is_empty()).then(|| EdgeLabel { size: label_size(face, &lines), side: label_side(d, e) });
     let keep_straight = d.nodes[edge.from].kind == Kind::Initial || d.nodes[edge.to].kind.is_bar() || d.nodes[edge.from].kind.is_bar();
     layered::Edge { from: edge.from, to: edge.to, weight: if keep_straight { 4 } else { 1 }, gap: Gap::Fixed(0.0), label }
 }
@@ -213,14 +216,14 @@ struct LoopBox {
 
 /// The height of self-transition labels of these heights under one another.
 fn stacked(heights: &[f64]) -> f64 {
-    let one_line = label_size(&[String::new()]).h;
-    let parted = heights.windows(2).filter(|pair| pair.iter().any(|&h| h > one_line)).count();
+    let parted = heights.windows(2).filter(|pair| pair.iter().any(|&h| h > LABEL_LINE + 2.0)).count();
     heights.iter().sum::<f64>() + parted as f64 * LOOP_LABEL_GAP
 }
 
 /// The size of one state's box of self-transition labels.
 fn loop_box(d: &Diagram, n: usize) -> LoopBox {
-    let labels: Vec<Size> = self_edges(d, n).iter().map(|&e| label_size(&label_lines(&d.edges[e]))).collect();
+    let face = d.style.face();
+    let labels: Vec<Size> = self_edges(d, n).iter().map(|&e| label_size(face, &label_lines(face, &d.edges[e]))).collect();
     let wide = labels.iter().map(|s| s.w).fold(0.0, f64::max);
     let size = match d.direction {
         Direction::Down => Size { w: snap_up(wide.max(8.0), 8.0), h: snap_up(loops_span(d, n), 8.0) },
@@ -343,7 +346,7 @@ fn move_connection_points(d: &Diagram, rects: Vec<Rect>) -> Vec<Rect> {
 fn clear_of_name(d: &Diagram, n: usize, parent: Rect, r: Rect) -> Rect {
     let owner_index = d.nodes[n].parent.unwrap();
     let owner = &d.nodes[owner_index];
-    let half = name_width(&owner.name) / 2.0 + 16.0;
+    let half = d.style.face().name_width(&owner.name) / 2.0 + 16.0;
     let middle = parent.center().0;
     let centre = r.center().0;
     if (centre - middle).abs() >= half || name_aside(d, owner_index, parent, r).is_some() {
@@ -354,8 +357,8 @@ fn clear_of_name(d: &Diagram, n: usize, parent: Rect, r: Rect) -> Rect {
 }
 
 /// The widest line of a state's name compartment: its name or its keyword.
-fn name_extent(node: &Node) -> f64 {
-    name_width(&node.name).max(keyword(node).map_or(0.0, |k| small_width(&k)))
+fn name_extent(face: Face, node: &Node) -> f64 {
+    face.name_width(&node.name).max(keyword(node).map_or(0.0, |k| face.small_width(&k)))
 }
 
 /// Where state `n`'s name goes beside an entry point `circle` on its top
@@ -364,7 +367,7 @@ fn name_extent(node: &Node) -> f64 {
 /// 8px after it, keeping 12px from the state's sides; the side away from the
 /// middle first. `None` when neither side has room.
 fn name_aside(d: &Diagram, n: usize, parent: Rect, circle: Rect) -> Option<(f64, Anchor)> {
-    let w = name_extent(&d.nodes[n]);
+    let w = name_extent(d.style.face(), &d.nodes[n]);
     let before = (circle.x - 8.0, Anchor::End, circle.x - 8.0 - w >= parent.x + 12.0);
     let after = (circle.right() + 8.0, Anchor::Start, circle.right() + 8.0 + w <= parent.right() - 12.0);
     let order = if circle.center().0 >= parent.center().0 { [before, after] } else { [after, before] };
@@ -376,7 +379,7 @@ fn name_aside(d: &Diagram, n: usize, parent: Rect, circle: Rect) -> Option<(f64,
 pub fn name_place(d: &Diagram, rects: &[Rect], n: usize) -> (f64, Anchor) {
     let r = rects[n];
     let middle = r.center().0;
-    let half = name_width(&d.nodes[n].name) / 2.0 + 16.0;
+    let half = d.style.face().name_width(&d.nodes[n].name) / 2.0 + 16.0;
     let clash =
         |c: usize| d.nodes[c].kind == Kind::EntryPoint && rects[c].center().1 <= r.y + 1.0 && (rects[c].center().0 - middle).abs() < half;
     let aside = (d.direction == Direction::Down)
@@ -427,8 +430,9 @@ pub fn self_loops(d: &Diagram, rects: &[Rect]) -> Vec<SelfLoop> {
 }
 
 fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
+    let face = d.style.face();
     let edges = self_edges(d, n);
-    let pitches: Vec<f64> = edges.iter().map(|&e| loop_pitch(&d.edges[e])).collect();
+    let pitches: Vec<f64> = edges.iter().map(|&e| loop_pitch(face, &d.edges[e])).collect();
     let total: f64 = pitches.iter().sum();
     let starts: Vec<f64> = pitches
         .iter()
@@ -438,13 +442,13 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
             Some(start)
         })
         .collect();
-    let heights: Vec<f64> = edges.iter().map(|&e| label_size(&label_lines(&d.edges[e])).h).collect();
+    let heights: Vec<f64> = edges.iter().map(|&e| label_size(face, &label_lines(face, &d.edges[e])).h).collect();
     edges
         .iter()
         .enumerate()
         .map(|(i, &e)| {
-            let lines = label_lines(&d.edges[e]);
-            let size = label_size(&lines);
+            let lines = label_lines(face, &d.edges[e]);
+            let size = label_size(face, &lines);
             let centre = starts[i] + pitches[i] / 2.0 - total / 2.0;
             match d.direction {
                 Direction::Down => {
