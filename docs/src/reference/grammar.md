@@ -18,6 +18,9 @@ layout <engine>                   component, package and state diagrams
 - A `<name>` is a bare word or a `"quoted string"`. Bare words may contain letters, digits, `_`, and
   single `-` or `.` between them.
 - `<<stereotype>>` after a name is drawn as the keyword `«stereotype»`.
+- A `<label>` or `<text>` after `:` runs to the end of the line, or to a comment with a space on each
+  side of its marker (` # ` or ` // `). Quote it to keep such a marker; quotes around the whole text are
+  not drawn.
 - `direction`, `layout` and `style` may stand on any line; the last one wins. See
   [File basics](../guide/file-basics.md) and [Styles](../guide/styles.md).
 
@@ -99,9 +102,8 @@ ref over <a>[, <b>]... : <name>
 note over <a>[, <b>]... : text        note left of <a>: text        note right of <a>: text
 ```
 
-Participants must be declared before use. `;` separates statements outside labels. A label
-extends to the end of the line, except for a comment after whitespace (` # ` or ` // `) or a
-space-separated `{` or `}`; quote a label to keep these as text.
+Participants must be declared before use. `;` separates statements outside labels. A
+space-separated `{` or `}` ends a label too; quote the label to keep it as text.
 
 How-to: [Sequence diagrams](../diagrams/sequence/overview.md). Symbols:
 [Elements of sequence diagrams](../elements/sequence/overview.md). [Examples](../diagrams/sequence/examples.md).
@@ -127,8 +129,8 @@ align a b c
 ```
 
 A transition label has the form `trigger {, trigger} [guard] / effect`, with every part
-optional. `;` separates statements except internal behaviour lines and labels. A label extends
-to the end of the line, except for a comment after whitespace.
+optional. `;` separates statements except internal behaviour lines and labels. A label quoted as a whole is
+one trigger, whatever it holds.
 
 How-to: [State diagrams](../diagrams/state/overview.md). Symbols:
 [Elements of state diagrams](../elements/state/overview.md). [Examples](../diagrams/state/examples.md).

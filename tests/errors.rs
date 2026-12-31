@@ -142,3 +142,17 @@ fn the_default_engine_option_draws_like_no_option() {
         "2:8: error: unknown layout engine `dot`; the engines are `longest-path`, `network-simplex`"
     );
 }
+
+/// Blocks nest to a fixed depth, so no source can exhaust the stack.
+#[test]
+fn box_diagrams_nest_to_a_limit() {
+    let nested = |kind: &str, depth: usize| {
+        let word = if kind == "component" { "package" } else { kind };
+        let open: String = (0..depth).map(|n| format!("{word} N{n} {{\n")).collect();
+        drumlin::check(&format!("diagram {kind}\n{open}{}", "}\n".repeat(depth)))
+    };
+    for kind in ["component", "package", "state"] {
+        assert_eq!(nested(kind, 64), Ok(()), "{kind}");
+        assert_eq!(nested(kind, 65), Err("66:1: error: blocks may nest at most 64 deep".to_string()), "{kind}");
+    }
+}

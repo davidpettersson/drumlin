@@ -150,6 +150,15 @@ each one.
 
 `#` and `//` start a comment that runs to the end of the line.
 
+In a label or a note, which is the text after a `:`, the marker needs a space on each side, so
+`issue #4` and `http://example.org` stay whole. Quote the text to keep a marker that stands apart. The
+quotes around a whole label are not drawn:
+
+```text
+Client --> Server : fetch   // a comment
+Client --> Server : "fetch // now"
+```
+
 ## Names and quoting
 
 A name without spaces needs no quotes. A bare name may contain letters, digits, `_`, and single `-` or

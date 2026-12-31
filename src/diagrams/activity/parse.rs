@@ -284,7 +284,7 @@ fn attach_note(toks: &[Tok], mut items: Vec<Draft>) -> Res<Vec<Draft>> {
     if last.note.is_some() {
         return err(head, "this step already has a note");
     }
-    last.note = Some(text.clone());
+    last.note = Some(syntax::label_text(text).to_string());
     Ok(items)
 }
 

@@ -41,17 +41,6 @@ enum Piece {
     Sym(usize, char),
 }
 
-fn is_comment(chars: &[char], i: usize, in_label: bool) -> bool {
-    let marker = match (chars[i], chars.get(i + 1)) {
-        ('#', _) => 1,
-        ('/', Some('/')) => 2,
-        _ => return false,
-    };
-    let bounded = i == 0 || chars[i - 1].is_whitespace();
-    let open_after = chars.get(i + marker).is_none_or(|c| c.is_whitespace());
-    bounded && (!in_label || open_after)
-}
-
 /// A `{` or `}` is structure outside a label anywhere, and inside a label only
 /// when spaced apart from the words around it.
 fn is_brace(chars: &[char], i: usize, in_label: bool) -> bool {
@@ -75,7 +64,7 @@ fn scan(chars: &[char]) -> Vec<Piece> {
             in_string = c != '"';
         } else if c == '"' {
             in_string = true;
-        } else if is_comment(chars, i, in_label) {
+        } else if syntax::is_comment(chars, i, in_label) {
             end = i;
             break;
         } else if c == ':' {
@@ -156,13 +145,9 @@ struct Ctx {
     line_count: usize,
 }
 
-/// A fully quoted label keeps a literal `{`, and loses the quotes when drawn.
+/// A label as drawn, with its keywords in guillemets.
 fn label_text(text: &str) -> String {
-    let unquoted = match text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|t| !t.contains('"')) {
-        Some(inner) => inner,
-        None => text,
-    };
-    syntax::guillemets(unquoted)
+    syntax::guillemets(syntax::label_text(text))
 }
 
 fn lookup(ctx: &Ctx, tok: &Tok) -> Res<usize> {

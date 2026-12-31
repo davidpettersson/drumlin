@@ -83,30 +83,6 @@ enum Statement {
     },
 }
 
-/// Drops a trailing comment. As in sequence diagrams, a `#` or `//` is a comment
-/// only with whitespace on both sides, so `issue #4` survives in a label.
-fn strip_comment(text: &str) -> &str {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut quoted = false;
-    for (i, &(at, c)) in chars.iter().enumerate() {
-        if c == '"' {
-            quoted = !quoted;
-        }
-        let next = chars.get(i + 1).map(|p| p.1);
-        let marker = match (c, next) {
-            ('#', _) => 1,
-            ('/', Some('/')) => 2,
-            _ => 0,
-        };
-        let bounded = i == 0 || chars[i - 1].1.is_whitespace();
-        let open_after = chars.get(i + marker).is_none_or(|p| p.1.is_whitespace());
-        if !quoted && marker > 0 && bounded && open_after {
-            return &text[..at];
-        }
-    }
-    text
-}
-
 /// True for a line holding an internal behaviour (`entry`, `do`, `exit`, with or
 /// without an expression) or an internal transition: a `/` with no arrow before it.
 fn is_internal(text: &str) -> bool {
@@ -128,13 +104,14 @@ fn is_internal(text: &str) -> bool {
 }
 
 fn line_statements(text: &str, line: usize) -> Res<Vec<Statement>> {
-    let stripped = strip_comment(text);
+    let chars: Vec<char> = text.chars().collect();
+    let stripped: String = chars[..syntax::label_end(&chars)].iter().collect();
     let trimmed = stripped.trim();
     if is_internal(trimmed) {
         let col = stripped.len() - stripped.trim_start().len() + 1;
         return Ok(vec![Statement::Internal { text: trimmed.to_string(), line, col }]);
     }
-    Ok(syntax::split_statements(syntax::tokenize(stripped, line, &LEXICON)?).into_iter().map(Statement::Tokens).collect())
+    Ok(syntax::split_statements(syntax::tokenize(&stripped, line, &LEXICON)?).into_iter().map(Statement::Tokens).collect())
 }
 
 fn apply(draft: Draft, statement: Statement) -> Res<Draft> {
@@ -225,7 +202,7 @@ fn state(draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let node = Node { stereotype: options.stereotype, ..new_node(name, Kind::State, Some(scope), (name_tok.line, name_tok.col)) };
     let (mut draft, index) = register(draft, id, name_tok, node)?;
     if options.opens {
-        draft.common.stack.push(index);
+        draft.common.open(index, &toks[0])?;
     }
     Ok(draft)
 }
@@ -252,7 +229,7 @@ fn region(draft: Draft, toks: &[Tok]) -> Res<Draft> {
         return err(head, "expected `region \"name\" {` or `region {`");
     }
     let (mut draft, index) = add_node(draft, new_node(name, Kind::Region, Some(scope), (head.line, head.col)));
-    draft.common.stack.push(index);
+    draft.common.open(index, head)?;
     Ok(draft)
 }
 
@@ -362,9 +339,13 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     }
 }
 
-/// Parses `[trigger {, trigger}] ['[' guard ']'] ['/' effect]`.
+/// Parses `[trigger {, trigger}] ['[' guard ']'] ['/' effect]`. A label quoted
+/// as a whole is one trigger, whatever it holds.
 fn parse_label(text: &str, line: usize, col: usize) -> Res<Label> {
     let text = text.trim();
+    if let Some(whole) = syntax::quoted(text) {
+        return Ok(Label { trigger: Some(whole.to_string()), guard: None, effect: None });
+    }
     let open = text.find('[');
     let slash = text.find('/');
     let guard_first = matches!((open, slash), (Some(o), Some(s)) if o < s) || (open.is_some() && slash.is_none());

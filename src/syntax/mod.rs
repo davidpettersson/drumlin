@@ -3,8 +3,10 @@
 
 //! Shared lexing, tokens, error formatting and did-you-mean suggestions.
 //!
-//! Lexing is lazy, line by line: an error on an earlier line is always reported
-//! before an error on a later one, whichever stage would find it.
+//! Lexing is lazy, line by line, so of the errors in single statements the
+//! first in the source is reported. What needs the whole source, such as an
+//! unknown name in a box-and-line diagram, is checked once every statement reads
+//! well: a statement at fault might have declared the name.
 //!
 //! `statement` holds the statement helpers every grammar shares.
 
@@ -22,6 +24,7 @@ pub enum T {
     Stereo(String),
     Arrow(String),
     Sym(char),
+    /// The rest of a line after `:`, without a comment. `label_text` gives what is drawn.
     Label(String),
 }
 
@@ -78,6 +81,56 @@ pub fn declared_twice(at: &Tok, name: &str) -> Diagnostic {
     Diagnostic::error(Code::DuplicateName, at, format!("`{name}` is already declared"))
 }
 
+/// How deep blocks may nest. Drawings stay readable far below this; the limit
+/// keeps a broken or hostile source from exhausting the stack.
+pub const MAX_DEPTH: usize = 64;
+
+/// The error for the block that `at` opens, when `depth` blocks are open already.
+pub fn check_depth(depth: usize, at: &Tok) -> Res<()> {
+    if depth < MAX_DEPTH {
+        return Ok(());
+    }
+    Err(Diagnostic::error(Code::Limit, at, format!("blocks may nest at most {MAX_DEPTH} deep")))
+}
+
+/// Whether a comment starts at `chars[i]`: a `#` or `//`. In a label it must
+/// stand apart, with whitespace on both sides, so `issue #4` and `http://x`
+/// survive.
+pub fn is_comment(chars: &[char], i: usize, in_label: bool) -> bool {
+    let marker = match (chars[i], chars.get(i + 1)) {
+        ('#', _) => 1,
+        ('/', Some('/')) => 2,
+        _ => return false,
+    };
+    let apart_before = i == 0 || chars[i - 1].is_whitespace();
+    let apart_after = chars.get(i + marker).is_none_or(|c| c.is_whitespace());
+    !in_label || (apart_before && apart_after)
+}
+
+/// Where the label at the front of `chars` ends: at a comment outside quotes,
+/// or with the line.
+pub fn label_end(chars: &[char]) -> usize {
+    let mut quoted = false;
+    for (i, &c) in chars.iter().enumerate() {
+        quoted ^= c == '"';
+        if !quoted && is_comment(chars, i, true) {
+            return i;
+        }
+    }
+    chars.len()
+}
+
+/// What stands between the quotes of a label that is quoted as a whole. The
+/// quotes keep text that would otherwise be structure, and are not drawn.
+pub fn quoted(label: &str) -> Option<&str> {
+    label.strip_prefix('"')?.strip_suffix('"').filter(|inner| !inner.contains('"'))
+}
+
+/// A label's text as drawn: without the quotes around the whole of it.
+pub fn label_text(label: &str) -> &str {
+    quoted(label).unwrap_or(label)
+}
+
 /// Splits one source line into tokens.
 pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
     let chars: Vec<char> = text.chars().collect();
@@ -89,7 +142,7 @@ pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
         let next = chars.get(i + 1).copied();
         if c.is_whitespace() {
             i += 1;
-        } else if c == '#' || (c == '/' && next == Some('/')) {
+        } else if is_comment(&chars, i, false) {
             break;
         } else if c == '"' {
             let start = i + 1;
@@ -99,8 +152,9 @@ pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
             i = start + end + 1;
             out.push(Tok { t: T::Str(chars[start..start + end].iter().collect()), line, col, end: i + 1 });
         } else if c == ':' {
-            let rest: String = chars[i + 1..].iter().collect();
-            out.push(Tok { t: T::Label(rest.trim().to_string()), line, col, end: chars.len() + 1 });
+            let end = i + 1 + label_end(&chars[i + 1..]);
+            let label: String = chars[i + 1..end].iter().collect();
+            out.push(Tok { t: T::Label(label.trim().to_string()), line, col, end: end + 1 });
             break;
         } else if c == '<' && next == Some('<') {
             let rest: String = chars[i + 2..].iter().collect();
@@ -271,4 +325,47 @@ pub fn did_you_mean(near: &Option<String>) -> String {
 #[cfg(test)]
 pub fn said<X>(result: Res<X>) -> Result<X, String> {
     result.map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn label(line: &str) -> String {
+        match tokenize(line, 1, &Lexicon { arrows: &["-->"], symbols: "{}" }).unwrap().pop() {
+            Some(Tok { t: T::Label(text), .. }) => text,
+            other => panic!("no label: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_comment_ends_a_label_only_when_it_stands_apart() {
+        assert_eq!(label("A --> B : go // why"), "go");
+        assert_eq!(label("A --> B : go # why"), "go");
+        assert_eq!(label("A --> B : go //"), "go");
+        assert_eq!(label("A --> B : issue #4 at http://x a//b"), "issue #4 at http://x a//b");
+        assert_eq!(label("A --> B : // why"), "");
+    }
+
+    #[test]
+    fn quotes_keep_a_comment_marker_in_a_label() {
+        assert_eq!(label("A --> B : \"go // there\" # why"), "\"go // there\"");
+        assert_eq!(label("A --> B : say \"a # b\" twice // why"), "say \"a # b\" twice");
+        assert_eq!(label_text("\"go // there\""), "go // there");
+        assert_eq!(label_text("say \"hi\""), "say \"hi\"");
+        assert_eq!(label_text("\"a\" or \"b\""), "\"a\" or \"b\"");
+        assert_eq!(label_text("\""), "\"");
+    }
+
+    #[test]
+    fn outside_a_label_a_comment_may_touch_the_words() {
+        let toks = tokenize("A --> B//why", 1, &Lexicon { arrows: &["-->"], symbols: "{}" }).unwrap();
+        assert_eq!(toks.len(), 3);
+    }
+
+    #[test]
+    fn a_token_knows_where_it_ends() {
+        let toks = tokenize("\"A b\" --> C : go # x", 1, &Lexicon { arrows: &["-->"], symbols: "{}" }).unwrap();
+        assert_eq!(toks.iter().map(|tok| (tok.col, tok.end)).collect::<Vec<_>>(), [(1, 6), (7, 10), (11, 12), (13, 18)]);
+    }
 }
