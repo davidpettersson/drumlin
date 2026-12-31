@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Sequence diagram grammar. Lines are cut into chunks first, so that a block
-//! brace in a label is recognised, then parsed by recursive descent over the
-//! statements of the file. Sequence order is the meaning, so names are resolved
-//! as the walk reaches them and a participant must be declared before its use.
+//! brace in a label is recognised, then a `Parser` reads the statements of the
+//! file by recursive descent. Sequence order is the meaning, so names are
+//! resolved as the parser reaches them and a participant must be declared before
+//! its use.
 
 use super::model::*;
 use crate::core::geometry::Side;
+use crate::core::style::Style;
 use crate::diagnostic::{Code, Diagnostic, Position};
+use crate::diagrams::{engine, style};
 use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Lexicon, Res, Stmts, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -121,7 +124,7 @@ fn line_statements(text: &str, line: usize) -> Res<Vec<Vec<Tok>>> {
 }
 
 /// The statements of the file. Lex errors are kept in place, so they are only
-/// reported when the walk reaches them.
+/// reported when the parser reaches them.
 fn statements(source: &str) -> Vec<Res<Vec<Tok>>> {
     source
         .lines()
@@ -133,80 +136,13 @@ fn statements(source: &str) -> Vec<Res<Vec<Tok>>> {
         .collect()
 }
 
-/// One enclosing message block: who executes it and who it would reply to.
-#[derive(Clone, Copy)]
-struct Call {
-    callee: End,
-    caller: End,
-}
-
-/// Everything the walk has resolved so far.
-struct Ctx {
-    style: crate::core::style::Style,
-    title: Option<String>,
-    participants: Vec<Participant>,
-    names: BTreeMap<String, usize>,
-    destroyed: BTreeSet<usize>,
-    calls: Vec<Call>,
-    /// How many blocks are open: message blocks and fragments.
-    depth: usize,
-    line_count: usize,
-}
-
 /// A label as drawn, with its keywords in guillemets.
 fn label_text(text: &str) -> String {
     syntax::guillemets(syntax::label_text(text))
 }
 
-fn lookup(ctx: &Ctx, tok: &Tok) -> Res<usize> {
-    let Some(name) = name_of(tok) else {
-        return err(tok, format!("expected a participant name, found {}", describe(tok)));
-    };
-    match ctx.names.get(&name) {
-        Some(&index) => Ok(index),
-        None => {
-            let near = nearest(ctx.names.keys(), &name);
-            let hint = did_you_mean(&near);
-            let message = format!("unknown participant `{name}`{hint}; declare it with `participant` before its first use");
-            Err(Diagnostic::error(Code::UnknownName, tok, message).suggesting(near))
-        }
-    }
-}
-
-fn alive(ctx: &Ctx, tok: &Tok) -> Res<usize> {
-    let index = lookup(ctx, tok)?;
-    if ctx.destroyed.contains(&index) {
-        return err(tok, format!("`{}` was already destroyed", ctx.participants[index].name));
-    }
-    Ok(index)
-}
-
-fn declare(mut ctx: Ctx, name_tok: &Tok, id: String, participant: Participant) -> Res<(Ctx, usize)> {
-    if ctx.names.contains_key(&id) {
-        return Err(syntax::declared_twice(name_tok, &id));
-    }
-    let index = ctx.participants.len();
-    ctx.participants.push(participant);
-    ctx.names.insert(id, index);
-    Ok((ctx, index))
-}
-
-/// `name [as alias] [<<stereotype>>]` at the start of `toks`, for a new participant.
-fn new_participant(ctx: Ctx, toks: &[Tok], figure: Figure) -> Res<(Ctx, usize)> {
-    let name_tok = &toks[0];
-    let Some(name) = name_of(name_tok) else {
-        return err(name_tok, format!("expected a name, found {}", describe(name_tok)));
-    };
-    let options = syntax::decl_options(&toks[1..], syntax::DeclOptions::default())?;
-    if options.opens {
-        return err(name_tok, "a participant has no `{ }` body");
-    }
-    let id = options.alias.unwrap_or_else(|| name.clone());
-    declare(ctx, name_tok, id, Participant { name, stereotype: options.stereotype, figure })
-}
-
 /// Splits off a trailing `[: label] [{]`.
-fn trailer(toks: &[Tok]) -> Res<(&[Tok], Option<String>, bool)> {
+fn trailer(toks: &[Tok]) -> (&[Tok], Option<String>, bool) {
     let (toks, opens) = match toks.split_last() {
         Some((Tok { t: T::Sym('{'), .. }, front)) => (front, true),
         _ => (toks, false),
@@ -215,7 +151,7 @@ fn trailer(toks: &[Tok]) -> Res<(&[Tok], Option<String>, bool)> {
         Some((Tok { t: T::Label(text), .. }, front)) => (front, Some(label_text(text))),
         _ => (toks, None),
     };
-    Ok((toks, label, opens))
+    (toks, label, opens)
 }
 
 fn sort_of(arrow: &str) -> Sort {
@@ -234,43 +170,9 @@ fn block_opener(sort: Sort, to: End) -> Option<&'static str> {
     }
 }
 
-/// The message statement forms, with the participant created by `new` if any.
-fn message(ctx: Ctx, toks: &[Tok]) -> Res<(Ctx, Message, bool)> {
+/// The error for a statement of no known form.
+fn not_a_message<X>(toks: &[Tok]) -> Res<X> {
     let head = &toks[0];
-    let (front, label, opens) = trailer(toks)?;
-    let (ctx, from, to, sort, at) = match front {
-        [Tok { t: T::Sym('['), .. }, Tok { t: T::Arrow(arrow), .. }, target, rest @ ..] => {
-            reject_rest(rest)?;
-            let to = End::Life(alive(&ctx, target)?);
-            (ctx, End::Boundary(Side::Left), to, sort_of(arrow), target)
-        }
-        [source, Tok { t: T::Arrow(arrow), .. }, Tok { t: T::Sym(']'), .. }, rest @ ..] => {
-            reject_rest(rest)?;
-            let from = End::Life(alive(&ctx, source)?);
-            (ctx, from, End::Boundary(Side::Right), sort_of(arrow), source)
-        }
-        [source, Tok { t: T::Arrow(_), .. }, Tok { t: T::Ident(k), .. }, declared @ ..] if k == "new" && !declared.is_empty() => {
-            let from = End::Life(alive(&ctx, source)?);
-            let (ctx, created) = new_participant(ctx, declared, Figure::Box)?;
-            (ctx, from, End::Life(created), Sort::Create, source)
-        }
-        [source, Tok { t: T::Arrow(arrow), .. }, target, rest @ ..] => {
-            reject_rest(rest)?;
-            let from = End::Life(alive(&ctx, source)?);
-            let to = End::Life(alive(&ctx, target)?);
-            (ctx, from, to, sort_of(arrow), source)
-        }
-        _ => return not_a_message(toks, head),
-    };
-    if opens {
-        if let Some(problem) = block_opener(sort, to) {
-            return err(at, problem);
-        }
-    }
-    Ok((ctx, Message { from, to, sort, label }, opens))
-}
-
-fn not_a_message<X>(toks: &[Tok], head: &Tok) -> Res<X> {
     if let (T::Ident(word), Some(next)) = (&head.t, toks.get(1)) {
         return err(
             next,
@@ -281,43 +183,6 @@ fn not_a_message<X>(toks: &[Tok], head: &Tok) -> Res<X> {
         return err(head, format!("incomplete statement `{word}`{}", did_you_mean(&nearest(KEYWORDS.iter(), word))));
     }
     err(head, format!("unexpected {}", describe(head)))
-}
-
-/// `over a, b` / `left of a` / `right of a`, then the label.
-fn place_and_text(ctx: &Ctx, toks: &[Tok]) -> Res<(NotePlace, String)> {
-    let head = &toks[0];
-    let (front, text, opens) = trailer(&toks[1..])?;
-    let Some(text) = text.filter(|_| !opens) else {
-        return err(head, "expected `note over <participant>: <text>`, or `left of` or `right of`");
-    };
-    let place = match front {
-        [Tok { t: T::Ident(k), .. }, list @ ..] if k == "over" => NotePlace::Over(participant_list(ctx, list, head)?),
-        [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "left" => {
-            NotePlace::LeftOf(alive(ctx, target)?)
-        }
-        [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "right" => {
-            NotePlace::RightOf(alive(ctx, target)?)
-        }
-        _ => return err(head, "expected `note over <participant>: <text>`, or `left of` or `right of`"),
-    };
-    Ok((place, text))
-}
-
-fn participant_list(ctx: &Ctx, list: &[Tok], head: &Tok) -> Res<Vec<usize>> {
-    let mut names = list.iter().filter(|tok| tok.t != T::Sym(',')).peekable();
-    if names.peek().is_none() {
-        return err(head, "expected at least one participant after `over`");
-    }
-    names.map(|tok| alive(ctx, tok)).collect()
-}
-
-fn reference(ctx: &Ctx, toks: &[Tok]) -> Res<(Vec<usize>, String)> {
-    let head = &toks[0];
-    let (front, text, _) = trailer(&toks[1..])?;
-    match (front, text) {
-        ([Tok { t: T::Ident(k), .. }, list @ ..], Some(text)) if k == "over" => Ok((participant_list(ctx, list, head)?, text)),
-        _ => err(head, "expected `ref over <participant>[, <participant>]: <name>`"),
-    }
 }
 
 fn operator_of(word: &str) -> Option<Operator> {
@@ -354,12 +219,6 @@ fn continuation(operator: Operator) -> Option<&'static str> {
     }
 }
 
-fn operand<'a>(ctx: Ctx, header: &[Tok], rest: Stmts<'a>, open: &str) -> Res<(Ctx, Operand, Stmts<'a>)> {
-    let guard = operand_header(header)?;
-    let (ctx, body, rest) = nested(ctx, &header[0], rest, open)?;
-    Ok((ctx, Operand { guard, body }, rest))
-}
-
 /// `(1,5)`-style loop bounds become part of the operator, as in `loop(1,5)`.
 fn split_bounds(operator: Operator, guard: Option<String>) -> (Option<String>, Option<String>) {
     match guard {
@@ -376,186 +235,334 @@ fn merged_destroyed(operator: Operator, entry: &BTreeSet<usize>, ends: Vec<BTree
     }
 }
 
-fn fragment<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmts<'a>)> {
-    let head = &toks[0];
-    let word = keyword(toks).to_string();
-    let operator = operator_of(&word).unwrap_or(Operator::Opt);
-    let entry = ctx.destroyed.clone();
-    let (ctx, first, rest) = operand(ctx, toks, rest, &word)?;
-    let more = continuation(operator);
-    let mut ends = vec![ctx.destroyed.clone()];
-    let (mut ctx, mut operands, mut rest) = (Ctx { destroyed: entry.clone(), ..ctx }, vec![first], rest);
-    while let Some(Ok(next)) = rest.first().filter(|next| matches!(next, Ok(n) if more == Some(keyword(n)))) {
-        let (done, parsed, after) = operand(ctx, next, &rest[1..], &word)?;
-        ends.push(done.destroyed.clone());
-        ctx = Ctx { destroyed: entry.clone(), ..done };
-        operands.push(parsed);
-        rest = after;
-    }
-    if operands.iter().all(|o| o.body.is_empty()) {
-        return err(head, format!("the `{word}` fragment is empty"));
-    }
-    let (bounds, guard) = split_bounds(operator, operands[0].guard.clone());
-    operands[0].guard = guard;
-    let destroyed = merged_destroyed(operator, &entry, ends);
-    Ok((Ctx { destroyed, ..ctx }, Item::Fragment(Fragment { operator, bounds, operands }), rest))
-}
-
-fn call_body<'a>(ctx: Ctx, message: &Message, rest: Stmts<'a>, head: &Tok, opener: &str) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
-    let mut ctx = ctx;
-    ctx.calls.push(Call { callee: message.to, caller: message.from });
-    let (mut ctx, body, rest) = nested(ctx, head, rest, opener)?;
-    ctx.calls.pop();
-    Ok((ctx, body, rest))
-}
-
-fn message_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmts<'a>)> {
-    let opener = message_name(toks);
-    let (ctx, parsed, opens) = message(ctx, toks)?;
-    if !opens {
-        return Ok((ctx, Item::Message(parsed), rest));
-    }
-    let (ctx, body, rest) = call_body(ctx, &parsed, rest, &toks[0], &opener)?;
-    Ok((ctx, Item::Call(parsed, body), rest))
-}
-
 fn message_name(toks: &[Tok]) -> String {
     toks.iter().find_map(name_of).unwrap_or_else(|| "message".to_string())
 }
 
-/// `create <name> [as alias] [<<stereotype>>] [: label] [{`, sent by the running block.
-fn create<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmts<'a>)> {
-    let head = &toks[0];
-    let (front, label, opens) = trailer(toks)?;
-    if front.len() < 2 {
-        return err(head, "expected a name after `create`");
-    }
-    let Some(sender) = ctx.calls.last().map(|call| call.callee) else {
-        return err(head, "`create` outside a block has no sender; write `<sender> -> new <name>`");
-    };
-    let (ctx, created) = new_participant(ctx, &front[1..], Figure::Box)?;
-    let parsed = Message { from: sender, to: End::Life(created), sort: Sort::Create, label };
-    if !opens {
-        return Ok((ctx, Item::Message(parsed), rest));
-    }
-    let (ctx, body, rest) = call_body(ctx, &parsed, rest, head, "create")?;
-    Ok((ctx, Item::Call(parsed, body), rest))
+/// One enclosing message block: who executes it and who it would reply to.
+#[derive(Clone, Copy)]
+struct Call {
+    callee: End,
+    caller: End,
 }
 
-fn return_message(ctx: &Ctx, toks: &[Tok]) -> Res<Item> {
-    let head = &toks[0];
-    let Some(call) = ctx.calls.last() else {
-        return err(head, "`return` belongs inside a message block");
-    };
-    let label = match toks.get(1) {
-        Some(Tok { t: T::Label(text), .. }) => Some(label_text(text)),
-        _ => None,
-    };
-    Ok(Item::Return(Message { from: call.callee, to: call.caller, sort: Sort::Reply, label }))
+/// Reads the statements in order, and holds everything they have settled so far.
+struct Parser<'a> {
+    /// The statements still to read.
+    rest: Stmts<'a>,
+    line_count: usize,
+    style: Style,
+    title: Option<String>,
+    participants: Vec<Participant>,
+    names: BTreeMap<String, usize>,
+    destroyed: BTreeSet<usize>,
+    /// The open message blocks, the innermost last.
+    calls: Vec<Call>,
+    /// How many blocks are open: message blocks and fragments.
+    depth: usize,
 }
 
-fn declaration<'a>(ctx: Ctx, toks: &[Tok], figure: Figure, rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
-    let head = &toks[0];
-    if toks.len() < 2 {
-        return err(head, "expected a name after the keyword");
-    }
-    let (ctx, _) = new_participant(ctx, &toks[1..], figure)?;
-    Ok((ctx, Vec::new(), rest))
-}
-
-fn note<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
-    let (place, text) = place_and_text(&ctx, toks)?;
-    Ok((ctx, vec![Item::Note(place, text)], rest))
-}
-
-fn destroy<'a>(mut ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
-    let head = &toks[0];
-    let Some(target) = toks.get(1) else {
-        return err(head, "expected a participant after `destroy`");
-    };
-    let index = alive(&ctx, target)?;
-    reject_rest(&toks[2..])?;
-    ctx.destroyed.insert(index);
-    Ok((ctx, vec![Item::Destroy(index)], rest))
-}
-
-/// One statement, as zero or one item plus the statements left to read.
-fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
-    let head = &toks[0];
-    let word = keyword(toks).to_string();
-    let single = |(ctx, item, rest)| Ok((ctx, vec![item], rest));
-    match word.as_str() {
-        "diagram" => Ok((Ctx { title: syntax::header_title(toks, "sequence")?, ..ctx }, Vec::new(), rest)),
-        "style" if crate::diagrams::style::is_statement(toks) => {
-            Ok((Ctx { style: crate::diagrams::style::statement(toks)?, ..ctx }, Vec::new(), rest))
+impl<'a> Parser<'a> {
+    fn new(stmts: Stmts<'a>, line_count: usize) -> Parser<'a> {
+        Parser {
+            rest: stmts,
+            line_count,
+            style: Style::default(),
+            title: None,
+            participants: Vec::new(),
+            names: BTreeMap::new(),
+            destroyed: BTreeSet::new(),
+            calls: Vec::new(),
+            depth: 0,
         }
-        "layout" if crate::diagrams::engine::is_statement(toks) => crate::diagrams::engine::not_layered("sequence", head),
-        "participant" => declaration(ctx, toks, Figure::Box, rest),
-        "actor" => declaration(ctx, toks, Figure::Actor, rest),
-        "create" => create(ctx, toks, rest).and_then(single),
-        "destroy" => destroy(ctx, toks, rest),
-        "return" => {
-            let item = return_message(&ctx, toks)?;
-            Ok((ctx, vec![item], rest))
-        }
-        "note" => note(ctx, toks, rest),
-        "ref" => {
-            let (over, text) = reference(&ctx, toks)?;
-            Ok((ctx, vec![Item::Ref(over, text)], rest))
-        }
-        "else" | "and" => err(head, format!("`{word}` must follow the `}}` of {}", if word == "else" { "an `alt`" } else { "a `par`" })),
-        _ if operator_of(&word).is_some() => fragment(ctx, toks, rest).and_then(single),
-        _ => message_statement(ctx, toks, rest).and_then(single),
     }
-}
 
-/// The block that the statement at `head` opens, called `open` in errors.
-fn nested<'a>(ctx: Ctx, head: &Tok, rest: Stmts<'a>, open: &str) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
-    syntax::check_depth(ctx.depth, head)?;
-    let depth = ctx.depth;
-    let (ctx, body, rest) = block(Ctx { depth: depth + 1, ..ctx }, rest, Some(open))?;
-    Ok((Ctx { depth, ..ctx }, body, rest))
-}
+    /// The next statement, or its lexical error, or `None` at the end of the file.
+    fn next(&mut self) -> Res<Option<&'a [Tok]>> {
+        let Some((next, after)) = self.rest.split_first() else { return Ok(None) };
+        self.rest = after;
+        next.as_ref().map(|toks| Some(toks.as_slice())).map_err(Diagnostic::clone)
+    }
 
-/// Reads statements up to the closing `}` of a block, or to the end of the file.
-fn block<'a>(mut ctx: Ctx, mut rest: Stmts<'a>, open: Option<&str>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
-    let mut items = Vec::new();
-    loop {
-        let Some((next, after)) = rest.split_first() else {
-            return match open {
-                Some(name) => err((ctx.line_count, 1), format!("missing `}}` for `{name}`")),
-                None => Ok((ctx, items, rest)),
-            };
+    /// The next statement, if it starts with `word`.
+    fn next_if(&mut self, word: &str) -> Option<&'a [Tok]> {
+        match self.rest.split_first() {
+            Some((Ok(toks), after)) if keyword(toks) == word => {
+                self.rest = after;
+                Some(toks)
+            }
+            _ => None,
+        }
+    }
+
+    fn lookup(&self, tok: &Tok) -> Res<usize> {
+        let Some(name) = name_of(tok) else {
+            return err(tok, format!("expected a participant name, found {}", describe(tok)));
         };
-        let toks = next.as_ref().map_err(Diagnostic::clone)?;
-        if toks[0].t == T::Sym('}') {
-            return match open {
-                Some(_) => Ok((ctx, items, after)),
-                None => err(&toks[0], "unmatched `}`"),
-            };
+        match self.names.get(&name) {
+            Some(&index) => Ok(index),
+            None => {
+                let near = nearest(self.names.keys(), &name);
+                let hint = did_you_mean(&near);
+                let message = format!("unknown participant `{name}`{hint}; declare it with `participant` before its first use");
+                Err(Diagnostic::error(Code::UnknownName, tok, message).suggesting(near))
+            }
         }
-        let (updated, produced, remaining) = statement(ctx, toks, after)?;
-        ctx = updated;
-        items.extend(produced);
-        rest = remaining;
+    }
+
+    fn alive(&self, tok: &Tok) -> Res<usize> {
+        let index = self.lookup(tok)?;
+        if self.destroyed.contains(&index) {
+            return err(tok, format!("`{}` was already destroyed", self.participants[index].name));
+        }
+        Ok(index)
+    }
+
+    /// `name [as alias] [<<stereotype>>]` at the start of `toks`, for a new participant.
+    fn new_participant(&mut self, toks: &[Tok], figure: Figure) -> Res<usize> {
+        let name_tok = &toks[0];
+        let Some(name) = name_of(name_tok) else {
+            return err(name_tok, format!("expected a name, found {}", describe(name_tok)));
+        };
+        let options = syntax::decl_options(&toks[1..], syntax::DeclOptions::default())?;
+        if options.opens {
+            return err(name_tok, "a participant has no `{ }` body");
+        }
+        let id = options.alias.unwrap_or_else(|| name.clone());
+        if self.names.contains_key(&id) {
+            return Err(syntax::declared_twice(name_tok, &id));
+        }
+        let index = self.participants.len();
+        self.participants.push(Participant { name, stereotype: options.stereotype, figure });
+        self.names.insert(id, index);
+        Ok(index)
+    }
+
+    fn declaration(&mut self, toks: &[Tok], figure: Figure) -> Res<()> {
+        if toks.len() < 2 {
+            return err(&toks[0], "expected a name after the keyword");
+        }
+        self.new_participant(&toks[1..], figure)?;
+        Ok(())
+    }
+
+    /// The message statement forms, creating the participant of a `new`, and
+    /// whether a block follows.
+    fn message(&mut self, toks: &[Tok]) -> Res<(Message, bool)> {
+        let (front, label, opens) = trailer(toks);
+        let (from, to, sort, at) = match front {
+            [Tok { t: T::Sym('['), .. }, Tok { t: T::Arrow(arrow), .. }, target, rest @ ..] => {
+                reject_rest(rest)?;
+                (End::Boundary(Side::Left), End::Life(self.alive(target)?), sort_of(arrow), target)
+            }
+            [source, Tok { t: T::Arrow(arrow), .. }, Tok { t: T::Sym(']'), .. }, rest @ ..] => {
+                reject_rest(rest)?;
+                (End::Life(self.alive(source)?), End::Boundary(Side::Right), sort_of(arrow), source)
+            }
+            [source, Tok { t: T::Arrow(_), .. }, Tok { t: T::Ident(k), .. }, declared @ ..] if k == "new" && !declared.is_empty() => {
+                let from = End::Life(self.alive(source)?);
+                (from, End::Life(self.new_participant(declared, Figure::Box)?), Sort::Create, source)
+            }
+            [source, Tok { t: T::Arrow(arrow), .. }, target, rest @ ..] => {
+                reject_rest(rest)?;
+                let from = End::Life(self.alive(source)?);
+                (from, End::Life(self.alive(target)?), sort_of(arrow), source)
+            }
+            _ => return not_a_message(toks),
+        };
+        if opens {
+            if let Some(problem) = block_opener(sort, to) {
+                return err(at, problem);
+            }
+        }
+        Ok((Message { from, to, sort, label }, opens))
+    }
+
+    fn message_statement(&mut self, toks: &[Tok]) -> Res<Item> {
+        let (message, opens) = self.message(toks)?;
+        if !opens {
+            return Ok(Item::Message(message));
+        }
+        self.call(message, &toks[0], &message_name(toks))
+    }
+
+    /// `create <name> [as alias] [<<stereotype>>] [: label] [{`, sent by the running block.
+    fn create(&mut self, toks: &[Tok]) -> Res<Item> {
+        let head = &toks[0];
+        let (front, label, opens) = trailer(toks);
+        if front.len() < 2 {
+            return err(head, "expected a name after `create`");
+        }
+        let Some(sender) = self.calls.last().map(|call| call.callee) else {
+            return err(head, "`create` outside a block has no sender; write `<sender> -> new <name>`");
+        };
+        let created = self.new_participant(&front[1..], Figure::Box)?;
+        let message = Message { from: sender, to: End::Life(created), sort: Sort::Create, label };
+        if !opens {
+            return Ok(Item::Message(message));
+        }
+        self.call(message, head, "create")
+    }
+
+    /// The block of `message`, which the statement at `head` opens.
+    fn call(&mut self, message: Message, head: &Tok, name: &str) -> Res<Item> {
+        self.calls.push(Call { callee: message.to, caller: message.from });
+        let body = self.block(head, name)?;
+        self.calls.pop();
+        Ok(Item::Call(message, body))
+    }
+
+    fn return_message(&self, toks: &[Tok]) -> Res<Item> {
+        let Some(call) = self.calls.last() else {
+            return err(&toks[0], "`return` belongs inside a message block");
+        };
+        let label = match toks.get(1) {
+            Some(Tok { t: T::Label(text), .. }) => Some(label_text(text)),
+            _ => None,
+        };
+        Ok(Item::Return(Message { from: call.callee, to: call.caller, sort: Sort::Reply, label }))
+    }
+
+    fn destroy(&mut self, toks: &[Tok]) -> Res<Item> {
+        let Some(target) = toks.get(1) else {
+            return err(&toks[0], "expected a participant after `destroy`");
+        };
+        let index = self.alive(target)?;
+        reject_rest(&toks[2..])?;
+        self.destroyed.insert(index);
+        Ok(Item::Destroy(index))
+    }
+
+    fn participant_list(&self, list: &[Tok], head: &Tok) -> Res<Vec<usize>> {
+        let mut names = list.iter().filter(|tok| tok.t != T::Sym(',')).peekable();
+        if names.peek().is_none() {
+            return err(head, "expected at least one participant after `over`");
+        }
+        names.map(|tok| self.alive(tok)).collect()
+    }
+
+    /// `over a, b` / `left of a` / `right of a`, then the label.
+    fn note(&self, toks: &[Tok]) -> Res<Item> {
+        const FORM: &str = "expected `note over <participant>: <text>`, or `left of` or `right of`";
+        let head = &toks[0];
+        let (front, Some(text), false) = trailer(&toks[1..]) else {
+            return err(head, FORM);
+        };
+        let place = match front {
+            [Tok { t: T::Ident(k), .. }, list @ ..] if k == "over" => NotePlace::Over(self.participant_list(list, head)?),
+            [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "left" => {
+                NotePlace::LeftOf(self.alive(target)?)
+            }
+            [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "right" => {
+                NotePlace::RightOf(self.alive(target)?)
+            }
+            _ => return err(head, FORM),
+        };
+        Ok(Item::Note(place, text))
+    }
+
+    fn reference(&self, toks: &[Tok]) -> Res<Item> {
+        let head = &toks[0];
+        match trailer(&toks[1..]) {
+            ([Tok { t: T::Ident(k), .. }, list @ ..], Some(text), _) if k == "over" => {
+                Ok(Item::Ref(self.participant_list(list, head)?, text))
+            }
+            _ => err(head, "expected `ref over <participant>[, <participant>]: <name>`"),
+        }
+    }
+
+    fn operand(&mut self, header: &[Tok], name: &str) -> Res<Operand> {
+        let guard = operand_header(header)?;
+        let body = self.block(&header[0], name)?;
+        Ok(Operand { guard, body })
+    }
+
+    /// A fragment and its operands. Each operand starts with the lifelines that
+    /// were alive before the fragment.
+    fn fragment(&mut self, toks: &[Tok], operator: Operator) -> Res<Item> {
+        let word = operator.keyword();
+        let entry = self.destroyed.clone();
+        let mut operands = vec![self.operand(toks, word)?];
+        let mut ends = vec![std::mem::replace(&mut self.destroyed, entry.clone())];
+        while let Some(header) = continuation(operator).and_then(|more| self.next_if(more)) {
+            operands.push(self.operand(header, word)?);
+            ends.push(std::mem::replace(&mut self.destroyed, entry.clone()));
+        }
+        if operands.iter().all(|o| o.body.is_empty()) {
+            return err(&toks[0], format!("the `{word}` fragment is empty"));
+        }
+        let (bounds, guard) = split_bounds(operator, operands[0].guard.take());
+        operands[0].guard = guard;
+        self.destroyed = merged_destroyed(operator, &entry, ends);
+        Ok(Item::Fragment(Fragment { operator, bounds, operands }))
+    }
+
+    /// One statement, and the item it adds to the drawing, if any.
+    fn statement(&mut self, toks: &[Tok]) -> Res<Option<Item>> {
+        let head = &toks[0];
+        let word = keyword(toks);
+        let item = match word {
+            "diagram" => {
+                self.title = syntax::header_title(toks, "sequence")?;
+                return Ok(None);
+            }
+            "style" if style::is_statement(toks) => {
+                self.style = style::statement(toks)?;
+                return Ok(None);
+            }
+            "layout" if engine::is_statement(toks) => return engine::not_layered("sequence", head),
+            "participant" => return self.declaration(toks, Figure::Box).map(|()| None),
+            "actor" => return self.declaration(toks, Figure::Actor).map(|()| None),
+            "create" => self.create(toks)?,
+            "destroy" => self.destroy(toks)?,
+            "return" => self.return_message(toks)?,
+            "note" => self.note(toks)?,
+            "ref" => self.reference(toks)?,
+            "else" => return err(head, "`else` must follow the `}` of an `alt`"),
+            "and" => return err(head, "`and` must follow the `}` of a `par`"),
+            _ => match operator_of(word) {
+                Some(operator) => self.fragment(toks, operator)?,
+                None => self.message_statement(toks)?,
+            },
+        };
+        Ok(Some(item))
+    }
+
+    /// The items of the block that the statement at `head` opens, up to its
+    /// `}`. Errors call the block `name`.
+    fn block(&mut self, head: &Tok, name: &str) -> Res<Vec<Item>> {
+        syntax::check_depth(self.depth, head)?;
+        self.depth += 1;
+        let mut items = Vec::new();
+        while let Some(toks) = self.next()? {
+            if toks[0].t == T::Sym('}') {
+                self.depth -= 1;
+                return Ok(items);
+            }
+            items.extend(self.statement(toks)?);
+        }
+        err((self.line_count, 1), format!("missing `}}` for `{name}`"))
+    }
+
+    /// The items outside any block, up to the end of the file.
+    fn file(&mut self) -> Res<Vec<Item>> {
+        let mut items = Vec::new();
+        while let Some(toks) = self.next()? {
+            if toks[0].t == T::Sym('}') {
+                return err(&toks[0], "unmatched `}`");
+            }
+            items.extend(self.statement(toks)?);
+        }
+        Ok(items)
     }
 }
 
 pub fn parse(source: &str) -> Res<Diagram> {
     let stmts = statements(source);
-    let ctx = Ctx {
-        style: Default::default(),
-        title: None,
-        participants: Vec::new(),
-        names: BTreeMap::new(),
-        destroyed: BTreeSet::new(),
-        calls: Vec::new(),
-        depth: 0,
-        line_count: source.lines().count(),
-    };
-    let (ctx, items, _) = block(ctx, &stmts, None)?;
-    if ctx.participants.is_empty() {
+    let mut parser = Parser::new(&stmts, source.lines().count());
+    let items = parser.file()?;
+    if parser.participants.is_empty() {
         return err((1, 1), "a sequence diagram needs at least one participant; declare one with `participant <name>`");
     }
-    Ok(Diagram { style: ctx.style, title: ctx.title, participants: ctx.participants, items })
+    Ok(Diagram { style: parser.style, title: parser.title, participants: parser.participants, items })
 }
