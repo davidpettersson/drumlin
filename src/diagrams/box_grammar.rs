@@ -3,8 +3,8 @@
 
 //! Grammar shared by the box-and-line kinds: component, package and state. It
 //! reads the `direction`, layout hint and `note` statements, closes blocks, and
-//! resolves names and hints. Each parser keeps its own `Draft` of nodes and edges
-//! around the `Common` part.
+//! resolves names and hints. Each kind has its own `Parser`, which keeps the nodes
+//! and edges, around the `Common` part.
 
 use super::boxes::Hint;
 use super::engine::{self, LayoutEngine};
@@ -12,7 +12,7 @@ use super::style;
 use crate::core::geometry::Direction;
 use crate::core::style::Style;
 use crate::diagnostic::{Code, Diagnostic};
-use crate::syntax::{self, did_you_mean, err, name_of, nearest, Res, Tok, T};
+use crate::syntax::{self, did_you_mean, err, expect_name, name_of, nearest, Res, Tok, T};
 use std::collections::BTreeMap;
 
 /// Declared names, or aliases, to node indices.
@@ -37,12 +37,30 @@ pub(super) fn placement(word: &str, first: Tok, second: Tok) -> RawHint {
     RawHint { keyword: word.to_string(), refs: vec![first, second] }
 }
 
-/// The hint of an `align a b ...` statement.
+/// The hint of an `align a b ...` statement, with or without commas.
 pub(super) fn align(toks: &[Tok]) -> RawHint {
-    RawHint { keyword: "align".into(), refs: toks[1..].to_vec() }
+    RawHint { keyword: "align".into(), refs: toks[1..].iter().filter(|tok| !is_comma(tok)).cloned().collect() }
 }
 
-/// What every box-and-line draft holds besides its nodes and edges.
+fn is_comma(tok: &Tok) -> bool {
+    tok.t == T::Sym(',')
+}
+
+/// Fails unless `list` holds only names, with at most one comma between two.
+fn check_names(list: &[Tok]) -> Res<()> {
+    for (i, tok) in list.iter().enumerate() {
+        let between = i > 0 && !is_comma(&list[i - 1]);
+        if !(is_comma(tok) && between) {
+            expect_name(tok)?;
+        }
+    }
+    match list.last() {
+        Some(comma) if is_comma(comma) => err(comma, "expected a name after `,`"),
+        _ => Ok(()),
+    }
+}
+
+/// What every box-and-line parser holds besides its nodes and edges.
 pub(super) struct Common {
     pub title: Option<String>,
     pub direction: Direction,
@@ -89,8 +107,11 @@ impl Common {
             "direction" => self.direction = direction(toks)?,
             "layout" if engine::is_statement(toks) => self.engine = engine::statement(toks)?,
             "style" if style::is_statement(toks) => self.style = style::statement(toks)?,
-            "align" => self.hints.push(align(toks)),
-            _ if toks[0].t == T::Sym('}') => self.stack = close_block(std::mem::take(&mut self.stack), &toks[0])?,
+            "align" => {
+                check_names(&toks[1..])?;
+                self.hints.push(align(toks));
+            }
+            _ if toks[0].t == T::Sym('}') => close_block(&mut self.stack, &toks[0])?,
             _ => return Ok(false),
         }
         Ok(true)
@@ -108,21 +129,23 @@ impl Common {
 
 /// The flow of a `direction right` or `direction down` statement.
 pub(super) fn direction(toks: &[Tok]) -> Res<Direction> {
-    let head = &toks[0];
-    match toks.get(1).and_then(name_of).as_deref() {
-        Some("right") => Ok(Direction::Right),
-        Some("down") => Ok(Direction::Down),
-        _ => err(head, "expected `direction right` or `direction down`"),
-    }
+    let direction = match toks.get(1).and_then(name_of).as_deref() {
+        Some("right") => Direction::Right,
+        Some("down") => Direction::Down,
+        _ => return err(&toks[0], "expected `direction right` or `direction down`"),
+    };
+    syntax::reject_rest(&toks[2..])?;
+    Ok(direction)
 }
 
-/// The block stack after a `}`. The root, at the bottom, is never closed.
-pub(super) fn close_block(mut stack: Vec<usize>, head: &Tok) -> Res<Vec<usize>> {
+/// Takes the block that a `}` closes off the stack. The root, at the bottom, is
+/// never closed.
+fn close_block(stack: &mut Vec<usize>, head: &Tok) -> Res<()> {
     if stack.len() == 1 {
         return err(head, "unmatched `}`");
     }
     stack.pop();
-    Ok(stack)
+    Ok(())
 }
 
 /// The target and text of a `note <target>: <text>` statement.
@@ -134,6 +157,7 @@ pub(super) fn note(toks: &[Tok]) -> Res<(Tok, String)> {
     let Some(Tok { t: T::Label(text), .. }) = toks.get(2) else {
         return err(head, "expected `note <target>: <text>`");
     };
+    expect_name(&target)?;
     Ok((target, syntax::label_text(text).to_string()))
 }
 
@@ -146,7 +170,7 @@ pub(super) fn unknown<X>(names: &Names, tok: &Tok, name: &str) -> Res<X> {
 
 /// The node a name token refers to.
 pub(super) fn lookup(names: &Names, tok: &Tok) -> Res<usize> {
-    let name = name_of(tok).unwrap_or_default();
+    let name = expect_name(tok)?;
     match names.get(&name) {
         Some(&n) => Ok(n),
         None => unknown(names, tok, &name),
@@ -198,7 +222,8 @@ mod tests {
     #[test]
     fn direction_reads_right_or_down() {
         assert_eq!(said(direction(&toks("direction right"))), Ok(Direction::Right));
-        assert_eq!(said(direction(&toks("direction down extra"))), Ok(Direction::Down));
+        assert_eq!(said(direction(&toks("direction down"))), Ok(Direction::Down));
+        assert_eq!(said(direction(&toks("direction down extra"))), Err("1:16: error: unexpected `extra`".to_string()));
         let expected = Err("1:1: error: expected `direction right` or `direction down`".to_string());
         assert_eq!(said(direction(&toks("direction up"))), expected);
         assert_eq!(said(direction(&toks("direction"))), expected);
@@ -207,14 +232,17 @@ mod tests {
     #[test]
     fn closing_the_root_is_unmatched() {
         let brace = &toks("}")[0];
-        assert_eq!(said(close_block(vec![0, 4], brace)), Ok(vec![0]));
-        assert_eq!(said(close_block(vec![0], brace)), Err("1:1: error: unmatched `}`".to_string()));
+        let mut stack = vec![0, 4];
+        assert_eq!(said(close_block(&mut stack, brace)), Ok(()));
+        assert_eq!(stack, [0]);
+        assert_eq!(said(close_block(&mut stack, brace)), Err("1:1: error: unmatched `}`".to_string()));
     }
 
     #[test]
     fn a_note_needs_a_target_and_text() {
         let (target, text) = note(&toks("note A: hello")).unwrap();
         assert_eq!((name_of(&target), text), (Some("A".to_string()), "hello".to_string()));
+        assert_eq!(said(note(&toks("note ,: x")).map(|n| n.1)), Err("1:6: error: expected a name, found `,`".to_string()));
         assert_eq!(said(note(&toks("note")).map(|n| n.1)), Err("1:1: error: expected a note target".to_string()));
         assert_eq!(said(note(&toks("note A")).map(|n| n.1)), Err("1:1: error: expected `note <target>: <text>`".to_string()));
     }
@@ -222,6 +250,7 @@ mod tests {
     #[test]
     fn an_unknown_name_suggests_a_near_one() {
         assert_eq!(said(lookup(&names(), &toks("B")[0])), Ok(2));
+        assert_eq!(said(lookup(&names(), &toks("{")[0])), Err("1:1: error: expected a name, found `{`".to_string()));
         assert_eq!(said(lookup(&names(), &toks("Q")[0])), Err("1:1: error: unknown element `Q`; did you mean `A`?".to_string()));
     }
 
@@ -239,6 +268,19 @@ mod tests {
             ["Cross(1, 2)", "Cross(2, 1)", "Main(1, 2)", "Main(2, 1)"]
         );
         assert!(PLACEMENTS.iter().all(|word| is_placement(word)) && !is_placement("align"));
+    }
+
+    #[test]
+    fn align_takes_commas_between_the_names() {
+        let list = |text: &str| said(check_names(&toks(text)[1..]));
+        for good in ["align A B C", "align A, B, C", "align A B, C", "align A"] {
+            assert_eq!(list(good), Ok(()), "{good}");
+        }
+        let found = resolve_hints(Direction::Down, &names(), &[align(&toks("align A, B, C"))]).unwrap();
+        assert_eq!(pairs(&found), ["SameRank(1, 2)", "SameRank(2, 3)"]);
+        assert_eq!(list("align , A"), Err("1:7: error: expected a name, found `,`".to_string()));
+        assert_eq!(list("align A,, B"), Err("1:9: error: expected a name, found `,`".to_string()));
+        assert_eq!(list("align A,"), Err("1:8: error: expected a name after `,`".to_string()));
     }
 
     #[test]

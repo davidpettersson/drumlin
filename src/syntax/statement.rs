@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Statement helpers every grammar shares: the first keyword, the `diagram`
-//! header line, a declared name, rejecting what is left over, and suggesting a
-//! keyword for a misspelt one. They take a
+//! header line, a declared name, and rejecting what is left over. They take a
 //! statement's tokens and return plain data, so each parser stores the result.
 
 use super::{describe, err, name_of, Res, Tok, T};
@@ -32,7 +31,11 @@ pub fn reject_rest(rest: &[Tok]) -> Res<()> {
 pub fn header_title(toks: &[Tok], kind: &str) -> Res<Option<String>> {
     let head = &toks[0];
     match toks.get(1).and_then(name_of).as_deref() {
-        Some(word) if word == kind => Ok(toks.get(2).and_then(name_of)),
+        Some(word) if word == kind => {
+            let title = toks.get(2).and_then(name_of);
+            reject_rest(&toks[if title.is_some() { 3 } else { 2 }..])?;
+            Ok(title)
+        }
         Some(other) => Err(super::misplaced_kind(head, other)),
         None => err(head, "expected a diagram kind"),
     }
@@ -44,9 +47,14 @@ pub fn declared_name(toks: &[Tok]) -> Res<(&Tok, String)> {
     let Some(name_tok) = toks.get(1) else {
         return err(head, "expected a name after the keyword");
     };
-    match name_of(name_tok) {
-        Some(name) => Ok((name_tok, name)),
-        None => err(name_tok, format!("expected a name, found {}", describe(name_tok))),
+    Ok((name_tok, expect_name(name_tok)?))
+}
+
+/// The name a token stands for, where only a name makes sense.
+pub fn expect_name(tok: &Tok) -> Res<String> {
+    match name_of(tok) {
+        Some(name) => Ok(name),
+        None => err(tok, format!("expected a name, found {}", describe(tok))),
     }
 }
 
@@ -77,6 +85,11 @@ mod tests {
     fn a_header_gives_its_title_or_names_the_problem() {
         assert_eq!(said(header_title(&toks("diagram state \"Door\""), "state")), Ok(Some("Door".to_string())));
         assert_eq!(said(header_title(&toks("diagram state"), "state")), Ok(None));
+        assert_eq!(
+            said(header_title(&toks("diagram state \"Door\" state A"), "state")),
+            Err("1:22: error: unexpected `state`".to_string())
+        );
+        assert_eq!(said(header_title(&toks("diagram state {"), "state")), Err("1:15: error: unexpected `{`".to_string()));
         assert_eq!(
             said(header_title(&toks("diagram package"), "state")),
             Err("1:1: error: the `diagram` header must be the first statement".to_string())

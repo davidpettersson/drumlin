@@ -65,7 +65,8 @@ UML restricts some labels, and drumlin reports a violation as an error:
 
 Inside a `state` block, `entry`, `do` and `exit` lines go in a compartment under the name. The
 expression after `/` is optional. Any other line with a `/` and no arrow is an internal
-transition, in the same form as a transition label. Each of these takes a whole line.
+transition, in the same form as a transition label. Each of these takes a whole line, on which a comment needs a
+space on each side of its `#` or `//`.
 
 ```drumlin
 diagram state "Password entry"

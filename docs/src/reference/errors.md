@@ -7,6 +7,15 @@ Errors have the form `file:line:col: error: message`, and drumlin reports only t
 The messages below are real: drumlin produced them while this book was built, without the file prefix.
 For the command-line errors, see [Command line](cli.md#exit-status-and-errors).
 
+## Words left over
+
+Nothing may follow a statement on its line but a comment, so a title with spaces needs quotes, and two
+statements need two lines or a `;`.
+
+```drumlin,error
+diagram state "Door" state Closed
+```
+
 ## Unknown names
 
 An element must be declared somewhere in the file. drumlin suggests the closest declared name.

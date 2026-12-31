@@ -15,7 +15,7 @@ use crate::Kind;
 
 mod statement;
 
-pub use statement::{declared_name, header_title, keyword, reject_rest, Stmts};
+pub use statement::{declared_name, expect_name, header_title, keyword, reject_rest, Stmts};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum T {
@@ -56,6 +56,12 @@ pub struct Lexicon {
 /// A plain syntax error. Other problems name their `Code` with `Diagnostic::error`.
 pub fn err<X>(at: impl Into<Span>, message: impl Into<String>) -> Res<X> {
     Err(Diagnostic::error(Code::Syntax, at, message))
+}
+
+/// An error for statements that read well but describe nothing UML has a
+/// meaning for.
+pub fn no_meaning<X>(at: impl Into<Span>, message: impl Into<String>) -> Res<X> {
+    Err(Diagnostic::error(Code::Notation, at, message))
 }
 
 /// The kind a header names.
@@ -133,8 +139,15 @@ pub fn label_text(label: &str) -> &str {
 
 /// Splits one source line into tokens.
 pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
+    let mut toks = Vec::new();
+    tokenize_into(&mut toks, text, line, lexicon)?;
+    Ok(toks)
+}
+
+/// Adds the tokens of one source line to `out`, up to the first that cannot be
+/// read.
+fn tokenize_into(out: &mut Vec<Tok>, text: &str, line: usize, lexicon: &Lexicon) -> Res<()> {
     let chars: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -157,10 +170,11 @@ pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
             out.push(Tok { t: T::Label(label.trim().to_string()), line, col, end: end + 1 });
             break;
         } else if c == '<' && next == Some('<') {
-            let rest: String = chars[i + 2..].iter().collect();
-            let Some(end) = rest.find(">>") else { return err((line, col), "unterminated `<<`") };
-            let inner = &rest[..end];
-            i += 2 + inner.chars().count() + 2;
+            let Some(length) = chars[i + 2..].windows(2).position(|pair| pair == ['>', '>']) else {
+                return err((line, col), "unterminated `<<`");
+            };
+            let inner: String = chars[i + 2..i + 2 + length].iter().collect();
+            i += length + 4;
             out.push(Tok { t: T::Stereo(inner.trim().to_string()), line, col, end: i + 1 });
         } else if let Some(arrow) = lexicon.arrows.iter().find(|a| chars[i..].starts_with(&a.chars().collect::<Vec<_>>())) {
             i += arrow.len();
@@ -176,7 +190,7 @@ pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
             return err((line, col), format!("unexpected character `{c}`"));
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Identifiers may contain `-` and `.` when an identifier character follows.
@@ -233,22 +247,25 @@ pub struct Header {
 }
 
 /// Finds a `diagram <kind>` header on the first line that has tokens. Returns
-/// `None` when that line is anything else or cannot be lexed, so the default
-/// grammar reports the problem.
+/// `None` when that line starts with anything else, so the default grammar
+/// reports the problem. The rest of the line may hold statements in the
+/// kind's own symbols, which cannot be read here.
 pub fn header(source: &str) -> Option<Header> {
     const HEADER: Lexicon = Lexicon { arrows: &[], symbols: "{},;" };
-    source
-        .lines()
-        .enumerate()
-        .map(|(index, text)| tokenize(text, index + 1, &HEADER))
-        .find(|toks| !matches!(toks, Ok(toks) if toks.is_empty()))?
-        .ok()
-        .and_then(|toks| match toks.as_slice() {
+    for (index, text) in source.lines().enumerate() {
+        let mut toks = Vec::new();
+        let read = tokenize_into(&mut toks, text, index + 1, &HEADER);
+        if toks.is_empty() && read.is_ok() {
+            continue;
+        }
+        return match toks.as_slice() {
             [Tok { t: T::Ident(word), line, col, .. }, kind, ..] if word == "diagram" => {
                 name_of(kind).map(|kind| Header { kind, line: *line, col: *col })
             }
             _ => None,
-        })
+        };
+    }
+    None
 }
 
 /// What may follow the name in a declaration.
@@ -259,18 +276,24 @@ pub struct DeclOptions {
     pub opens: bool,
 }
 
-/// Reads `as alias`, `<<stereotype>>` and a trailing `{`.
-pub fn decl_options(rest: &[Tok], options: DeclOptions) -> Res<DeclOptions> {
-    match rest {
-        [] => Ok(options),
-        [Tok { t: T::Ident(k), .. }, ..] if k == "as" => match rest.get(1).and_then(name_of) {
-            Some(alias) => decl_options(&rest[2..], DeclOptions { alias: Some(alias), ..options }),
-            None => err(&rest[0], "expected an alias after `as`"),
-        },
-        [Tok { t: T::Stereo(s), .. }, tail @ ..] => decl_options(tail, DeclOptions { stereotype: Some(s.clone()), ..options }),
-        [Tok { t: T::Sym('{'), .. }] => Ok(DeclOptions { opens: true, ..options }),
-        [tok, ..] => err(tok, format!("unexpected {}", describe(tok))),
+/// Reads `as alias` and `<<stereotype>>`, each at most once, and a trailing `{`.
+pub fn decl_options(mut rest: &[Tok], mut options: DeclOptions) -> Res<DeclOptions> {
+    while let [tok, tail @ ..] = rest {
+        rest = tail;
+        match &tok.t {
+            T::Ident(word) if word == "as" && options.alias.is_none() => {
+                let Some(alias) = tail.first().and_then(name_of) else {
+                    return err(tok, "expected an alias after `as`");
+                };
+                options.alias = Some(alias);
+                rest = &tail[1..];
+            }
+            T::Stereo(text) if options.stereotype.is_none() => options.stereotype = Some(text.clone()),
+            T::Sym('{') if tail.is_empty() => options.opens = true,
+            _ => return err(tok, format!("unexpected {}", describe(tok))),
+        }
     }
+    Ok(options)
 }
 
 pub fn name_of(tok: &Tok) -> Option<String> {
@@ -311,9 +334,13 @@ pub fn distance(a: &str, b: &str) -> usize {
 
 /// The candidate nearest to an unknown name, if one is near enough to suggest.
 pub fn nearest<S: AsRef<str>>(candidates: impl Iterator<Item = S>, name: &str) -> Option<String> {
-    let best = candidates.min_by_key(|candidate| distance(candidate.as_ref(), name))?;
-    let near = distance(best.as_ref(), name) <= 2 + name.len() / 4;
-    near.then(|| best.as_ref().to_string())
+    nearest_within(2 + name.len() / 4, candidates, name)
+}
+
+/// The candidate nearest to `name`, if it is at most `limit` edits away.
+pub fn nearest_within<S: AsRef<str>>(limit: usize, candidates: impl Iterator<Item = S>, name: &str) -> Option<String> {
+    let (away, best) = candidates.map(|candidate| (distance(candidate.as_ref(), name), candidate)).min_by_key(|&(away, _)| away)?;
+    (away <= limit).then(|| best.as_ref().to_string())
 }
 
 /// The `; did you mean ...?` suffix of a suggestion, or an empty string.
@@ -361,6 +388,31 @@ mod tests {
     fn outside_a_label_a_comment_may_touch_the_words() {
         let toks = tokenize("A --> B//why", 1, &Lexicon { arrows: &["-->"], symbols: "{}" }).unwrap();
         assert_eq!(toks.len(), 3);
+    }
+
+    #[test]
+    fn statements_of_any_kind_may_follow_the_header_on_its_line() {
+        let kind = |source: &str| header(source).map(|header| header.kind);
+        assert_eq!(kind("\n# c\ndiagram state; A --> B"), Some("state".to_string()));
+        assert_eq!(kind("diagram package @"), Some("package".to_string()));
+        assert_eq!(kind("component diagram"), None);
+        assert_eq!(kind("@\ndiagram state"), None);
+    }
+
+    #[test]
+    fn a_declaration_takes_one_alias_and_one_stereotype() {
+        let read =
+            |text: &str| said(decl_options(&tokenize(text, 1, &Lexicon { arrows: &[], symbols: "{}" }).unwrap(), DeclOptions::default()));
+        for good in ["as a <<s>> {", "<<s>> as a {"] {
+            let options = read(good).unwrap();
+            assert_eq!((options.alias.as_deref(), options.stereotype.as_deref(), options.opens), (Some("a"), Some("s"), true));
+        }
+        let error = |text: &str| read(text).map(drop).unwrap_err();
+        assert_eq!(error("as a as b"), "1:6: error: unexpected `as`");
+        assert_eq!(error("as a <<s>> as b"), "1:12: error: unexpected `as`");
+        assert_eq!(error("<<s>> <<t>>"), "1:7: error: unexpected <<t>>");
+        assert_eq!(error("<<s>> as a <<t>> {"), "1:12: error: unexpected <<t>>");
+        assert_eq!(error(&"<<s>> ".repeat(32_000)), "1:7: error: unexpected <<s>>");
     }
 
     #[test]
