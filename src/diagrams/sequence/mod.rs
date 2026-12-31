@@ -5,12 +5,15 @@
 //! They do not use the layered engine: columns come from label widths and rows
 //! from a walk over the message list.
 
+mod columns;
 mod layout;
 mod model;
 mod parse;
 mod render;
+mod rows;
 #[cfg(test)]
 mod scene;
+mod steps;
 
 use crate::core::style::Style;
 use crate::core::text::with_face;
