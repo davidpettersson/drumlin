@@ -176,7 +176,7 @@ const STATE: [(&str, &str); 57] = [
 
 /// Every statement ends where its grammar ends: what follows is an error, not
 /// quietly dropped.
-const EXTRA_WORDS: [(&str, &str); 22] = [
+const EXTRA_WORDS: [(&str, &str); 25] = [
     ("diagram component \"T\" component A", "1:23: error: unexpected `component`"),
     ("diagram package \"T\" {\n}", "1:21: error: unexpected `{`"),
     ("diagram state \"T\" state A", "1:19: error: unexpected `state`"),
@@ -189,6 +189,9 @@ const EXTRA_WORDS: [(&str, &str); 22] = [
     ("layout longest-path x", "1:21: error: unexpected `x`"),
     ("component A as a as b", "1:18: error: unexpected `as`"),
     ("component A <<x>> <<y>>", "1:19: error: unexpected <<y>>"),
+    ("diagram package\nclass A as a as b", "2:14: error: unexpected `as`"),
+    ("diagram state\nstate A <<x>> <<y>> {\n}", "2:15: error: unexpected <<y>>"),
+    ("diagram sequence\nactor A <<x>> <<y>>", "2:15: error: unexpected <<y>>"),
     ("component A { x", "1:15: error: incomplete statement starting with `x`"),
     ("component A { port p left right }", "1:27: error: unexpected `right`"),
     ("component A\ncomponent B\nA left-of B left-of A", "3:13: error: unexpected `left-of`"),
