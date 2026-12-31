@@ -8,7 +8,7 @@ use super::model::*;
 use crate::core::geometry::{Direction, Side};
 use crate::diagnostic::{Code, Diagnostic};
 use crate::diagrams::box_grammar::{self, lookup, Common, Names};
-use crate::syntax::{self, describe, err, name_of, Lexicon, Res, Tok, T};
+use crate::syntax::{self, describe, err, name_of, no_meaning, Lexicon, Res, Tok, T};
 
 const LEXICON: Lexicon = Lexicon { arrows: &["-->", "<--", "..>", "<..", "--", ".."], symbols: "{}," };
 
@@ -81,7 +81,7 @@ fn interface_list(mut draft: Draft, toks: &[Tok], role: Role) -> Res<Draft> {
     let head = &toks[0];
     let node = draft.common.current();
     if draft.nodes[node].kind != Kind::Component {
-        return err(head, "`provides` and `requires` belong inside a component");
+        return no_meaning(head, "`provides` and `requires` belong inside a component");
     }
     let names = toks[1..].iter().filter(|tok| tok.t != T::Sym(',')).map(|tok| match name_of(tok) {
         Some(interface) => Ok(Decl { node, interface, port: None, role }),
@@ -118,7 +118,7 @@ fn port(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
     let owner = draft.common.current();
     if draft.nodes[owner].kind != Kind::Component {
-        return err(head, "`port` belongs inside a component");
+        return no_meaning(head, "`port` belongs inside a component");
     }
     let Some(name) = toks.get(1).and_then(name_of) else {
         return err(head, "expected a port name");
@@ -166,7 +166,7 @@ fn lookup_end(d: &Diagram, names: &Names, tok: &Tok) -> Res<End> {
         if let Some(&n) = names.get(owner) {
             return match d.nodes[n].ports.iter().find(|&&p| d.ports[p].name == port) {
                 Some(&p) => Ok(End::Port(p)),
-                None => err(tok, format!("`{owner}` has no port `{port}`")),
+                None => Err(Diagnostic::error(Code::UnknownName, tok, format!("`{owner}` has no port `{port}`"))),
             };
         }
     }
@@ -183,7 +183,7 @@ fn resolve_edge(d: &Diagram, names: &Names, raw: RawEdge) -> Res<Edge> {
     let second = lookup_end(d, names, &raw.to)?;
     let (from, to) = if raw.arrow.starts_with('<') { (second, first) } else { (first, second) };
     if d.owner(from) == d.owner(to) {
-        return err(&raw.from, "a connector needs two different components");
+        return no_meaning(&raw.from, "a connector needs two different components");
     }
     let kind = if raw.arrow.contains('.') { EdgeKind::Dashed } else { EdgeKind::Solid };
     let head = if raw.arrow.contains('>') || raw.arrow.contains('<') { Head::Open } else { Head::None };

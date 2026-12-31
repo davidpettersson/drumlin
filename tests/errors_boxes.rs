@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Keeps the exact text of the errors in component, package and state diagrams
-//! that `errors.rs` and the unit tests leave out.
+//! that `errors.rs` and the unit tests leave out, and what the codes say.
+
+use drumlin::{Code, Document};
 
 /// What `src/syntax` and the statements every kind of box diagram shares report.
 const SYNTAX: [(&str, &str); 25] = [
@@ -196,4 +198,62 @@ fn package_diagrams() {
 #[test]
 fn state_diagrams() {
     check_all(&STATE);
+}
+
+/// Asserts the code of each source's error, with the text it points at.
+fn check_codes(code: Code, cases: &[(&str, &str)]) {
+    for (source, at) in cases {
+        let error = Document::parse(source).unwrap_err();
+        assert_eq!(error.code, code, "{source}: {error}");
+        let (start, end) = (error.start.unwrap(), error.end.unwrap());
+        let line = source.lines().nth(start.line - 1).unwrap();
+        let found: String = line.chars().skip(start.column - 1).take(end.column - start.column).collect();
+        assert_eq!(found, *at, "{source}: {error}");
+    }
+}
+
+/// `Notation` is for what can be read but means nothing in UML, `Syntax` for
+/// what cannot be read.
+#[test]
+fn codes_tell_bad_grammar_from_bad_uml() {
+    check_codes(
+        Code::Notation,
+        &[
+            ("provides IFoo", "provides"),
+            ("port p", "port"),
+            ("component A { port p }\nA --> p", "A"),
+            ("diagram package\nclass A\nA --> A", "A"),
+            ("diagram package\npackage P { class B }\nB --+ P", "B"),
+            ("diagram state\nregion {", "region"),
+            ("diagram state\nentrypoint e", "entrypoint"),
+            ("diagram state\nstate A {\n  region { }\n  state B\n}", "B"),
+        ],
+    );
+    check_codes(
+        Code::Syntax,
+        &[
+            ("component A { port p middle }", "middle"),
+            ("component A\nA beside A", "beside"),
+            ("diagram package\nclass A {\n}", "class"),
+            ("diagram state\nA -> B", "->"),
+        ],
+    );
+    check_codes(Code::UnknownName, &[("component A { port p }\ncomponent B\nA.q --> B", "A.q")]);
+}
+
+/// The rules of clause 14 that need the whole diagram point at a statement.
+#[test]
+fn state_machine_rules_are_notation() {
+    let broken = [
+        "fork f\nA --> f\nf --> B",
+        "choice c\nA --> c\nc --> B : go",
+        "choice c\nA --> c\nc --> c",
+        "[*] --> A\n[*] --> B",
+        "[H] --> A",
+        "entry / x",
+    ];
+    for source in broken {
+        assert_eq!(Document::parse(&format!("diagram state\n{source}")).unwrap_err().code, Code::Notation, "{source}");
+    }
+    assert_eq!(Document::parse("diagram state\nA --> B : go [x").unwrap_err().code, Code::Syntax);
 }

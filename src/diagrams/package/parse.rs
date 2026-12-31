@@ -7,7 +7,7 @@
 use super::model::*;
 use crate::core::geometry::Direction;
 use crate::diagrams::box_grammar::{self, lookup, Common, Names};
-use crate::syntax::{self, describe, err, name_of, Lexicon, Res, Tok, T};
+use crate::syntax::{self, describe, err, name_of, no_meaning, Lexicon, Res, Tok, T};
 
 const LEXICON: Lexicon =
     Lexicon { arrows: &["--|>", "<|--", "..|>", "<|..", "+--", "--+", "-->", "<--", "..>", "<..", "--", ".."], symbols: "{},;" };
@@ -129,17 +129,16 @@ fn resolve_edge(d: &Diagram, names: &Names, raw: RawEdge) -> Res<Edge> {
     let second = lookup(names, &raw.to)?;
     let (forward, line, head) = arrow_style(&raw.arrow);
     let (from, to) = if forward { (first, second) } else { (second, first) };
-    let at = (raw.from.line, raw.from.col);
     if from == to {
-        return err(at, "a relation needs two different elements");
+        return no_meaning(&raw.from, "a relation needs two different elements");
     }
     // UML allows any relation between an element and its enclosing package, but
     // containment drawn with a line would repeat what the nesting already shows.
     if line == Line::Containment && (d.contains(from, to) || d.contains(to, from)) {
         let (outer, inner) = if d.contains(from, to) { (from, to) } else { (to, from) };
         let (outer, inner) = (&d.nodes[outer].name, &d.nodes[inner].name);
-        return err(
-            at,
+        return no_meaning(
+            &raw.from,
             format!("`{inner}` is drawn inside `{outer}`, so containment needs no line; declare `{inner}` outside the `{outer}` block"),
         );
     }

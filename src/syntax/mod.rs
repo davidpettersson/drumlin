@@ -58,6 +58,12 @@ pub fn err<X>(at: impl Into<Span>, message: impl Into<String>) -> Res<X> {
     Err(Diagnostic::error(Code::Syntax, at, message))
 }
 
+/// An error for statements that read well but describe nothing UML has a
+/// meaning for.
+pub fn no_meaning<X>(at: impl Into<Span>, message: impl Into<String>) -> Res<X> {
+    Err(Diagnostic::error(Code::Notation, at, message))
+}
+
 /// The kind a header names.
 pub fn kind(header: &Header) -> Res<Kind> {
     Kind::named(&header.kind).ok_or_else(|| unsupported_kind((header.line, header.col), &header.kind))
