@@ -416,7 +416,7 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
             Some(start)
         })
         .collect();
-    let count = edges.len();
+    let heights: Vec<f64> = edges.iter().map(|&e| label_size(&label_lines(&d.edges[e])).h).collect();
     edges
         .iter()
         .enumerate()
@@ -437,7 +437,9 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
                     let half = LOOP_SPAN / 2.0;
                     let points =
                         vec![(x - half, bottom), (x - half, bottom + LOOP_DEPTH), (x + half, bottom + LOOP_DEPTH), (x + half, bottom)];
-                    let below = bottom + LOOP_DEPTH + 6.0 + (count - 1 - i) as f64 * (LABEL_LINE + 2.0);
+                    // The labels stand in a staircase, the last loop's on top.
+                    let above: f64 = heights[i + 1..].iter().sum();
+                    let below = bottom + LOOP_DEPTH + 6.0 + above;
                     let label = Rect { x: x - half, y: below, w: size.w, h: size.h };
                     SelfLoop { edge: e, points, lines, label }
                 }

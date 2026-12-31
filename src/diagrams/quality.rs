@@ -214,11 +214,14 @@ fn sequence_and_activity_stay_within_budget() {
 /// distance raised from 386: four labels sit 3px further from lines that
 /// alignment straightened. Raised from 398: the `SSA` label in Compiler
 /// pipeline (twice) sits 2px further from its line, which runs straight into
-/// Code Generator's middle. Lowered since from 402.
+/// Code Generator's middle. Lowered since from 402. State raised by the new
+/// fixture `loops-right` alone: one ambiguous and one far label, and distance by
+/// 46, since the lower of two labels stacked under self-transitions stands away
+/// from its loop.
 const LABEL_BUDGETS: [(&str, Reading); 3] = [
     ("component", Reading { count: 69, on_lines: 0, on_shapes: 0, on_labels: 0, ambiguous: 0, far: 0, distance: 399 }),
     ("package", Reading { count: 27, on_lines: 1, on_shapes: 0, on_labels: 0, ambiguous: 0, far: 0, distance: 186 }),
-    ("state", Reading { count: 118, on_lines: 0, on_shapes: 0, on_labels: 0, ambiguous: 1, far: 4, distance: 1008 }),
+    ("state", Reading { count: 118, on_lines: 0, on_shapes: 0, on_labels: 0, ambiguous: 2, far: 5, distance: 1054 }),
 ];
 
 type LabelScenes = fn(&str, Option<LayoutEngine>) -> crate::syntax::Res<crate::core::metrics::Scene>;
@@ -563,11 +566,12 @@ fn explain_flow() {
 /// +114127).
 /// Raised by new fixtures alone, with the older ones unchanged: component area
 /// by 73728 for `hints-chain`, and component line length by 688 and area by
-/// 180224 for `package-tab`.
+/// 180224 for `package-tab`; state line length by 232 and area by 95056 for
+/// `loops-right`.
 const SIZE_BUDGETS: [(&str, usize, usize, usize); 5] = [
     ("component", 38866, 13753668, 21),
     ("package", 6840, 3251456, 3),
-    ("state", 27546, 7234575, 2),
+    ("state", 27778, 7329631, 2),
     ("sequence", 28654, 7270150, 5),
     ("activity", 27985, 6417856, 1),
 ];

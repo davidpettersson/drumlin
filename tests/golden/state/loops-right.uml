@@ -1,0 +1,8 @@
+// The labels of self-transitions stand clear of each other, however many
+// lines each one takes.
+diagram state "Text field"
+direction right
+[*] --> Editing
+Editing --> Editing : key [room left] / append the character to the text
+Editing --> Editing : timer [cursor visible] / toggle the cursor
+Editing --> [*]
