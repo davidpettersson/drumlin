@@ -3,8 +3,8 @@
 
 //! Grammar shared by the box-and-line kinds: component, package and state. It
 //! reads the `direction`, layout hint and `note` statements, closes blocks, and
-//! resolves names and hints. Each parser keeps its own `Draft` of nodes and edges
-//! around the `Common` part.
+//! resolves names and hints. Each kind has its own `Parser`, which keeps the nodes
+//! and edges, around the `Common` part.
 
 use super::boxes::Hint;
 use super::engine::{self, LayoutEngine};
@@ -42,7 +42,7 @@ pub(super) fn align(toks: &[Tok]) -> RawHint {
     RawHint { keyword: "align".into(), refs: toks[1..].to_vec() }
 }
 
-/// What every box-and-line draft holds besides its nodes and edges.
+/// What every box-and-line parser holds besides its nodes and edges.
 pub(super) struct Common {
     pub title: Option<String>,
     pub direction: Direction,
@@ -90,7 +90,7 @@ impl Common {
             "layout" if engine::is_statement(toks) => self.engine = engine::statement(toks)?,
             "style" if style::is_statement(toks) => self.style = style::statement(toks)?,
             "align" => self.hints.push(align(toks)),
-            _ if toks[0].t == T::Sym('}') => self.stack = close_block(std::mem::take(&mut self.stack), &toks[0])?,
+            _ if toks[0].t == T::Sym('}') => close_block(&mut self.stack, &toks[0])?,
             _ => return Ok(false),
         }
         Ok(true)
@@ -116,13 +116,14 @@ pub(super) fn direction(toks: &[Tok]) -> Res<Direction> {
     }
 }
 
-/// The block stack after a `}`. The root, at the bottom, is never closed.
-pub(super) fn close_block(mut stack: Vec<usize>, head: &Tok) -> Res<Vec<usize>> {
+/// Takes the block that a `}` closes off the stack. The root, at the bottom, is
+/// never closed.
+fn close_block(stack: &mut Vec<usize>, head: &Tok) -> Res<()> {
     if stack.len() == 1 {
         return err(head, "unmatched `}`");
     }
     stack.pop();
-    Ok(stack)
+    Ok(())
 }
 
 /// The target and text of a `note <target>: <text>` statement.
@@ -207,8 +208,10 @@ mod tests {
     #[test]
     fn closing_the_root_is_unmatched() {
         let brace = &toks("}")[0];
-        assert_eq!(said(close_block(vec![0, 4], brace)), Ok(vec![0]));
-        assert_eq!(said(close_block(vec![0], brace)), Err("1:1: error: unmatched `}`".to_string()));
+        let mut stack = vec![0, 4];
+        assert_eq!(said(close_block(&mut stack, brace)), Ok(()));
+        assert_eq!(stack, [0]);
+        assert_eq!(said(close_block(&mut stack, brace)), Err("1:1: error: unmatched `}`".to_string()));
     }
 
     #[test]
