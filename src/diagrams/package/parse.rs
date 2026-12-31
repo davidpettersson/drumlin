@@ -7,7 +7,7 @@
 use super::model::*;
 use crate::core::geometry::Direction;
 use crate::diagrams::box_grammar::{self, lookup, Common, Names};
-use crate::syntax::{self, describe, err, name_of, no_meaning, Lexicon, Res, Tok, T};
+use crate::syntax::{self, describe, err, expect_name, name_of, no_meaning, Lexicon, Res, Tok, T};
 
 const LEXICON: Lexicon =
     Lexicon { arrows: &["--|>", "<|--", "..|>", "<|..", "+--", "--+", "-->", "<--", "..>", "<..", "--", ".."], symbols: "{},;" };
@@ -81,6 +81,7 @@ impl Parser {
         };
         match &middle.t {
             T::Arrow(arrow) => {
+                expect_name(right)?;
                 let label = match toks.get(3) {
                     Some(Tok { t: T::Label(s), .. }) => Some(syntax::label_text(s).to_string()),
                     Some(tok @ Tok { t: T::Stereo(s), .. }) => {
@@ -100,6 +101,7 @@ impl Parser {
                 Ok(())
             }
             T::Ident(k) if box_grammar::is_placement(k) => {
+                expect_name(right)?;
                 syntax::reject_rest(&toks[3..])?;
                 self.common.hints.push(box_grammar::placement(k, head.clone(), right.clone()));
                 Ok(())

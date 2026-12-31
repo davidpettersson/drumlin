@@ -11,7 +11,7 @@ use crate::core::geometry::Direction;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::diagrams::box_grammar::{self, lookup, Common, Names, RawHint};
 use crate::diagrams::{engine, style};
-use crate::syntax::{self, describe, distance, err, name_of, no_meaning, Lexicon, Res, Tok, T};
+use crate::syntax::{self, describe, distance, err, expect_name, name_of, no_meaning, Lexicon, Res, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LEXICON: Lexicon = Lexicon { arrows: &["-->", "<--", "->"], symbols: "{},;[]*" };
@@ -317,13 +317,19 @@ impl Parser {
                     return err(middle, format!("expected a name after `{k}`"));
                 };
                 // A hint places a whole state, not its history: `A[H]` leaves `[H]`.
+                expect_name(head)?;
                 syntax::reject_rest(&toks[1..taken])?;
+                expect_name(&right)?;
                 syntax::reject_rest(&toks[taken + 2..])?;
                 self.common.hints.push(box_grammar::placement(k, head.clone(), right));
                 Ok(())
             }
             _ => {
-                let word = name_of(head).unwrap_or_default();
+                let word = match first {
+                    End::Name(_) | End::History { owner: Some(_), .. } => name_of(head).unwrap_or_default(),
+                    End::Star(..) => "[*]".to_string(),
+                    End::History { deep, .. } => if deep { "[H*]" } else { "[H]" }.to_string(),
+                };
                 err(middle, format!("expected an arrow after `{word}`, found {}{}", describe(middle), likely_keyword(&word)))
             }
         }

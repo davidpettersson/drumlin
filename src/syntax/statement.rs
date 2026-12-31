@@ -48,9 +48,14 @@ pub fn declared_name(toks: &[Tok]) -> Res<(&Tok, String)> {
     let Some(name_tok) = toks.get(1) else {
         return err(head, "expected a name after the keyword");
     };
-    match name_of(name_tok) {
-        Some(name) => Ok((name_tok, name)),
-        None => err(name_tok, format!("expected a name, found {}", describe(name_tok))),
+    Ok((name_tok, expect_name(name_tok)?))
+}
+
+/// The name a token stands for, where only a name makes sense.
+pub fn expect_name(tok: &Tok) -> Res<String> {
+    match name_of(tok) {
+        Some(name) => Ok(name),
+        None => err(tok, format!("expected a name, found {}", describe(tok))),
     }
 }
 

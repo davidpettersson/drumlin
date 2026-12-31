@@ -201,6 +201,27 @@ const EXTRA_WORDS: [(&str, &str); 22] = [
     ("diagram state\nterminate t <<x>>", "2:13: error: unexpected <<x>>"),
 ];
 
+/// Where a name belongs, anything else is named in the error.
+const NOT_NAMES: [(&str, &str); 17] = [
+    ("component A\nA --> {", "2:7: error: expected a name, found `{`"),
+    ("component A\n<<x>> --> A", "2:1: error: unexpected <<x>>"),
+    ("component A\nA --> --> B", "2:7: error: expected a name, found `-->`"),
+    ("component A\nA --> : go", "2:7: error: expected a name, found label"),
+    ("component A\nA left-of <<x>>", "2:11: error: expected a name, found <<x>>"),
+    ("component A\nalign A {", "2:9: error: expected a name, found `{`"),
+    ("component A\nalign A --> B", "2:9: error: expected a name, found `-->`"),
+    ("component A\nalign: x", "2:6: error: expected a name, found label"),
+    ("component A\nnote ,: x", "2:6: error: expected a name, found `,`"),
+    ("diagram package\nclass A\nA ..> , <<use>>", "3:7: error: expected a name, found `,`"),
+    ("diagram package\nclass A\nA below {", "3:9: error: expected a name, found `{`"),
+    ("diagram state\nstate A\nA left-of {", "3:11: error: expected a name, found `{`"),
+    ("diagram state\nstate A\nA left-of [H]", "3:11: error: expected a name, found `[`"),
+    ("diagram state\nstate A\n[*] left-of A", "3:1: error: expected a name, found `[`"),
+    ("diagram state\nstate A {\n  [H] A\n}", "3:7: error: expected an arrow after `[H]`, found `A`"),
+    ("diagram state\n[*] A", "2:5: error: expected an arrow after `[*]`, found `A`"),
+    ("diagram state\n[H*]: x", "2:5: error: expected an arrow after `[H*]`, found label"),
+];
+
 fn check_all(cases: &[(&str, &str)]) {
     for (source, expected) in cases {
         assert_eq!(drumlin::check(source).unwrap_err(), *expected, "{source}");
@@ -215,6 +236,11 @@ fn shared_statements() {
 #[test]
 fn words_after_a_statement() {
     check_all(&EXTRA_WORDS);
+}
+
+#[test]
+fn something_else_where_a_name_belongs() {
+    check_all(&NOT_NAMES);
 }
 
 #[test]

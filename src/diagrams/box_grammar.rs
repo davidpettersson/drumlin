@@ -12,7 +12,7 @@ use super::style;
 use crate::core::geometry::Direction;
 use crate::core::style::Style;
 use crate::diagnostic::{Code, Diagnostic};
-use crate::syntax::{self, did_you_mean, err, name_of, nearest, Res, Tok, T};
+use crate::syntax::{self, did_you_mean, err, expect_name, name_of, nearest, Res, Tok, T};
 use std::collections::BTreeMap;
 
 /// Declared names, or aliases, to node indices.
@@ -89,7 +89,10 @@ impl Common {
             "direction" => self.direction = direction(toks)?,
             "layout" if engine::is_statement(toks) => self.engine = engine::statement(toks)?,
             "style" if style::is_statement(toks) => self.style = style::statement(toks)?,
-            "align" => self.hints.push(align(toks)),
+            "align" => {
+                toks[1..].iter().try_for_each(|tok| expect_name(tok).map(drop))?;
+                self.hints.push(align(toks));
+            }
             _ if toks[0].t == T::Sym('}') => close_block(&mut self.stack, &toks[0])?,
             _ => return Ok(false),
         }
@@ -136,6 +139,7 @@ pub(super) fn note(toks: &[Tok]) -> Res<(Tok, String)> {
     let Some(Tok { t: T::Label(text), .. }) = toks.get(2) else {
         return err(head, "expected `note <target>: <text>`");
     };
+    expect_name(&target)?;
     Ok((target, syntax::label_text(text).to_string()))
 }
 
@@ -148,7 +152,7 @@ pub(super) fn unknown<X>(names: &Names, tok: &Tok, name: &str) -> Res<X> {
 
 /// The node a name token refers to.
 pub(super) fn lookup(names: &Names, tok: &Tok) -> Res<usize> {
-    let name = name_of(tok).unwrap_or_default();
+    let name = expect_name(tok)?;
     match names.get(&name) {
         Some(&n) => Ok(n),
         None => unknown(names, tok, &name),
@@ -220,6 +224,7 @@ mod tests {
     fn a_note_needs_a_target_and_text() {
         let (target, text) = note(&toks("note A: hello")).unwrap();
         assert_eq!((name_of(&target), text), (Some("A".to_string()), "hello".to_string()));
+        assert_eq!(said(note(&toks("note ,: x")).map(|n| n.1)), Err("1:6: error: expected a name, found `,`".to_string()));
         assert_eq!(said(note(&toks("note")).map(|n| n.1)), Err("1:1: error: expected a note target".to_string()));
         assert_eq!(said(note(&toks("note A")).map(|n| n.1)), Err("1:1: error: expected `note <target>: <text>`".to_string()));
     }
@@ -227,6 +232,7 @@ mod tests {
     #[test]
     fn an_unknown_name_suggests_a_near_one() {
         assert_eq!(said(lookup(&names(), &toks("B")[0])), Ok(2));
+        assert_eq!(said(lookup(&names(), &toks("{")[0])), Err("1:1: error: expected a name, found `{`".to_string()));
         assert_eq!(said(lookup(&names(), &toks("Q")[0])), Err("1:1: error: unknown element `Q`; did you mean `A`?".to_string()));
     }
 

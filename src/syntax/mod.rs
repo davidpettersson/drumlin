@@ -15,7 +15,7 @@ use crate::Kind;
 
 mod statement;
 
-pub use statement::{declared_name, header_title, keyword, reject_rest, Stmts};
+pub use statement::{declared_name, expect_name, header_title, keyword, reject_rest, Stmts};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum T {
