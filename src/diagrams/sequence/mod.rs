@@ -6,6 +6,7 @@
 //! from a walk over the message list.
 
 mod columns;
+mod heads;
 mod layout;
 mod model;
 mod parse;
@@ -35,7 +36,7 @@ pub fn render(diagram: &Diagram, style: Option<Style>) -> Rendered {
 #[cfg(test)]
 pub fn scene(source: &str) -> Res<crate::core::metrics::Scene> {
     let diagram = parse(source)?;
-    Ok(scene::scene(&diagram, &layout::layout(&diagram)))
+    Ok(scene::scene(&layout::layout(&diagram)))
 }
 
 /// The size measures: the messages' length (the scene's lines) and the drawn
@@ -45,5 +46,5 @@ pub fn size(source: &str) -> Res<crate::core::metrics::Size> {
     let diagram = parse(source)?;
     let laid = layout::layout(&diagram);
     let frame = crate::core::svg::frame(&render::render(&diagram, &laid)).expect("a document has a frame");
-    Ok(crate::core::metrics::size(&scene::scene(&diagram, &laid).lines, frame))
+    Ok(crate::core::metrics::size(&scene::scene(&laid).lines, frame))
 }

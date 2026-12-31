@@ -5,12 +5,13 @@
 //! one on the 8px grid.
 
 use super::columns::{stub_length, Reach};
+use super::heads::lifeline_under;
 use super::layout::*;
 use super::model::*;
 use super::steps::{ArrowStep, Close, OperandSteps, Step};
 use crate::core::geometry::{snap_up, Point, Rect, Side, GRID};
 use crate::core::glyphs::{note_size, note_size_wrapped, NOTE_WRAP};
-use crate::core::svg::Anchor;
+use crate::core::svg::{Anchor, TextStyle};
 
 const LOOP_HEIGHT: f64 = 16.0;
 const DOT_RADIUS: f64 = 4.0;
@@ -19,7 +20,8 @@ const DOT_RADIUS: f64 = 4.0;
 const HEAD_CLEAR: f64 = 14.0;
 
 /// Everything fixed across the walk.
-pub(super) struct Grid {
+pub(super) struct Grid<'a> {
+    pub(super) participants: &'a [Participant],
     pub(super) xs: Vec<f64>,
     pub(super) head_h: f64,
     pub(super) head_w: Vec<f64>,
@@ -60,16 +62,17 @@ fn edge(x: f64, depth: usize, side: Side) -> f64 {
     }
 }
 
-/// Multi-line label extent, with the last baseline at `baseline`.
-fn label_rect(lines: &[String], x: f64, anchor: Anchor, baseline: f64) -> Rect {
-    let w = widest(lines);
+/// A label over the lines, with the last baseline at `baseline`.
+fn label_at(lines: Vec<String>, x: f64, anchor: Anchor, baseline: f64) -> Label {
+    let w = widest(&lines);
     let h = lines.len() as f64 * LINE;
     let left = match anchor {
         Anchor::Start => x,
         Anchor::Middle => x - w / 2.0,
         Anchor::End => x - w,
     };
-    Rect { x: left, y: baseline + 4.0 - h, w, h }
+    let rect = Rect { x: left, y: baseline + 4.0 - h, w, h };
+    Label { text: TextBlock::small(lines, x, baseline, TextStyle::SmallHalo, anchor), rect }
 }
 
 /// The free horizontal intervals along a message between `lo` and `hi`: one per
@@ -119,10 +122,9 @@ fn row_y(y: f64, lines: usize) -> f64 {
     advance(y, room.max(24.0))
 }
 
+/// A label centred at `x`, just above the line at `y`.
 fn place_label(lines: Vec<String>, x: f64, y: f64) -> Label {
-    let baseline = y - 5.0 - (lines.len() - 1) as f64 * 0.0;
-    let rect = label_rect(&lines, x, Anchor::Middle, baseline);
-    Label { lines, x, baseline, anchor: Anchor::Middle, rect }
+    label_at(lines, x, Anchor::Middle, y - 5.0)
 }
 
 fn self_step(g: &Grid, mut s: Rows, a: &ArrowStep, life: usize) -> Rows {
@@ -138,9 +140,7 @@ fn self_step(g: &Grid, mut s: Rows, a: &ArrowStep, life: usize) -> Rows {
     let bottom = top + height;
     let label = (!lines.is_empty()).then(|| {
         let (lx, centre) = (reach_x + LOOP_LABEL_GAP, top + height / 2.0);
-        let baseline = centre + label_h / 2.0 - 4.0;
-        let rect = label_rect(&lines, lx, Anchor::Start, baseline);
-        Label { lines, x: lx, baseline, anchor: Anchor::Start, rect }
+        label_at(lines, lx, Anchor::Start, centre + label_h / 2.0 - 4.0)
     });
     s.span = widen(s.span, [x - BAR_HALF, reach_x].into_iter().chain(label.iter().map(|l| l.rect.right())));
     s.arrows.push(DrawnArrow {
@@ -276,7 +276,14 @@ fn place_ref(g: &Grid, mut s: Rows, lo: usize, hi: usize, text: &str) -> Rows {
     let y = advance(s.y, 16.0);
     let rect = Rect { x: x0, y, w: x1 - x0, h };
     s.span = widen(s.span, [x0, x1]);
-    s.refs.push(DrawnRef { rect, tab: Rect { x: x0, y, w: tab, h: REF_TAB_HEIGHT }, lines });
+    let tab = Rect { x: x0, y, w: tab, h: REF_TAB_HEIGHT };
+    let last = y + (h + lines.len() as f64 * LINE) / 2.0 - 5.0;
+    s.refs.push(DrawnRef {
+        rect,
+        tab,
+        operator: TextBlock::in_tab("ref".to_string(), tab),
+        text: TextBlock::small(lines, rect.x + rect.w / 2.0, last, TextStyle::Small, Anchor::Middle),
+    });
     s.y = y + h;
     s
 }
@@ -340,7 +347,8 @@ fn guard_at(
     let beside = first.map(|(l, d)| edge(g.xs[l], d, Side::Right) + 8.0);
     let x = beside.unwrap_or(frame_left + 12.0).max(tab_right + 8.0).min(frame_right - w - 8.0).max(tab_right + 8.0);
     let rect = Rect { x, y: y + 4.0, w, h: lines.len() as f64 * LINE };
-    Some(DrawnGuard { lines, rect })
+    let text = TextBlock::small(lines, x, rect.bottom() - 5.0, TextStyle::SmallHalo, Anchor::Start);
+    Some(DrawnGuard { text, rect })
 }
 
 fn place_frame(g: &Grid, mut s: Rows, operator: Operator, bounds: &Option<String>, operands: &[OperandSteps]) -> Rows {
@@ -376,7 +384,8 @@ fn place_frame(g: &Grid, mut s: Rows, operator: Operator, bounds: &Option<String
     let guards: Vec<DrawnGuard> =
         operands.iter().zip(&guard_tops).filter_map(|(o, &y)| guard_at(g, &o.guard, o.first_event, x0, tab_right, x1, y)).collect();
     let rect = Rect { x: x0, y: top, w: x1 - x0, h: bottom - top };
-    s.frames.push(DrawnFrame { rect, tab: Rect { x: x0, y: top, w: tab_w, h: TAB_HEIGHT }, operator: op_text, separators, guards });
+    let tab = Rect { x: x0, y: top, w: tab_w, h: TAB_HEIGHT };
+    s.frames.push(DrawnFrame { rect, tab, operator: TextBlock::in_tab(op_text, tab), separators, guards });
     s.span = widen(outer_span, [x0, x1]);
     s.y = bottom;
     s
@@ -400,7 +409,7 @@ fn lifelines(g: &Grid, s: &Rows, end_y: f64) -> Vec<Lifeline> {
             let head_top = s.tops[l].unwrap_or(0.0);
             let head = Rect { x: g.xs[l] - w / 2.0, y: head_top, w, h: g.head_h };
             let bottom = s.destroyed[l].map_or(end_y, |d| d.max(s.last_event[l]));
-            Lifeline { x: g.xs[l], top: head.bottom(), bottom, head }
+            lifeline_under(&g.participants[l], g.xs[l], head, bottom)
         })
         .collect()
 }

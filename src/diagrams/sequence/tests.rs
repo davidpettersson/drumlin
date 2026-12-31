@@ -4,6 +4,7 @@
 //! Invariants of the timeline. Golden files only guard regressions; these check
 //! the properties a careful drawing must have.
 
+use super::super::heads::name_lines;
 use super::super::parse::parse;
 use super::*;
 

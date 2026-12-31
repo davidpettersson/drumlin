@@ -8,7 +8,7 @@ use super::model::*;
 use crate::core::geometry::{Point, Rect};
 use crate::core::glyphs::{arrowhead, filled_triangle, note_wrapped};
 use crate::core::style::{Extra, Role, Style};
-use crate::core::svg::{bound, circle, document, path, rect, text, Anchor, Mark, TextStyle};
+use crate::core::svg::{bound, circle, document, path, rect, text, Mark};
 
 /// The classes beyond the shared ones that a sequence diagram uses.
 const EXTRAS: &[Extra] = &[Extra::Lifeline, Extra::Frame, Extra::Solid];
@@ -18,9 +18,9 @@ fn class(style: Style, role: Role) -> String {
     format!("class=\"{}\"", style.class(role))
 }
 
-fn stacked_lines(lines: &[String], x: f64, baseline: f64, style: TextStyle, anchor: Anchor) -> Vec<Mark> {
-    let n = lines.len();
-    lines.iter().enumerate().map(|(i, line)| text(x, baseline - (n - 1 - i) as f64 * LINE, line, style, anchor)).collect()
+fn draw_text(block: &TextBlock) -> Vec<Mark> {
+    let at = |i: usize| block.first + i as f64 * block.leading;
+    block.lines.iter().enumerate().map(|(i, line)| text(block.x, at(i), line, block.style, block.anchor)).collect()
 }
 
 fn draw_arrow(a: &DrawnArrow, style: Style) -> Vec<Mark> {
@@ -38,21 +38,13 @@ fn draw_arrow(a: &DrawnArrow, style: Style) -> Vec<Mark> {
     [bounds, vec![line], head, dot].concat()
 }
 
-fn draw_label(label: &Label) -> Vec<Mark> {
-    stacked_lines(&label.lines, label.x, label.baseline, TextStyle::SmallHalo, label.anchor)
-}
-
 fn pentagon(tab: Rect, style: Style) -> Mark {
     let (x, y, right, bottom) = (tab.x, tab.y, tab.right(), tab.bottom());
-    let slant = tab_slant();
+    let slant = TAB_SLANT;
     path(
         &format!("M{x} {y} L{right} {y} L{right} {} L{} {bottom} L{x} {bottom} Z", bottom - slant, right - slant),
         style.class(Role::FrameTab),
     )
-}
-
-fn tab_label(tab: Rect, label: &str) -> Mark {
-    text(tab.x + 8.0, tab.y + tab.h - 7.0, label, TextStyle::Keyword, Anchor::Start)
 }
 
 /// The frame outline and operand separators, drawn under the bars.
@@ -68,24 +60,17 @@ fn frame_back(frame: &DrawnFrame, style: Style) -> Vec<Mark> {
 
 /// The operator tab and guards, drawn over the bars so they stay legible.
 fn frame_front(frame: &DrawnFrame, style: Style) -> Vec<Mark> {
-    let guards: Vec<Mark> = frame
-        .guards
-        .iter()
-        .flat_map(|g| stacked_lines(&g.lines, g.rect.x, g.rect.bottom() - 5.0, TextStyle::SmallHalo, Anchor::Start))
-        .collect();
-    [vec![pentagon(frame.tab, style), tab_label(frame.tab, &frame.operator)], guards].concat()
+    let guards: Vec<Mark> = frame.guards.iter().flat_map(|g| draw_text(&g.text)).collect();
+    [vec![pentagon(frame.tab, style)], draw_text(&frame.operator), guards].concat()
 }
 
 fn draw_ref(r: &DrawnRef, style: Style) -> Vec<Mark> {
     let body = rect(r.rect, &class(style, Role::RefFrame));
-    let centre = r.rect.x + r.rect.w / 2.0;
-    let total = r.lines.len() as f64 * LINE;
-    let baseline = r.rect.y + (r.rect.h + total) / 2.0 - 5.0;
-    let text_lines = stacked_lines(&r.lines, centre, baseline, TextStyle::Small, Anchor::Middle);
-    [vec![body, pentagon(r.tab, style), tab_label(r.tab, "ref")], text_lines].concat()
+    [vec![body, pentagon(r.tab, style)], draw_text(&r.operator), draw_text(&r.text)].concat()
 }
 
-fn stick_figure(cx: f64, top: f64, style: Style) -> Vec<Mark> {
+fn stick_figure(figure: Rect, style: Style) -> Vec<Mark> {
+    let (cx, top) = (figure.x + figure.w / 2.0, figure.y);
     let (head, neck, hip, foot) = (top + 6.0, top + 12.0, top + 24.0, top + 36.0);
     vec![
         bound(vec![(cx - 12.0, top), (cx + 12.0, foot)]),
@@ -105,32 +90,13 @@ fn stick_figure(cx: f64, top: f64, style: Style) -> Vec<Mark> {
     ]
 }
 
-fn draw_head(p: &Participant, line: &Lifeline, style: Style) -> Vec<Mark> {
-    let keyword = p.stereotype.as_ref().map(|s| format!("\u{ab}{s}\u{bb}"));
-    let names = name_lines(p);
-    let cx = line.x;
-    match p.figure {
-        Figure::Box => {
-            let body = rect(line.head, &class(style, Role::Box));
-            let block = names.len() as f64 * 16.0 + keyword.as_ref().map_or(0.0, |_| 14.0);
-            let top = line.head.y + (line.head.h - block) / 2.0;
-            let kw_lines: Vec<Mark> = keyword.iter().map(|k| text(cx, top + 10.0, k, TextStyle::Stereotype, Anchor::Middle)).collect();
-            let first = top + keyword.as_ref().map_or(0.0, |_| 14.0) + 12.0;
-            let name_lines =
-                names.iter().enumerate().map(|(i, n)| text(cx, first + i as f64 * 16.0, n, TextStyle::Name, Anchor::Middle)).collect();
-            [vec![body], kw_lines, name_lines].concat()
-        }
-        Figure::Actor => {
-            let bottom = line.head.bottom();
-            let text_block = names.len() as f64 * 16.0 + keyword.as_ref().map_or(0.0, |_| 14.0);
-            let figure_top = bottom - text_block - 38.0;
-            let names_top = bottom - names.len() as f64 * 16.0 + 12.0;
-            let kw = keyword.iter().map(|k| text(cx, names_top - 18.0, k, TextStyle::Stereotype, Anchor::Middle)).collect();
-            let name_lines =
-                names.iter().enumerate().map(|(i, n)| text(cx, names_top + i as f64 * 16.0, n, TextStyle::Name, Anchor::Middle)).collect();
-            [stick_figure(cx, figure_top, style), kw, name_lines].concat()
-        }
-    }
+fn draw_head(line: &Lifeline, style: Style) -> Vec<Mark> {
+    let shape = match line.figure {
+        Some(figure) => stick_figure(figure, style),
+        None => vec![rect(line.head, &class(style, Role::Box))],
+    };
+    let keyword = line.keyword.iter().flat_map(draw_text).collect();
+    [shape, keyword, draw_text(&line.name)].concat()
 }
 
 fn draw_cross(&(x, y): &Point, style: Style) -> Vec<Mark> {
@@ -149,11 +115,11 @@ pub fn render(d: &Diagram, g: &Layout) -> String {
     let frames: Vec<Mark> = g.frames.iter().flat_map(|f| frame_back(f, style)).collect();
     let tabs: Vec<Mark> = g.frames.iter().flat_map(|f| frame_front(f, style)).collect();
     let bars: Vec<Mark> = g.bars.iter().map(|b| rect(b.rect, &class(style, Role::Box))).collect();
-    let heads: Vec<Mark> = d.participants.iter().zip(&g.lifelines).flat_map(|(p, l)| draw_head(p, l, style)).collect();
+    let heads: Vec<Mark> = g.lifelines.iter().flat_map(|l| draw_head(l, style)).collect();
     let refs: Vec<Mark> = g.refs.iter().flat_map(|r| draw_ref(r, style)).collect();
     let notes: Vec<Mark> = g.notes.iter().flat_map(|n| note_wrapped(n.rect, &n.text, n.wrap, style)).collect();
     let arrows: Vec<Mark> = g.arrows.iter().flat_map(|a| draw_arrow(a, style)).collect();
-    let labels: Vec<Mark> = g.arrows.iter().filter_map(|a| a.label.as_ref()).flat_map(draw_label).collect();
+    let labels: Vec<Mark> = g.arrows.iter().filter_map(|a| a.label.as_ref()).flat_map(|l| draw_text(&l.text)).collect();
     let crosses: Vec<Mark> = g.crosses.iter().flat_map(|c| draw_cross(c, style)).collect();
     let bottom: Vec<Mark> = g.lifelines.iter().map(|l| bound(vec![(l.x, l.bottom)])).collect();
     document(style, &[lines, frames, bars, tabs, heads, refs, notes, arrows, crosses, labels, bottom].concat(), d.title.as_deref(), EXTRAS)

@@ -10,29 +10,26 @@
 use super::layout::*;
 use super::model::*;
 use crate::core::geometry::{Point, Rect};
+use crate::core::glyphs::note_wrapped;
 use crate::core::metrics::{ink, tip_box, Scene, Solid};
-use crate::core::svg::Anchor;
-use crate::core::text::{keyword_width, width, wrap, Weight, FONT, SMALL};
+use crate::core::style::Style;
+use crate::core::svg::{Anchor, Mark, TextStyle};
+use crate::core::text::{keyword_width, name_width, small_width, FONT, SMALL};
 
-const NOTE_LINE: f64 = 15.0;
-
-fn left_of(x: f64, w: f64, anchor: Anchor) -> f64 {
-    match anchor {
-        Anchor::Start => x,
-        Anchor::Middle => x - w / 2.0,
-        Anchor::End => x - w,
-    }
-}
-
-fn widest(lines: &[String], size: f64, weight: Weight) -> f64 {
-    lines.iter().map(|l| width(l, size, weight)).fold(0.0, f64::max)
-}
-
-/// Stacked small text whose last baseline is `baseline`, as `render` draws it.
-fn small_block(lines: &[String], x: f64, baseline: f64, anchor: Anchor) -> Rect {
-    let w = widest(lines, SMALL, Weight::Regular);
-    let first = baseline - (lines.len() as f64 - 1.0) * LINE;
-    ink(left_of(x, w, anchor), w, first, baseline, SMALL)
+/// The ink of a text block, drawn as `render` does.
+fn ink_of(block: &TextBlock) -> Rect {
+    let (size, measure): (f64, fn(&str) -> f64) = match block.style {
+        TextStyle::Keyword => (FONT, keyword_width),
+        TextStyle::Name | TextStyle::NameItalic => (FONT, name_width),
+        _ => (SMALL, small_width),
+    };
+    let w = block.lines.iter().map(|line| measure(line)).fold(0.0, f64::max);
+    let left = match block.anchor {
+        Anchor::Start => block.x,
+        Anchor::Middle => block.x - w / 2.0,
+        Anchor::End => block.x - w,
+    };
+    ink(left, w, block.first, block.first + (block.lines.len() as f64 - 1.0) * block.leading, size)
 }
 
 fn solid(rect: Rect) -> Solid {
@@ -45,51 +42,29 @@ fn outline(r: Rect) -> Vec<Vec<Point>> {
 }
 
 /// Head text: names in a box are contained text; an actor's name stands free.
-fn head_text(p: &Participant, line: &Lifeline) -> (Vec<(Rect, Rect)>, Vec<Rect>, Solid) {
-    let names = name_lines(p);
-    let keyword = p.stereotype.as_ref().map(|s| format!("\u{ab}{s}\u{bb}"));
-    let name_w = widest(&names, FONT, Weight::Bold);
-    let cx = line.x;
-    let name_box = |first: f64| ink(cx - name_w / 2.0, name_w, first, first + (names.len() as f64 - 1.0) * 16.0, FONT);
-    let keyword_box = |baseline: f64| keyword.as_ref().map(|k| small_block(std::slice::from_ref(k), cx, baseline, Anchor::Middle));
-    match p.figure {
-        Figure::Box => {
-            let block = names.len() as f64 * 16.0 + keyword.as_ref().map_or(0.0, |_| 14.0);
-            let top = line.head.y + (line.head.h - block) / 2.0;
-            let first = top + keyword.as_ref().map_or(0.0, |_| 14.0) + 12.0;
-            let texts = std::iter::once(name_box(first)).chain(keyword_box(top + 10.0)).map(|t| (t, line.head)).collect();
-            (texts, Vec::new(), solid(line.head))
-        }
-        Figure::Actor => {
-            let bottom = line.head.bottom();
-            let text_block = names.len() as f64 * 16.0 + keyword.as_ref().map_or(0.0, |_| 14.0);
-            let figure_top = bottom - text_block - 38.0;
-            let names_top = bottom - names.len() as f64 * 16.0 + 12.0;
-            let labels = std::iter::once(name_box(names_top)).chain(keyword_box(names_top - 18.0)).collect();
-            (Vec::new(), labels, solid(Rect { x: cx - 12.0, y: figure_top, w: 24.0, h: 36.0 }))
-        }
+fn head_text(line: &Lifeline) -> (Vec<(Rect, Rect)>, Vec<Rect>, Solid) {
+    let texts = std::iter::once(&line.name).chain(&line.keyword).map(ink_of);
+    match line.figure {
+        None => (texts.map(|t| (t, line.head)).collect(), Vec::new(), solid(line.head)),
+        Some(figure) => (Vec::new(), texts.collect(), solid(figure)),
     }
 }
 
-fn note_text(rect: Rect, text: &str, wrap_at: f64) -> (Rect, Rect) {
-    let lines = wrap(text, SMALL, wrap_at);
-    let first = rect.y + (rect.h - lines.len() as f64 * NOTE_LINE) / 2.0 + 11.0;
-    let w = widest(&lines, SMALL, Weight::Regular);
-    (ink(rect.x + 12.0, w, first, first + (lines.len() as f64 - 1.0) * NOTE_LINE, SMALL), rect)
+/// The ink of the text that `note_wrapped` draws, in the note's sheet.
+fn note_text(note: &DrawnNote) -> (Rect, Rect) {
+    let lines: Vec<Rect> = note_wrapped(note.rect, &note.text, note.wrap, Style::default()).iter().filter_map(Mark::ink).collect();
+    let (first, last) = (lines[0], lines[lines.len() - 1]);
+    let w = lines.iter().map(|line| line.w).fold(0.0, f64::max);
+    (Rect { w, h: last.bottom() - first.y, ..first }, note.rect)
 }
 
 fn ref_text(r: &DrawnRef) -> (Rect, Rect) {
-    let centre = r.rect.x + r.rect.w / 2.0;
-    let total = r.lines.len() as f64 * LINE;
-    let baseline = r.rect.y + (r.rect.h + total) / 2.0 - 5.0;
     let room = Rect { x: r.tab.right(), w: r.rect.right() - r.tab.right(), ..r.rect };
-    (small_block(&r.lines, centre, baseline, Anchor::Middle), room)
+    (ink_of(&r.text), room)
 }
 
-fn tab_text(tab: Rect, label: &str) -> (Rect, Rect) {
-    let w = keyword_width(label);
-    let baseline = tab.y + tab.h - 7.0;
-    (ink(tab.x + 8.0, w, baseline, baseline, FONT), Rect { w: tab.w - tab_slant(), ..tab })
+fn tab_text(frame: &DrawnFrame) -> (Rect, Rect) {
+    (ink_of(&frame.operator), Rect { w: frame.tab.w - TAB_SLANT, ..frame.tab })
 }
 
 /// Arrowheads and boundary dots.
@@ -102,7 +77,7 @@ fn marks(a: &DrawnArrow) -> Vec<Rect> {
 /// The row of a plain message: one horizontal run with at most one label line,
 /// not creating a lifeline (whose head needs room above the row).
 fn plain_row(a: &DrawnArrow) -> Option<f64> {
-    (a.points.len() == 2 && a.sort != Sort::Create && a.label.as_ref().is_none_or(|l| l.lines.len() == 1)).then_some(a.points[0].1)
+    (a.points.len() == 2 && a.sort != Sort::Create && a.label.as_ref().is_none_or(|l| l.text.lines.len() == 1)).then_some(a.points[0].1)
 }
 
 /// The space between consecutive plain messages with nothing drawn between them.
@@ -123,8 +98,8 @@ fn row_gaps(g: &Layout) -> Vec<f64> {
     rows.windows(2).filter(|w| !events.iter().any(|&y| y > w[0] + 0.5 && y < w[1] - 0.5)).map(|w| w[1] - w[0]).collect()
 }
 
-pub fn scene(d: &Diagram, g: &Layout) -> Scene {
-    let heads: Vec<_> = d.participants.iter().zip(&g.lifelines).map(|(p, l)| head_text(p, l)).collect();
+pub fn scene(g: &Layout) -> Scene {
+    let heads: Vec<_> = g.lifelines.iter().map(head_text).collect();
     let solids: Vec<Solid> = heads
         .iter()
         .map(|h| h.2)
@@ -132,15 +107,15 @@ pub fn scene(d: &Diagram, g: &Layout) -> Scene {
         .chain(g.refs.iter().map(|r| solid(r.rect)))
         .chain(g.frames.iter().map(|f| solid(f.tab)))
         .collect();
-    let message_labels = g.arrows.iter().filter_map(|a| a.label.as_ref()).map(|l| small_block(&l.lines, l.x, l.baseline, l.anchor));
-    let guards = g.frames.iter().flat_map(|f| &f.guards).map(|gd| small_block(&gd.lines, gd.rect.x, gd.rect.bottom() - 5.0, Anchor::Start));
+    let message_labels = g.arrows.iter().filter_map(|a| a.label.as_ref()).map(|l| ink_of(&l.text));
+    let guards = g.frames.iter().flat_map(|f| &f.guards).map(|guard| ink_of(&guard.text));
     let labels = message_labels.chain(guards).chain(heads.iter().flat_map(|h| h.1.clone())).collect();
     let texts = heads
         .iter()
         .flat_map(|h| h.0.clone())
-        .chain(g.notes.iter().map(|n| note_text(n.rect, &n.text, n.wrap)))
+        .chain(g.notes.iter().map(note_text))
         .chain(g.refs.iter().map(ref_text))
-        .chain(g.frames.iter().map(|f| tab_text(f.tab, &f.operator)))
+        .chain(g.frames.iter().map(tab_text))
         .collect();
     let borders = g
         .frames
