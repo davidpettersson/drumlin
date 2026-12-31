@@ -5,9 +5,12 @@
 //! They do not use the layered engine: the block tree already says what is beside
 //! what, so sizes are measured from the leaves up and placed from the root down.
 
+mod arms;
 mod layout;
+mod measure;
 mod model;
 mod parse;
+mod place;
 mod render;
 #[cfg(test)]
 mod scene;

@@ -53,17 +53,17 @@ fn drawn_clean(l: &Layout, name: &str) {
         .for_each(|(i, a)| l.notes.iter().skip(i + 1).for_each(|b| assert!(!a.rect.intersects(&b.rect), "{name}: notes overlap")));
     l.labels.iter().enumerate().for_each(|(i, a)| {
         l.labels.iter().skip(i + 1).for_each(|b| {
-            assert!(!a.rect.intersects(&b.rect), "{name}: labels overlap: {:?}@{:?} {:?}@{:?}", a.lines, a.rect, b.lines, b.rect)
+            assert!(!a.rect.intersects(&b.rect), "{name}: labels overlap: {:?}@{:?} {:?}@{:?}", a.text.lines, a.rect, b.text.lines, b.rect)
         });
-        l.nodes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on node {:?}", a.lines, n.rect));
-        l.notes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on note", a.lines));
+        l.nodes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on node {:?}", a.text.lines, n.rect));
+        l.notes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on note", a.text.lines));
         l.links.iter().for_each(|[p, q]| {
-            assert!(!crate::core::metrics::path_touches(&[*p, *q], &a.rect), "{name}: label {:?} on note link", a.lines)
+            assert!(!crate::core::metrics::path_touches(&[*p, *q], &a.rect), "{name}: label {:?} on note link", a.text.lines)
         });
-        segs.iter().for_each(|s| assert!(!hits(s, &a.rect), "{name}: label {:?} at {:?} on line {s:?}", a.lines, a.rect));
+        segs.iter().for_each(|s| assert!(!hits(s, &a.rect), "{name}: label {:?} at {:?} on line {s:?}", a.text.lines, a.rect));
         l.bands.windows(2).for_each(|w| {
             let x = w[1].rect.x;
-            assert!(!(x > a.rect.x && x < a.rect.right()), "{name}: label {:?} across a lane line", a.lines);
+            assert!(!(x > a.rect.x && x < a.rect.right()), "{name}: label {:?} across a lane line", a.text.lines);
         });
     });
     l.bands.iter().for_each(|band| {
@@ -94,7 +94,7 @@ fn every_golden_case_draws_clean() {
 }
 
 fn node_with(l: &Layout, text: &str) -> Rect {
-    l.nodes.iter().find(|n| n.lines.iter().any(|t| t.contains(text))).unwrap().rect
+    l.nodes.iter().find(|n| n.name.lines.iter().any(|t| t.contains(text))).unwrap().rect
 }
 
 fn laid(source: &str) -> (Diagram, Layout) {
