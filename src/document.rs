@@ -222,6 +222,28 @@ mod tests {
         }
     }
 
+    /// XML 1.0 forbids most control characters, however they are written, so
+    /// none may reach the drawing from a name, a label or a title.
+    #[test]
+    fn no_control_character_reaches_the_drawing() {
+        let bad: String = (0..0x20).map(char::from).filter(|c| !c.is_whitespace()).chain(['\u{fffe}', '\u{ffff}']).collect();
+        let sources = [
+            format!("diagram component \"T{bad}\"\ncomponent \"A{bad}\" as a\ncomponent B\na --> B : go{bad}\nnote a: see{bad}"),
+            format!("diagram package \"T{bad}\"\npackage \"A{bad}\" as a\npackage B\na ..> B"),
+            format!("diagram state \"T{bad}\"\nstate \"A{bad}\" as a\na --> B : go{bad}\na --> a : again{bad}"),
+            format!("diagram sequence \"T{bad}\"\nparticipant \"A{bad}\" as a\nparticipant B\na -> B : go{bad}"),
+            format!("diagram activity \"T{bad}\"\nstart\naction \"A{bad}\"\nstop"),
+        ];
+        for source in &sources {
+            for style in Style::ALL {
+                let svg = Document::parse(source).unwrap().render(&RenderOptions::default().with_style(style)).unwrap().svg;
+                let forbidden = |c: char| (c < ' ' && !"\t\n\r".contains(c)) || matches!(c, '\u{fffe}' | '\u{ffff}');
+                assert!(!svg.contains(forbidden), "{source:?} in {}", style.name());
+                assert!(svg.contains('\u{fffd}'), "{source:?} in {}", style.name());
+            }
+        }
+    }
+
     #[test]
     fn a_byte_order_mark_is_not_part_of_the_source() {
         let source = "diagram state\nstate A";

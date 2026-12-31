@@ -120,8 +120,24 @@ pub fn wrap(s: &str, size: f64, max: f64) -> Vec<String> {
     })
 }
 
+/// `s` as XML text. XML 1.0 has no way to write most control characters, not
+/// even as references, so each becomes U+FFFD, the replacement character.
 pub fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.chars().fold(String::with_capacity(s.len()), |mut out, c| {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ if in_xml(c) => out.push(c),
+            _ => out.push(char::REPLACEMENT_CHARACTER),
+        }
+        out
+    })
+}
+
+/// Whether an XML 1.0 document may hold `c` (the `Char` production).
+fn in_xml(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{fffd}' | '\u{10000}'..)
 }
 
 /// `escape` for an attribute value in double quotes.
@@ -141,6 +157,15 @@ mod tests {
         assert_eq!(width("Order Service", FONT, Weight::Bold), 6168.0 / 1000.0 * 13.0 * 1.07);
         assert_eq!(small_width("\u{ab}x\u{bb}"), 1700.0 / 1000.0 * 11.0);
         assert_eq!(name_width("A"), helvetica_width("A", FONT, Weight::Bold));
+    }
+
+    #[test]
+    fn escaped_text_holds_only_what_xml_allows() {
+        assert_eq!(escape("a<b> & \"c\"\t\u{e9}\u{1f600}"), "a&lt;b&gt; &amp; \"c\"\t\u{e9}\u{1f600}");
+        assert_eq!(escape_attribute("a \"b\"\u{8}"), "a &quot;b&quot;\u{fffd}");
+        assert_eq!(escape("\0\u{1b}[1m\u{b}\u{ffff}"), "\u{fffd}\u{fffd}[1m\u{fffd}\u{fffd}");
+        // A replaced character keeps the width its text was laid out with.
+        assert_eq!(width("a\u{1}", FONT, Weight::Bold), width("a\u{fffd}", FONT, Weight::Bold));
     }
 
     #[test]
