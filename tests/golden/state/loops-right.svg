@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="drumlin pens" viewBox="-24 -56 416 228.5" width="416" height="228.5">
+<svg xmlns="http://www.w3.org/2000/svg" class="drumlin pens" viewBox="-24 -56 416 236.5" width="416" height="236.5">
 <style>
 .drumlin.pens text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; fill: #22201c; font-weight: 400; }
 .drumlin.pens .title { font-size: 16px; font-weight: 600; }
@@ -17,7 +17,7 @@
 .drumlin.pens .heavy { stroke-width: 1.75; }
 .drumlin.pens .fine { stroke-width: 0.75; }
 </style>
-<rect x="-24" y="-56" width="416" height="228.5" fill="#fff"/>
+<rect x="-24" y="-56" width="416" height="236.5" fill="#fff"/>
 <text x="0" y="-20" class="title">Text field</text>
 <rect x="132" y="0" width="96" height="64" class="shape" rx="10"/>
 <text x="180" y="36.5" class="name" text-anchor="middle">Editing</text>
@@ -32,8 +32,8 @@
 <path d="M175.5 74 L171 64 L166.5 74" class="edge head"/>
 <path d="M189 64 L189 88 L205 88 L205 64" class="edge"/>
 <path d="M209.5 74 L205 64 L200.5 74" class="edge head"/>
-<text x="155" y="132.5" class="small" text-anchor="start">key [room left]</text>
-<text x="155" y="145.5" class="small" text-anchor="start">/ append the character to the text</text>
+<text x="155" y="140.5" class="small" text-anchor="start">key [room left]</text>
+<text x="155" y="153.5" class="small" text-anchor="start">/ append the character to the text</text>
 <text x="189" y="104.5" class="small" text-anchor="start">timer [cursor visible]</text>
 <text x="189" y="117.5" class="small" text-anchor="start">/ toggle the cursor</text>
 </svg>

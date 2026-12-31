@@ -16,6 +16,9 @@ use crate::diagrams::boxes;
 pub const NAME_ROW: f64 = 32.0;
 pub const ACTIVITY_LINE: f64 = 16.0;
 pub const LABEL_LINE: f64 = 13.0;
+/// Between two labels stacked under self-transitions when one of them has
+/// several lines, so that each reads as a text of its own.
+const LOOP_LABEL_GAP: f64 = 8.0;
 pub const LOOP_DEPTH: f64 = 24.0;
 /// The distance between the two legs of a self-transition.
 pub const LOOP_SPAN: f64 = 16.0;
@@ -206,6 +209,13 @@ struct LoopBox {
     size: Size,
 }
 
+/// The height of self-transition labels of these heights under one another.
+fn stacked(heights: &[f64]) -> f64 {
+    let one_line = label_size(&[String::new()]).h;
+    let parted = heights.windows(2).filter(|pair| pair.iter().any(|&h| h > one_line)).count();
+    heights.iter().sum::<f64>() + parted as f64 * LOOP_LABEL_GAP
+}
+
 /// The size of one state's box of self-transition labels.
 fn loop_box(d: &Diagram, n: usize) -> LoopBox {
     let labels: Vec<Size> = self_edges(d, n).iter().map(|&e| label_size(&label_lines(&d.edges[e]))).collect();
@@ -215,7 +225,7 @@ fn loop_box(d: &Diagram, n: usize) -> LoopBox {
         // Below the state; the labels stand in a staircase under the loops.
         Direction::Right => {
             let span = (self_edges(d, n).len() as f64 - 1.0) * LOOP_PITCH + wide;
-            Size { w: snap_up(span.max(8.0), 8.0), h: snap_up(labels.iter().map(|s| s.h).sum::<f64>().max(8.0), 8.0) }
+            Size { w: snap_up(span.max(8.0), 8.0), h: snap_up(stacked(&labels.iter().map(|s| s.h).collect::<Vec<_>>()).max(8.0), 8.0) }
         }
     };
     LoopBox { state: n, size }
@@ -438,7 +448,7 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
                     let points =
                         vec![(x - half, bottom), (x - half, bottom + LOOP_DEPTH), (x + half, bottom + LOOP_DEPTH), (x + half, bottom)];
                     // The labels stand in a staircase, the last loop's on top.
-                    let above: f64 = heights[i + 1..].iter().sum();
+                    let above = stacked(&heights[i..]) - heights[i];
                     let below = bottom + LOOP_DEPTH + 6.0 + above;
                     let label = Rect { x: x - half, y: below, w: size.w, h: size.h };
                     SelfLoop { edge: e, points, lines, label }
