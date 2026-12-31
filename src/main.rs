@@ -5,7 +5,11 @@ use std::process::ExitCode;
 
 /// One line per (name, description), the first marked as the default.
 fn listed(entries: &[(&str, &str)]) -> String {
-    let lines: Vec<String> = entries.iter().enumerate().map(|(i, (name, about))| format!("  {name:16} {about}{}", if i == 0 { " (default)" } else { "" })).collect();
+    let lines: Vec<String> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, (name, about))| format!("  {name:16} {about}{}", if i == 0 { " (default)" } else { "" }))
+        .collect();
     lines.join("\n")
 }
 
@@ -51,14 +55,20 @@ fn parse_args(command: &str, rest: &[String], parsed: Args) -> Result<Args, Stri
             [] => Err("error: -o needs a path".to_string()),
         },
         [flag, tail @ ..] if flag == "--layout" => match tail {
-            [name, tail @ ..] => parse_args(command, tail, Args { options: drumlin::Options { layout: Some(name.clone()), ..parsed.options }, ..parsed }),
+            [name, tail @ ..] => {
+                parse_args(command, tail, Args { options: drumlin::Options { layout: Some(name.clone()), ..parsed.options }, ..parsed })
+            }
             [] => Err("error: --layout needs an engine name".to_string()),
         },
         [flag, tail @ ..] if flag == "--style" => match tail {
-            [name, tail @ ..] => parse_args(command, tail, Args { options: drumlin::Options { style: Some(name.clone()), ..parsed.options }, ..parsed }),
+            [name, tail @ ..] => {
+                parse_args(command, tail, Args { options: drumlin::Options { style: Some(name.clone()), ..parsed.options }, ..parsed })
+            }
             [] => Err("error: --style needs a style name".to_string()),
         },
-        [input, tail @ ..] if parsed.input.is_none() && !input.starts_with('-') => parse_args(command, tail, Args { input: Some(input.clone()), ..parsed }),
+        [input, tail @ ..] if parsed.input.is_none() && !input.starts_with('-') => {
+            parse_args(command, tail, Args { input: Some(input.clone()), ..parsed })
+        }
         [other, ..] => Err(format!("error: unknown argument `{other}`\n{}", usage())),
     }
 }

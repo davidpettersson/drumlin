@@ -234,12 +234,24 @@ mod tests {
         ];
         for source in sources {
             let lettered = render_with(source, &styled("lettering")).unwrap();
-            assert!(lettered.matches("<text").count() == lettered.matches("<g class=\"lt\"").count(), "only the invisible words of each run: {lettered}");
-            assert!(lettered.contains("class=\"drumlin lettering\"") && lettered.contains("<defs>") && lettered.contains("aria-label=\"Alpha\""), "{lettered}");
+            assert!(
+                lettered.matches("<text").count() == lettered.matches("<g class=\"lt\"").count(),
+                "only the invisible words of each run: {lettered}"
+            );
+            assert!(
+                lettered.contains("class=\"drumlin lettering\"")
+                    && lettered.contains("<defs>")
+                    && lettered.contains("aria-label=\"Alpha\""),
+                "{lettered}"
+            );
             assert!(lettered.contains("<use href=\"#dl-n41\"/>"), "names in capitals: {lettered}");
             let stated = source.replacen('\n', "\nstyle lettering\n", 1);
             assert_eq!(render(&stated).unwrap(), lettered);
-            assert_eq!(render_with(&stated, &styled("pens")).unwrap(), render(source).unwrap(), "the option wins, and the face does not leak");
+            assert_eq!(
+                render_with(&stated, &styled("pens")).unwrap(),
+                render(source).unwrap(),
+                "the option wins, and the face does not leak"
+            );
         }
         assert_eq!(styles()[2].0, "lettering");
     }
@@ -249,7 +261,10 @@ mod tests {
         let expected = Err("error: unknown style `sketch`; the styles are `pens`, `plain`, `lettering`".to_string());
         assert_eq!(check_options(&styled("sketch")), expected);
         assert_eq!(check_with(CHAIN, &styled("sketch")), expected);
-        assert_eq!(render_with("diagram sequence\nparticipant A", &styled("plan")), Err("error: unknown style `plan`; did you mean `plain`?".to_string()));
+        assert_eq!(
+            render_with("diagram sequence\nparticipant A", &styled("plan")),
+            Err("error: unknown style `plan`; did you mean `plain`?".to_string())
+        );
         assert_eq!(check_with(CHAIN, &styled("plain")), Ok(()));
     }
 
@@ -261,7 +276,11 @@ mod tests {
         assert_eq!(render_with(sequence, &with("longest-path")), Err(message.to_string()));
         assert!(render_with(sequence, &Options::default()).is_ok());
         let activity = "\n  diagram activity\nstart\nstop";
-        assert_eq!(check_with(activity, &with("longest-path")), Err("2:3: error: activity diagrams have their own layout; layout engines apply to component, package and state diagrams".to_string()));
+        assert_eq!(
+            check_with(activity, &with("longest-path")),
+            Err("2:3: error: activity diagrams have their own layout; layout engines apply to component, package and state diagrams"
+                .to_string())
+        );
         // A source error comes first: it is what the file needs fixed.
         assert_eq!(check_with("diagram activity", &with("longest-path")), check("diagram activity"));
     }

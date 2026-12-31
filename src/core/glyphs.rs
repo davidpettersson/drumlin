@@ -43,7 +43,10 @@ pub fn circled_plus(c: Point, r: f64, style: Style) -> Vec<Mark> {
     vec![
         svg::bound(vec![(c.0 - r, c.1 - r), (c.0 + r, c.1 + r)]),
         svg::circle(c, r, style.class(Role::Box)),
-        svg::path(&format!("M{} {} L{} {} M{} {} L{} {}", n(c.0 - r), n(c.1), n(c.0 + r), n(c.1), n(c.0), n(c.1 - r), n(c.0), n(c.1 + r)), style.class(Role::Line)),
+        svg::path(
+            &format!("M{} {} L{} {} M{} {} L{} {}", n(c.0 - r), n(c.1), n(c.0 + r), n(c.1), n(c.0), n(c.1 - r), n(c.0), n(c.1 + r)),
+            style.class(Role::Line),
+        ),
     ]
 }
 
@@ -83,10 +86,31 @@ pub fn note_wrapped(r: Rect, content: &str, wrap_at: f64, style: Style) -> Vec<M
     let start = r.y + (r.h - lines.len() as f64 * NOTE_LINE) / 2.0 + 11.0;
     let outline = [
         svg::bound(vec![(x, y), (right, bottom)]),
-        svg::path(&format!("M{} {} L{} {} L{} {} L{} {} L{} {} Z", n(x), n(y), n(right - fold), n(y), n(right), n(y + fold), n(right), n(bottom), n(x), n(bottom)), style.class(Role::Note)),
-        svg::path(&format!("M{} {} L{} {} L{} {}", n(right - fold), n(y), n(right - fold), n(y + fold), n(right), n(y + fold)), style.class(Role::NoteFold)),
+        svg::path(
+            &format!(
+                "M{} {} L{} {} L{} {} L{} {} L{} {} Z",
+                n(x),
+                n(y),
+                n(right - fold),
+                n(y),
+                n(right),
+                n(y + fold),
+                n(right),
+                n(bottom),
+                n(x),
+                n(bottom)
+            ),
+            style.class(Role::Note),
+        ),
+        svg::path(
+            &format!("M{} {} L{} {} L{} {}", n(right - fold), n(y), n(right - fold), n(y + fold), n(right), n(y + fold)),
+            style.class(Role::NoteFold),
+        ),
     ];
-    let text = lines.iter().enumerate().map(|(index, line)| svg::text(r.x + 12.0, start + index as f64 * NOTE_LINE, line, TextStyle::Aside, Anchor::Start));
+    let text = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| svg::text(r.x + 12.0, start + index as f64 * NOTE_LINE, line, TextStyle::Aside, Anchor::Start));
     outline.into_iter().chain(text).collect()
 }
 

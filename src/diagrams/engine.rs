@@ -130,8 +130,14 @@ mod tests {
     fn the_statement_names_an_engine() {
         assert_eq!(statement(&toks("layout longest-path")), Ok(DEFAULT));
         assert_eq!(statement(&toks("layout \"longest-path\"")), Ok(DEFAULT));
-        assert_eq!(statement(&toks("layout dot")), Err("1:8: error: unknown layout engine `dot`; the engines are `longest-path`, `network-simplex`".to_string()));
-        assert_eq!(statement(&toks("layout")), Err("1:1: error: expected `layout <engine>`; the engines are `longest-path`, `network-simplex`".to_string()));
+        assert_eq!(
+            statement(&toks("layout dot")),
+            Err("1:8: error: unknown layout engine `dot`; the engines are `longest-path`, `network-simplex`".to_string())
+        );
+        assert_eq!(
+            statement(&toks("layout")),
+            Err("1:1: error: expected `layout <engine>`; the engines are `longest-path`, `network-simplex`".to_string())
+        );
         assert_eq!(statement(&toks("layout longest-path now")), Err("1:21: error: unexpected `now`".to_string()));
     }
 

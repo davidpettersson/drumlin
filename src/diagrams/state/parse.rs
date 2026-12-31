@@ -14,7 +14,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const LEXICON: Lexicon = Lexicon { arrows: &["-->", "<--", "->"], symbols: "{},;[]*" };
 
-const KEYWORDS: [&str; 17] = ["diagram", "direction", "state", "region", "choice", "junction", "fork", "join", "terminate", "entrypoint", "exitpoint", "note", "align", "left-of", "right-of", "above", "below"];
+const KEYWORDS: [&str; 17] = [
+    "diagram",
+    "direction",
+    "state",
+    "region",
+    "choice",
+    "junction",
+    "fork",
+    "join",
+    "terminate",
+    "entrypoint",
+    "exitpoint",
+    "note",
+    "align",
+    "left-of",
+    "right-of",
+    "above",
+    "below",
+];
 
 /// A transition end before names are resolved.
 #[derive(Clone, Debug)]
@@ -22,7 +40,12 @@ enum End {
     /// `[*]`: the initial pseudostate as a source, the final state as a target.
     Star(usize, usize),
     /// `[H]` or `[H*]`, of the enclosing state or of a named one.
-    History { owner: Option<Tok>, deep: bool, line: usize, col: usize },
+    History {
+        owner: Option<Tok>,
+        deep: bool,
+        line: usize,
+        col: usize,
+    },
     Name(Tok),
 }
 
@@ -41,11 +64,7 @@ struct Draft {
 }
 
 fn empty_draft() -> Draft {
-    Draft {
-        common: Common::new(Direction::Down),
-        nodes: vec![new_node(String::new(), Kind::Root, None, (1, 1))],
-        edges: vec![],
-    }
+    Draft { common: Common::new(Direction::Down), nodes: vec![new_node(String::new(), Kind::Root, None, (1, 1))], edges: vec![] }
 }
 
 fn new_node(name: String, kind: Kind, parent: Option<usize>, at: (usize, usize)) -> Node {
@@ -56,7 +75,11 @@ fn new_node(name: String, kind: Kind, parent: Option<usize>, at: (usize, usize))
 enum Statement {
     Tokens(Vec<Tok>),
     /// An internal behaviour or internal transition line, as written.
-    Internal { text: String, line: usize, col: usize },
+    Internal {
+        text: String,
+        line: usize,
+        col: usize,
+    },
 }
 
 /// Drops a trailing comment. As in sequence diagrams, a `#` or `//` is a comment
@@ -92,7 +115,13 @@ fn is_internal(text: &str) -> bool {
         return rest.is_empty() || rest.starts_with('/');
     }
     match text.find('/') {
-        Some(slash) => !text[..slash].contains("-->") && !text[..slash].contains("<--") && !text[..slash].contains('"') && !text[..slash].contains(':') && !KEYWORDS.contains(&first),
+        Some(slash) => {
+            !text[..slash].contains("-->")
+                && !text[..slash].contains("<--")
+                && !text[..slash].contains('"')
+                && !text[..slash].contains(':')
+                && !KEYWORDS.contains(&first)
+        }
         None => false,
     }
 }
@@ -145,7 +174,11 @@ fn internal(mut draft: Draft, text: &str, line: usize, col: usize) -> Res<Draft>
     let first = text.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
     let printed = if ["entry", "do", "exit"].contains(&first) {
         let expression = text[first.len()..].trim_start().trim_start_matches('/').trim();
-        if expression.is_empty() { first.to_string() } else { format!("{first} / {expression}") }
+        if expression.is_empty() {
+            first.to_string()
+        } else {
+            format!("{first} / {expression}")
+        }
     } else {
         parse_label(text, line, col)?.text()
     };
@@ -202,9 +235,14 @@ fn region(draft: Draft, toks: &[Tok]) -> Res<Draft> {
     if draft.nodes[scope].kind != Kind::State {
         return err(head.line, head.col, "a `region` belongs directly inside a `state` block");
     }
-    let vertices = draft.nodes[scope].children.iter().any(|&c| !matches!(draft.nodes[c].kind, Kind::Region | Kind::EntryPoint | Kind::ExitPoint));
+    let vertices =
+        draft.nodes[scope].children.iter().any(|&c| !matches!(draft.nodes[c].kind, Kind::Region | Kind::EntryPoint | Kind::ExitPoint));
     if vertices {
-        return err(head.line, head.col, format!("`{}` already has direct contents, so it cannot also have regions; move them into a `region`", draft.nodes[scope].name));
+        return err(
+            head.line,
+            head.col,
+            format!("`{}` already has direct contents, so it cannot also have regions; move them into a `region`", draft.nodes[scope].name),
+        );
     }
     let (name, rest) = match toks.get(1) {
         Some(tok) if name_of(tok).is_some() => (name_of(tok).unwrap(), &toks[2..]),
@@ -252,8 +290,12 @@ fn bracket_end(toks: &[Tok], owner: Option<Tok>) -> Option<(End, usize)> {
     let is_h = |tok: &Tok| matches!(&tok.t, T::Ident(s) if s == "H");
     match rest {
         [a, close, ..] if a.t == T::Sym('*') && close.t == T::Sym(']') && owner.is_none() => Some((End::Star(open.line, open.col), 3)),
-        [h, close, ..] if is_h(h) && close.t == T::Sym(']') => Some((End::History { owner, deep: false, line: open.line, col: open.col }, 3)),
-        [h, star, close, ..] if is_h(h) && star.t == T::Sym('*') && close.t == T::Sym(']') => Some((End::History { owner, deep: true, line: open.line, col: open.col }, 4)),
+        [h, close, ..] if is_h(h) && close.t == T::Sym(']') => {
+            Some((End::History { owner, deep: false, line: open.line, col: open.col }, 3))
+        }
+        [h, star, close, ..] if is_h(h) && star.t == T::Sym('*') && close.t == T::Sym(']') => {
+            Some((End::History { owner, deep: true, line: open.line, col: open.col }, 4))
+        }
         _ => None,
     }
 }
@@ -271,7 +313,11 @@ fn transition_end(toks: &[Tok]) -> Option<(End, usize)> {
 }
 
 fn likely_keyword(word: &str) -> String {
-    KEYWORDS.iter().filter(|k| distance(k, word) <= 2).min_by_key(|k| distance(k, word)).map_or(String::new(), |k| format!("; did you mean `{k}`?"))
+    KEYWORDS
+        .iter()
+        .filter(|k| distance(k, word) <= 2)
+        .min_by_key(|k| distance(k, word))
+        .map_or(String::new(), |k| format!("; did you mean `{k}`?"))
 }
 
 fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
@@ -406,7 +452,9 @@ fn check_regions(nodes: &[Node], from: usize, to: usize, at: (usize, usize)) -> 
     let above = ancestors(nodes, from);
     let shared = ancestors(nodes, to).into_iter().find(|n| above.contains(n)).unwrap_or(0);
     match (region_under(nodes, shared, from), region_under(nodes, shared, to)) {
-        (Some(a), Some(b)) if a != b => err(at.0, at.1, format!("a transition cannot join two orthogonal regions of `{}`", nodes[shared].name)),
+        (Some(a), Some(b)) if a != b => {
+            err(at.0, at.1, format!("a transition cannot join two orthogonal regions of `{}`", nodes[shared].name))
+        }
         _ => Ok(()),
     }
 }
@@ -437,14 +485,26 @@ fn check_typos(draft: &Draft, raw_edges: &[RawEdge]) -> Res<()> {
     let count = |name: &str| spelled.iter().filter(|other| other.as_str() == name).count();
     let known: BTreeSet<&str> = draft.common.names.keys().map(String::as_str).chain(spelled.iter().map(String::as_str)).collect();
     let is_keyword = |name: &str| ["[*]", ""].contains(&name);
-    let suspects = references.iter().zip(&spelled).filter(|(_, name)| !draft.common.names.contains_key(name.as_str()) && count(name) == 1 && !is_keyword(name));
+    let suspects = references
+        .iter()
+        .zip(&spelled)
+        .filter(|(_, name)| !draft.common.names.contains_key(name.as_str()) && count(name) == 1 && !is_keyword(name));
     let nearest = |name: &str| {
         // Declared names first, then the most used, so a repeated spelling wins.
-        known.iter().copied().filter(|&other| other != name && !is_keyword(other)).map(|other| (distance(name, other), !draft.common.names.contains_key(other), usize::MAX - count(other), other)).min()
+        known
+            .iter()
+            .copied()
+            .filter(|&other| other != name && !is_keyword(other))
+            .map(|other| (distance(name, other), !draft.common.names.contains_key(other), usize::MAX - count(other), other))
+            .min()
     };
-    let found = suspects.filter_map(|(tok, name)| nearest(name).filter(|best| best.0 <= 2 && best.0 < name.chars().count()).map(|best| (tok, name, best.3))).next();
+    let found = suspects
+        .filter_map(|(tok, name)| nearest(name).filter(|best| best.0 <= 2 && best.0 < name.chars().count()).map(|best| (tok, name, best.3)))
+        .next();
     match found {
-        Some((tok, name, like)) => err(tok.line, tok.col, format!("unknown state `{name}`; did you mean `{like}`? declare it with `state {name}` if intended")),
+        Some((tok, name, like)) => {
+            err(tok.line, tok.col, format!("unknown state `{name}`; did you mean `{like}`? declare it with `state {name}` if intended"))
+        }
         None => Ok(()),
     }
 }
@@ -468,7 +528,11 @@ fn declare_implicit(draft: Draft, raw_edges: &[RawEdge]) -> Res<Draft> {
     }
     deepest.into_iter().try_fold(draft, |draft, (name, (_, scope, tok))| {
         if has_regions(&draft, scope) {
-            return err(tok.line, tok.col, format!("`{}` has regions, so a new state belongs inside a `region` block", draft.nodes[scope].name));
+            return err(
+                tok.line,
+                tok.col,
+                format!("`{}` has regions, so a new state belongs inside a `region` block", draft.nodes[scope].name),
+            );
         }
         let node = new_node(name.clone(), Kind::State, Some(scope), (tok.line, tok.col));
         let (mut next, index) = add_node(draft, node);
@@ -497,17 +561,29 @@ fn end_position(end: &End) -> (usize, usize) {
 
 /// Multiplicity constraints of 14.5.6.7 and the label rules of 14.2.4.6 and 14.5.11.
 fn check_vertices(d: &Diagram) -> Res<()> {
-    let count = |n: usize, outgoing: bool| d.edges.iter().filter(|e| e.line == Line::Transition && (if outgoing { e.from } else { e.to }) == n).count();
+    let count = |n: usize, outgoing: bool| {
+        d.edges.iter().filter(|e| e.line == Line::Transition && (if outgoing { e.from } else { e.to }) == n).count()
+    };
     d.nodes.iter().enumerate().try_for_each(|(n, node)| {
         let (incoming, outgoing) = (count(n, false), count(n, true));
         let fail = |message: String| err::<()>(node.at.0, node.at.1, message);
         match node.kind {
-            Kind::Fork if incoming != 1 || outgoing < 2 => fail(format!("fork `{}` needs exactly one incoming and at least two outgoing transitions", node.name)),
-            Kind::Join if incoming < 2 || outgoing != 1 => fail(format!("join `{}` needs at least two incoming transitions and exactly one outgoing", node.name)),
-            Kind::Choice if incoming < 1 || outgoing < 1 => fail(format!("choice `{}` needs at least one incoming and one outgoing transition", node.name)),
-            Kind::Junction if incoming < 1 || outgoing < 1 => fail(format!("junction `{}` needs at least one incoming and one outgoing transition", node.name)),
+            Kind::Fork if incoming != 1 || outgoing < 2 => {
+                fail(format!("fork `{}` needs exactly one incoming and at least two outgoing transitions", node.name))
+            }
+            Kind::Join if incoming < 2 || outgoing != 1 => {
+                fail(format!("join `{}` needs at least two incoming transitions and exactly one outgoing", node.name))
+            }
+            Kind::Choice if incoming < 1 || outgoing < 1 => {
+                fail(format!("choice `{}` needs at least one incoming and one outgoing transition", node.name))
+            }
+            Kind::Junction if incoming < 1 || outgoing < 1 => {
+                fail(format!("junction `{}` needs at least one incoming and one outgoing transition", node.name))
+            }
             Kind::Initial if outgoing > 1 => fail("a region has one initial pseudostate, with one outgoing transition".to_string()),
-            Kind::Shallow | Kind::Deep if outgoing > 1 => fail("a history pseudostate can have at most one outgoing transition".to_string()),
+            Kind::Shallow | Kind::Deep if outgoing > 1 => {
+                fail("a history pseudostate can have at most one outgoing transition".to_string())
+            }
             Kind::Terminate if outgoing > 0 => fail(format!("terminate `{}` cannot have outgoing transitions", node.name)),
             _ => Ok(()),
         }
@@ -521,11 +597,22 @@ fn check_label(d: &Diagram, edge: &Edge) -> Res<()> {
     let label = edge.label.clone().unwrap_or_default();
     let has_label = edge.label.is_some();
     match () {
-        _ if source.kind == Kind::Initial && source.parent != Some(0) && has_label => err(at.0, at.1, "a nested initial pseudostate's transition must be unlabeled"),
+        _ if source.kind == Kind::Initial && source.parent != Some(0) && has_label => {
+            err(at.0, at.1, "a nested initial pseudostate's transition must be unlabeled")
+        }
         _ if source.kind == Kind::Fork && target.kind != Kind::State => err(at.0, at.1, "a fork segment must target a state"),
         _ if target.kind == Kind::Join && source.kind != Kind::State => err(at.0, at.1, "a join segment must originate from a state"),
-        _ if (source.kind == Kind::Fork || target.kind == Kind::Join) && (label.trigger.is_some() || label.guard.is_some()) => err(at.0, at.1, "a fork or join segment cannot have a trigger or guard"),
-        _ if source.kind != Kind::Initial && source.kind.is_point() && source.kind != Kind::Final && !source.kind.is_connection_point() && label.trigger.is_some() => err(at.0, at.1, "a transition leaving a pseudostate cannot have a trigger; use `[guard] / effect`"),
+        _ if (source.kind == Kind::Fork || target.kind == Kind::Join) && (label.trigger.is_some() || label.guard.is_some()) => {
+            err(at.0, at.1, "a fork or join segment cannot have a trigger or guard")
+        }
+        _ if source.kind != Kind::Initial
+            && source.kind.is_point()
+            && source.kind != Kind::Final
+            && !source.kind.is_connection_point()
+            && label.trigger.is_some() =>
+        {
+            err(at.0, at.1, "a transition leaving a pseudostate cannot have a trigger; use `[guard] / effect`")
+        }
         _ => Ok(()),
     }
 }
@@ -559,7 +646,7 @@ pub fn parse(source: &str) -> Res<Diagram> {
         edges.push(edge);
         Ok::<_, String>((draft, edges))
     })?;
-    let Draft { common, nodes,  .. } = draft;
+    let Draft { common, nodes, .. } = draft;
     let Common { title, direction, engine, style, names, hints: raw_hints, notes, .. } = common;
     let outline = Diagram { style, title, direction, engine, nodes, edges, hints: Vec::new() };
     check_vertices(&outline)?;

@@ -9,10 +9,8 @@ use crate::core::geometry::Direction;
 use crate::diagrams::box_grammar::{self, lookup, Common, Names};
 use crate::syntax::{self, describe, err, name_of, Lexicon, Res, Tok, T};
 
-const LEXICON: Lexicon = Lexicon {
-    arrows: &["--|>", "<|--", "..|>", "<|..", "+--", "--+", "-->", "<--", "..>", "<..", "--", ".."],
-    symbols: "{},;",
-};
+const LEXICON: Lexicon =
+    Lexicon { arrows: &["--|>", "<|--", "..|>", "<|..", "+--", "--+", "-->", "<--", "..>", "<..", "--", ".."], symbols: "{},;" };
 
 struct RawEdge {
     from: Tok,
@@ -30,11 +28,7 @@ struct Draft {
 
 fn empty_draft() -> Draft {
     let root = Node { name: String::new(), stereotype: None, kind: Kind::Root, parent: None, children: vec![] };
-    Draft {
-        common: Common::new(Direction::Down),
-        nodes: vec![root],
-        edges: vec![],
-    }
+    Draft { common: Common::new(Direction::Down), nodes: vec![root], edges: vec![] }
 }
 
 fn apply(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
@@ -89,7 +83,15 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
             let label = match toks.get(3) {
                 Some(Tok { t: T::Label(s), .. }) => Some(s.clone()),
                 Some(tok @ Tok { t: T::Stereo(s), .. }) => {
-                    return err(tok.line, tok.col, format!("put the stereotype in a label: `{} {arrow} {} : <<{s}>>`", name_of(head).unwrap_or_default(), name_of(right).unwrap_or_default()));
+                    return err(
+                        tok.line,
+                        tok.col,
+                        format!(
+                            "put the stereotype in a label: `{} {arrow} {} : <<{s}>>`",
+                            name_of(head).unwrap_or_default(),
+                            name_of(right).unwrap_or_default()
+                        ),
+                    );
                 }
                 Some(tok) => return err(tok.line, tok.col, format!("unexpected {}", describe(tok))),
                 None => None,
@@ -137,7 +139,11 @@ fn resolve_edge(d: &Diagram, names: &Names, raw: RawEdge) -> Res<Edge> {
     if line == Line::Containment && (d.contains(from, to) || d.contains(to, from)) {
         let (outer, inner) = if d.contains(from, to) { (from, to) } else { (to, from) };
         let (outer, inner) = (&d.nodes[outer].name, &d.nodes[inner].name);
-        return err(at.0, at.1, format!("`{inner}` is drawn inside `{outer}`, so containment needs no line; declare `{inner}` outside the `{outer}` block"));
+        return err(
+            at.0,
+            at.1,
+            format!("`{inner}` is drawn inside `{outer}`, so containment needs no line; declare `{inner}` outside the `{outer}` block"),
+        );
     }
     Ok(Edge { from, to, line, head, label: raw.label.as_deref().map(syntax::guillemets) })
 }

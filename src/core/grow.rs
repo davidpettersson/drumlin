@@ -165,13 +165,15 @@ fn straighten(room: &Room, original: &[Rect], current: &State, e: usize, route: 
     let tries = steps.flat_map(|amount| [(a, b), (b, a)].into_iter().map(move |pair| (amount, pair)));
     tries
         .flat_map(|(amount, (node, other))| {
-            let peers: Vec<Rect> = [Some(current.rects[other]), room.via[e].map(|(x, y)| Rect { x, y, w: 0.0, h: 0.0 })].into_iter().flatten().collect();
-            let edges: Vec<Edge> = peers.iter().flat_map(|&peer| toward(room.direction, current.rects[node], peer)).fold(Vec::new(), |mut out, edge| {
-                if !out.contains(&edge) {
-                    out.push(edge);
-                }
-                out
-            });
+            let peers: Vec<Rect> =
+                [Some(current.rects[other]), room.via[e].map(|(x, y)| Rect { x, y, w: 0.0, h: 0.0 })].into_iter().flatten().collect();
+            let edges: Vec<Edge> =
+                peers.iter().flat_map(|&peer| toward(room.direction, current.rects[node], peer)).fold(Vec::new(), |mut out, edge| {
+                    if !out.contains(&edge) {
+                        out.push(edge);
+                    }
+                    out
+                });
             edges.into_iter().map(move |edge| (amount, node, peers.clone(), edge))
         })
         .filter_map(|(amount, node, peers, edge)| {
@@ -181,14 +183,18 @@ fn straighten(room: &Room, original: &[Rect], current: &State, e: usize, route: 
             // Only further out than it has grown already.
             let further = (to - edge_at(old, edge).0) * out > 0.0;
             let new = with_edge(old, edge, to);
-            (further && peers.iter().any(|&peer| lines_up(new, peer, edge)) && fits(room, &current.rects, node, old, new, edge)).then(|| {
-                let mut rects = current.rects.clone();
-                rects[node] = new;
-                rects
-            })
+            (further && peers.iter().any(|&peer| lines_up(new, peer, edge)) && fits(room, &current.rects, node, old, new, edge)).then(
+                || {
+                    let mut rects = current.rects.clone();
+                    rects[node] = new;
+                    rects
+                },
+            )
         })
         .map(|rects| assess(rects, route))
-        .find(|trial| bends(&trial.paths[e]) < bends(&current.paths[e]) && better(trial.score, current.score) && trial.merged <= current.merged)
+        .find(|trial| {
+            bends(&trial.paths[e]) < bends(&current.paths[e]) && better(trial.score, current.score) && trial.merged <= current.merged
+        })
 }
 
 /// Grows end boxes, one connector at a time in order, until no growth helps.
@@ -231,7 +237,11 @@ mod tests {
 
     #[test]
     fn a_box_grows_toward_its_peer_when_that_straightens_the_line() {
-        let rects = vec![Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 }, Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 }, Rect { x: 96.0, y: 150.0, w: 100.0, h: 50.0 }];
+        let rects = vec![
+            Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 },
+            Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 },
+            Rect { x: 96.0, y: 150.0, w: 100.0, h: 50.0 },
+        ];
         let grown = grow(rects.clone(), &room(&rects, vec![(1, 2)]), route);
         assert_eq!(grown[1], Rect { x: 0.0, y: 0.0, w: 116.0, h: 50.0 });
         assert_eq!(grown[2], rects[2]);
@@ -239,15 +249,27 @@ mod tests {
 
     #[test]
     fn a_box_never_grows_more_than_two_steps() {
-        let rects = vec![Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 }, Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 }, Rect { x: 180.0, y: 150.0, w: 100.0, h: 50.0 }];
+        let rects = vec![
+            Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 },
+            Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 },
+            Rect { x: 180.0, y: 150.0, w: 100.0, h: 50.0 },
+        ];
         let grown = grow(rects.clone(), &room(&rects, vec![(1, 2)]), route);
         assert_eq!(grown, rects);
     }
 
     #[test]
     fn a_box_does_not_grow_into_a_reserved_area() {
-        let rects = vec![Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 }, Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 }, Rect { x: 96.0, y: 150.0, w: 100.0, h: 50.0 }];
-        let blocked = Room { keep_out: vec![Rect { x: 104.0, y: 0.0, w: 40.0, h: 20.0 }], growable: vec![false, true, false], ..room(&rects, vec![(1, 2)]) };
+        let rects = vec![
+            Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 },
+            Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 },
+            Rect { x: 96.0, y: 150.0, w: 100.0, h: 50.0 },
+        ];
+        let blocked = Room {
+            keep_out: vec![Rect { x: 104.0, y: 0.0, w: 40.0, h: 20.0 }],
+            growable: vec![false, true, false],
+            ..room(&rects, vec![(1, 2)])
+        };
         assert_eq!(grow(rects.clone(), &blocked, route), rects);
     }
 }

@@ -37,7 +37,12 @@ pub struct Flow {
 impl std::ops::Add for Flow {
     type Output = Flow;
     fn add(self, o: Flow) -> Flow {
-        Flow { off_column: self.off_column + o.off_column, drift: self.drift + o.drift, crowded: self.crowded + o.crowded, turned: self.turned + o.turned }
+        Flow {
+            off_column: self.off_column + o.off_column,
+            drift: self.drift + o.drift,
+            crowded: self.crowded + o.crowded,
+            turned: self.turned + o.turned,
+        }
     }
 }
 
@@ -48,11 +53,19 @@ impl std::iter::Sum for Flow {
 }
 
 fn across(direction: Direction, r: &Rect) -> f64 {
-    if direction == Direction::Right { r.center().1 } else { r.center().0 }
+    if direction == Direction::Right {
+        r.center().1
+    } else {
+        r.center().0
+    }
 }
 
 fn beyond(direction: Direction, p: &Rect, c: &Rect) -> bool {
-    if direction == Direction::Right { c.x >= p.right() - EPS } else { c.y >= p.bottom() - EPS }
+    if direction == Direction::Right {
+        c.x >= p.right() - EPS
+    } else {
+        c.y >= p.bottom() - EPS
+    }
 }
 
 /// Forward links within one container: `(parent, child)` pairs, child wholly
@@ -62,7 +75,13 @@ fn forward(f: &Figure) -> Vec<(usize, usize)> {
         .links
         .iter()
         .copied()
-        .filter(|&(a, b)| a != b && f.boxes[a].1 == f.boxes[b].1 && f.boxes[a].0.w > 0.0 && f.boxes[b].0.w > 0.0 && beyond(f.direction, &f.boxes[a].0, &f.boxes[b].0))
+        .filter(|&(a, b)| {
+            a != b
+                && f.boxes[a].1 == f.boxes[b].1
+                && f.boxes[a].0.w > 0.0
+                && f.boxes[b].0.w > 0.0
+                && beyond(f.direction, &f.boxes[a].0, &f.boxes[b].0)
+        })
         .collect();
     found.sort_unstable();
     found.dedup();
@@ -124,7 +143,12 @@ pub fn crowded(f: &Figure) -> Vec<(usize, usize)> {
 
 /// The side of `r` that `p` lies on, the nearest one.
 fn side_of(r: &Rect, p: Point) -> Side {
-    let distances = [((p.0 - r.x).abs(), Side::Left), ((p.0 - r.right()).abs(), Side::Right), ((p.1 - r.y).abs(), Side::Top), ((p.1 - r.bottom()).abs(), Side::Bottom)];
+    let distances = [
+        ((p.0 - r.x).abs(), Side::Left),
+        ((p.0 - r.right()).abs(), Side::Right),
+        ((p.1 - r.y).abs(), Side::Top),
+        ((p.1 - r.bottom()).abs(), Side::Bottom),
+    ];
     distances.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, s)| s).unwrap()
 }
 
@@ -144,7 +168,12 @@ pub fn turned(f: &Figure) -> Vec<usize> {
         .copied()
         .filter(|&p| {
             let ends = |incoming: bool| -> Vec<Point> {
-                f.links.iter().zip(&f.lines).filter(|((a, b), l)| l.len() >= 2 && if incoming { *b == p } else { *a == p }).map(|(_, l)| if incoming { l[l.len() - 1] } else { l[0] }).collect()
+                f.links
+                    .iter()
+                    .zip(&f.lines)
+                    .filter(|((a, b), l)| l.len() >= 2 && if incoming { *b == p } else { *a == p })
+                    .map(|(_, l)| if incoming { l[l.len() - 1] } else { l[0] })
+                    .collect()
             };
             passes(&f.boxes[p].0, &ends(true), &ends(false)) == Some(false)
         })
@@ -154,7 +183,12 @@ pub fn turned(f: &Figure) -> Vec<usize> {
 /// All flow counts for one figure.
 pub fn flow(f: &Figure) -> Flow {
     let off = off_column(f);
-    Flow { off_column: off.len(), drift: off.iter().map(|(_, d)| d.round() as usize).sum(), crowded: crowded(f).len(), turned: turned(f).len() }
+    Flow {
+        off_column: off.len(),
+        drift: off.iter().map(|(_, d)| d.round() as usize).sum(),
+        crowded: crowded(f).len(),
+        turned: turned(f).len(),
+    }
 }
 
 /// One line per flaw counted in `f`.
@@ -188,7 +222,12 @@ mod tests {
     #[test]
     fn a_line_close_beside_a_shape_counts() {
         let boxes = vec![boxed(0.0, 0.0, 40.0, 40.0), boxed(0.0, 200.0, 40.0, 40.0), boxed(100.0, 80.0, 100.0, 40.0)];
-        let near = figure(boxes.clone(), vec![vec![(20.0, 40.0), (20.0, 60.0), (90.0, 60.0), (90.0, 180.0), (20.0, 180.0), (20.0, 200.0)]], vec![(0, 1)], vec![]);
+        let near = figure(
+            boxes.clone(),
+            vec![vec![(20.0, 40.0), (20.0, 60.0), (90.0, 60.0), (90.0, 180.0), (20.0, 180.0), (20.0, 200.0)]],
+            vec![(0, 1)],
+            vec![],
+        );
         assert_eq!(crowded(&near), vec![(0, 2)]);
         let clear = figure(boxes, vec![vec![(20.0, 40.0), (20.0, 200.0)]], vec![(0, 1)], vec![]);
         assert!(crowded(&clear).is_empty());

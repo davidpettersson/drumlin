@@ -6,8 +6,8 @@
 //! shadows.
 
 use super::geometry::{Point, Rect};
-use super::style::{Extra, Style};
 use super::lettering::{self, Hand};
+use super::style::{Extra, Style};
 use super::text::{escape, face, keyword_width, width, Face, Weight, FONT, SMALL, TITLE};
 
 const MARGIN: f64 = 24.0;
@@ -111,7 +111,11 @@ pub fn path(data: &str, class: &str) -> Mark {
 
 /// A circle. Circles do not grow the bounds: add a `bound`.
 pub fn circle(c: Point, r: f64, class: &str) -> Mark {
-    Mark { svg: format!("<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"{class}\"/>\n", n(c.0), n(c.1), n(r)), extents: Vec::new(), ink: None }
+    Mark {
+        svg: format!("<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"{class}\"/>\n", n(c.0), n(c.1), n(r)),
+        extents: Vec::new(),
+        ink: None,
+    }
 }
 
 pub fn text(x: f64, y: f64, s: &str, style: TextStyle, anchor: Anchor) -> Mark {
@@ -126,7 +130,14 @@ pub fn text(x: f64, y: f64, s: &str, style: TextStyle, anchor: Anchor) -> Mark {
         return lettered(left, y, w, s, style);
     }
     Mark {
-        svg: format!("<text x=\"{}\" y=\"{}\" class=\"{}\" text-anchor=\"{}\">{}</text>\n", n(x), n(y), style.class(), anchor.as_str(), escape(s)),
+        svg: format!(
+            "<text x=\"{}\" y=\"{}\" class=\"{}\" text-anchor=\"{}\">{}</text>\n",
+            n(x),
+            n(y),
+            style.class(),
+            anchor.as_str(),
+            escape(s)
+        ),
         extents: vec![(left, y - size), (left + w, y + 3.0)],
         ink: Some(super::metrics::ink(left, w, y, y, size)),
     }
@@ -179,18 +190,24 @@ pub fn frame(document: &str) -> Option<(f64, f64)> {
 /// Assembles a standalone SVG document in `style`. `extras` names the classes
 /// beyond the shared ones that the marks use.
 pub fn document(style: Style, marks: &[Mark], title: Option<&str>, extras: &[Extra]) -> String {
-    let (min, max) = marks.iter().flat_map(|mark| &mark.extents).fold(
-        ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)),
-        |(min, max): (Point, Point), &(x, y)| ((min.0.min(x), min.1.min(y)), (max.0.max(x), max.1.max(y))),
-    );
+    let (min, max) = marks
+        .iter()
+        .flat_map(|mark| &mark.extents)
+        .fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |(min, max): (Point, Point), &(x, y)| {
+            ((min.0.min(x), min.1.min(y)), (max.0.max(x), max.1.max(y)))
+        });
     let left = min.0 - MARGIN;
     let (top, title_svg, right) = match title {
         None => (min.1 - MARGIN, String::new(), max.0),
         Some(title) => {
             let top = min.1 - MARGIN - 32.0;
             let svg = match face() {
-                Face::Lettering => lettering::run(left + MARGIN, top + MARGIN + 12.0, title, Hand::Title, false, false).trim_end().to_string(),
-                Face::Helvetica => format!("<text x=\"{}\" y=\"{}\" class=\"title\">{}</text>", n(left + MARGIN), n(top + MARGIN + 12.0), escape(title)),
+                Face::Lettering => {
+                    lettering::run(left + MARGIN, top + MARGIN + 12.0, title, Hand::Title, false, false).trim_end().to_string()
+                }
+                Face::Helvetica => {
+                    format!("<text x=\"{}\" y=\"{}\" class=\"title\">{}</text>", n(left + MARGIN), n(top + MARGIN + 12.0), escape(title))
+                }
             };
             let needed = width(title, TITLE, Weight::Bold) + left + 2.0 * MARGIN;
             (top, svg, max.0.max(needed - MARGIN))

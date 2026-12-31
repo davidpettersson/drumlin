@@ -76,7 +76,12 @@ fn distribute(mut items: Vec<(f64, usize)>, lo: f64, hi: f64, spacing: f64) -> V
 /// Lets slots settle toward what they connect to, so straight lines emerge.
 /// `range` gives the usable span of a side, and `wanted` a slot's preferred
 /// position given all current slots.
-pub fn settle_slots(slots: Vec<Slot>, spacing: f64, range: impl Fn(usize, Side) -> (f64, f64), wanted: impl Fn(&[Slot], usize) -> f64) -> Vec<Slot> {
+pub fn settle_slots(
+    slots: Vec<Slot>,
+    spacing: f64,
+    range: impl Fn(usize, Side) -> (f64, f64),
+    wanted: impl Fn(&[Slot], usize) -> f64,
+) -> Vec<Slot> {
     let mut groups: Vec<(usize, Side)> = slots.iter().map(|s| (s.item, s.side)).collect();
     groups.sort();
     groups.dedup();
@@ -98,8 +103,12 @@ pub fn slide_ranges(slots: &[Slot], spacing: f64, range: impl Fn(usize, Side) ->
         .iter()
         .enumerate()
         .map(|(i, slot)| {
-            let peers = slots.iter().enumerate().filter(|&(j, s)| j != i && s.item == slot.item && s.side == slot.side).map(|(_, s)| s.coord);
-            peers.fold(range(slot.item, slot.side), |(lo, hi), c| if c <= slot.coord { (lo.max(c + spacing), hi) } else { (lo, hi.min(c - spacing)) })
+            let peers =
+                slots.iter().enumerate().filter(|&(j, s)| j != i && s.item == slot.item && s.side == slot.side).map(|(_, s)| s.coord);
+            peers.fold(
+                range(slot.item, slot.side),
+                |(lo, hi), c| if c <= slot.coord { (lo.max(c + spacing), hi) } else { (lo, hi.min(c - spacing)) },
+            )
         })
         .collect()
 }
@@ -114,7 +123,11 @@ pub fn straighten(mut slots: Vec<Slot>, i: usize, j: usize, bounds: &[Rect], spa
     }
     let loose = |slot: &Slot| {
         let r = bounds[slot.item];
-        if slot.side.is_vertical_edge() { (r.y + 8.0, r.bottom() - 8.0) } else { (r.x + 8.0, r.right() - 8.0) }
+        if slot.side.is_vertical_edge() {
+            (r.y + 8.0, r.bottom() - 8.0)
+        } else {
+            (r.x + 8.0, r.right() - 8.0)
+        }
     };
     let (ra, rb) = (loose(&a), loose(&b));
     let (lo, hi) = (ra.0.max(rb.0), ra.1.min(rb.1));
@@ -123,7 +136,10 @@ pub fn straighten(mut slots: Vec<Slot>, i: usize, j: usize, bounds: &[Rect], spa
     }
     let value = snap((lo + hi) / 2.0).clamp(lo, hi);
     let free = |own: usize| {
-        slots.iter().enumerate().all(|(k, s)| k == own || s.item != slots[own].item || s.side != slots[own].side || (s.coord - value).abs() >= spacing)
+        slots
+            .iter()
+            .enumerate()
+            .all(|(k, s)| k == own || s.item != slots[own].item || s.side != slots[own].side || (s.coord - value).abs() >= spacing)
     };
     if free(i) && free(j) {
         slots[i].coord = value;

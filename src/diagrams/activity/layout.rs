@@ -132,7 +132,13 @@ struct RisenNote {
 #[derive(Clone, Debug)]
 enum Shape {
     /// A note beside the node, and whether it goes on the left.
-    Leaf { kind: NodeKind, lines: Vec<String>, size: (f64, f64), note: Option<(String, (f64, f64))>, left: bool },
+    Leaf {
+        kind: NodeKind,
+        lines: Vec<String>,
+        size: (f64, f64),
+        note: Option<(String, (f64, f64))>,
+        left: bool,
+    },
     Split(Box<Split>),
     While(Box<Looping>),
     Repeat(Box<Looping>),
@@ -390,7 +396,13 @@ fn sides_of(arms: &[ArmFacts], home: usize, pivot: Option<usize>, order: &[usize
             Some(lane) if lane > home => 1,
             _ => match pivot_at {
                 Some(p) => (at(i).cmp(&p)) as i8,
-                None => if at(i) < half_count { -1 } else { 1 },
+                None => {
+                    if at(i) < half_count {
+                        -1
+                    } else {
+                        1
+                    }
+                }
             },
         })
         .collect()
@@ -455,7 +467,8 @@ fn lane_offsets(lane: usize, home: usize, reaches: &[Reach], order: &[usize], pi
                 }
                 m
             };
-            [walk(&lefts, &extents, &forced(&lefts, minimum), 0.0, -1.0), walk(&rights, &extents, &forced(&rights, minimum), 0.0, 1.0)].concat()
+            [walk(&lefts, &extents, &forced(&lefts, minimum), 0.0, -1.0), walk(&rights, &extents, &forced(&rights, minimum), 0.0, 1.0)]
+                .concat()
         }
     }
 }
@@ -468,9 +481,7 @@ fn span_of(reach: &Reach) -> Option<(usize, usize)> {
 /// that another occupies. Stacking them keeps every horizontal run clear of nodes.
 fn must_stack(reaches: &[Reach]) -> bool {
     let spans: Vec<(usize, usize)> = reaches.iter().filter_map(span_of).collect();
-    spans.iter().enumerate().any(|(i, a)| {
-        spans.iter().skip(i + 1).any(|b| (a.0 != a.1 || b.0 != b.1) && a.0 <= b.1 && b.0 <= a.1)
-    })
+    spans.iter().enumerate().any(|(i, a)| spans.iter().skip(i + 1).any(|b| (a.0 != a.1 || b.0 != b.1) && a.0 <= b.1 && b.0 <= a.1))
 }
 
 /// Room beside the opener for corner guards, for arms that leave the home lane.
@@ -508,7 +519,8 @@ fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])
         .map(|((_, body), &side)| (size_seq(body, if side == 0 { axis_outside } else { side }), falls(body)))
         .collect();
     let tail_places = tails(&sides, pivot, is_fork);
-    let reaches: Vec<Reach> = sized.iter().zip(&guards).zip(&tail_places).map(|((arm, g), &place)| arm_reach(arm, g.as_ref(), home, place)).collect();
+    let reaches: Vec<Reach> =
+        sized.iter().zip(&guards).zip(&tail_places).map(|((arm, g), &place)| arm_reach(arm, g.as_ref(), home, place)).collect();
     let minimum: Vec<f64> = guards
         .iter()
         .zip(&tail_places)
@@ -519,8 +531,10 @@ fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])
             (false, None, _) => HALF + SIDE_CLEAR,
         })
         .collect();
-    let lanes: Vec<usize> = reaches.iter().flat_map(|r| r.keys().copied()).chain([home]).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-    let positions: BTreeMap<usize, Vec<(usize, f64)>> = lanes.iter().map(|&lane| (lane, lane_offsets(lane, home, &reaches, &order, pivot, &minimum))).collect();
+    let lanes: Vec<usize> =
+        reaches.iter().flat_map(|r| r.keys().copied()).chain([home]).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let positions: BTreeMap<usize, Vec<(usize, f64)>> =
+        lanes.iter().map(|&lane| (lane, lane_offsets(lane, home, &reaches, &order, pivot, &minimum))).collect();
     let offsets = |arm: usize| -> BTreeMap<usize, f64> {
         positions.iter().filter_map(|(&lane, list)| list.iter().find(|(i, _)| *i == arm).map(|&(_, x)| (lane, x))).collect()
     };
@@ -539,7 +553,14 @@ fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])
     let arms: Vec<SizedArm> = sized
         .iter()
         .enumerate()
-        .map(|(i, (seq, falls))| SizedArm { seq: seq.clone(), guard: guards[i].clone(), offsets: offsets(i), top: tops[i], falls: *falls, tail: tail_places[i] })
+        .map(|(i, (seq, falls))| SizedArm {
+            seq: seq.clone(),
+            guard: guards[i].clone(),
+            offsets: offsets(i),
+            top: tops[i],
+            falls: *falls,
+            tail: tail_places[i],
+        })
         .collect();
     let falling: Vec<usize> = (0..arms.len()).filter(|&i| arms[i].falls).collect();
     let closure = match (falling.len(), is_fork) {
@@ -561,12 +582,15 @@ fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])
     let (note_l, note_r) = note_reach(&notes);
     let opener_half = if is_fork { GRID } else { HALF };
     let (guard_l, guard_r) = corner_room(&guards, &tail_places, &sides);
-    let reach = arms.iter().zip(&reaches).fold(widen(Reach::new(), home, opener_half.max(note_l).max(guard_l), opener_half.max(note_r).max(guard_r)), |acc, (arm, reach)| {
-        reach.iter().fold(acc, |acc, (&lane, &(l, r))| {
-            let x = arm.offsets.get(&lane).copied().unwrap_or(0.0);
-            widen(acc, lane, (l - x).max(0.0), (r + x).max(0.0))
-        })
-    });
+    let reach = arms.iter().zip(&reaches).fold(
+        widen(Reach::new(), home, opener_half.max(note_l).max(guard_l), opener_half.max(note_r).max(guard_r)),
+        |acc, (arm, reach)| {
+            reach.iter().fold(acc, |acc, (&lane, &(l, r))| {
+                let x = arm.offsets.get(&lane).copied().unwrap_or(0.0);
+                widen(acc, lane, (l - x).max(0.0), (r + x).max(0.0))
+            })
+        },
+    );
     let exit_lane = match (falling.as_slice(), closure) {
         ([], _) => None,
         ([one], Closure::None) => arms[*one].seq.exit_lane().or(Some(home)),
@@ -613,14 +637,18 @@ fn size_while(stmt: &Stmt, guard: &str, body: &[Stmt], outside: Outside) -> Size
     let g = guard_of("else");
     let body_guard = guard_of(guard);
     let (notes, rise) = risen_notes(stmt, None);
-    let (back, exit) = (back_column(&body.reach, home, HALF), exit_column(&body.reach, home, HALF + snap_up(g.w + 16.0, GRID).max(snap_up(body_guard.w + 16.0, GRID))));
+    let (back, exit) = (
+        back_column(&body.reach, home, HALF),
+        exit_column(&body.reach, home, HALF + snap_up(g.w + 16.0, GRID).max(snap_up(body_guard.w + 16.0, GRID))),
+    );
     let tail_gap = if body.exit_guard_h() > 0.0 { snap_up(body.exit_guard_h() + 8.0, GRID) } else { 16.0 };
     let cross = if body.entry_lane().is_some_and(|lane| lane != home) { LANE_CROSS } else { 0.0 };
     let head_gap = GAP.max(snap_up(body_guard.h + 20.0, GRID)) + cross;
     let height = rise + 2.0 * HALF + LOOP_GAP + 2.0 * HALF + head_gap + body.height + tail_gap + 16.0;
     let (note_l, note_r) = note_reach(&notes);
     let extended = extend(extend(body.reach.clone(), back, true), exit, false);
-    let reach = widen(extended, home, HALF.max(note_l), (HALF + snap_up(g.w + 16.0, GRID)).max(note_r).max(snap_up(body_guard.w + 8.0, GRID)));
+    let reach =
+        widen(extended, home, HALF.max(note_l), (HALF + snap_up(g.w + 16.0, GRID)).max(note_r).max(snap_up(body_guard.w + 8.0, GRID)));
     let shape = Shape::While(Box::new(Looping { guard: body_guard, body, rise, notes, head_gap, tail_gap, back, exit }));
     Sized { shape, lane: home, exit_lane: Some(home), reach, height, exit_guard_h: 0.0 }
 }
@@ -636,8 +664,14 @@ fn size_repeat(stmt: &Stmt, body: &[Stmt], guard: &str, outside: Outside) -> Siz
     let tail_gap = body.tail_gap(home);
     let height = rise + 2.0 * HALF + GAP + body.height + tail_gap + 2.0 * HALF;
     let (note_l, note_r) = note_reach(&notes);
-    let reach = widen(extend(body.reach.clone(), back, true), home, (HALF + snap_up(else_guard.w + 16.0, GRID)).max(note_l), br.max(HALF).max(note_r).max(snap_up(exit_guard.w + 8.0, GRID)));
-    let shape = Shape::Repeat(Box::new(Looping { guard: exit_guard.clone(), body, rise, notes, head_gap: GAP, tail_gap, back, exit: (home, 0.0) }));
+    let reach = widen(
+        extend(body.reach.clone(), back, true),
+        home,
+        (HALF + snap_up(else_guard.w + 16.0, GRID)).max(note_l),
+        br.max(HALF).max(note_r).max(snap_up(exit_guard.w + 8.0, GRID)),
+    );
+    let shape =
+        Shape::Repeat(Box::new(Looping { guard: exit_guard.clone(), body, rise, notes, head_gap: GAP, tail_gap, back, exit: (home, 0.0) }));
     Sized { shape, lane: home, exit_lane: Some(home), reach, height, exit_guard_h: exit_guard.h }
 }
 
@@ -712,7 +746,8 @@ fn simplify(points: Vec<Point>) -> Vec<Point> {
     if deduped.len() < 3 {
         return deduped;
     }
-    let inner = deduped.windows(3).filter(|w| !((w[0].0 == w[1].0 && w[1].0 == w[2].0) || (w[0].1 == w[1].1 && w[1].1 == w[2].1))).map(|w| w[1]);
+    let inner =
+        deduped.windows(3).filter(|w| !((w[0].0 == w[1].0 && w[1].0 == w[2].0) || (w[0].1 == w[1].1 && w[1].1 == w[2].1))).map(|w| w[1]);
     std::iter::once(deduped[0]).chain(inner).chain(std::iter::once(deduped[deduped.len() - 1])).collect()
 }
 
@@ -781,13 +816,26 @@ fn place_block(block: &Sized, origins: &Origins, y: f64, stacked: bool) -> Place
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place_leaf(kind: NodeKind, lines: &[String], (w, h): (f64, f64), note: Option<&(String, (f64, f64))>, left: bool, axis: f64, y: f64, band: f64) -> Placed {
+fn place_leaf(
+    kind: NodeKind,
+    lines: &[String],
+    (w, h): (f64, f64),
+    note: Option<&(String, (f64, f64))>,
+    left: bool,
+    axis: f64,
+    y: f64,
+    band: f64,
+) -> Placed {
     let top = y + (band - h) / 2.0;
     let rect = Rect { x: axis - half(w), y: top, w: half(w) * 2.0, h };
     let cy = top + h / 2.0;
     let (notes, links): (Vec<NoteBox>, Vec<[Point; 2]>) = note
         .map(|(text, s)| {
-            let (x, link) = if left { (axis - half(w) - NOTE_LINK - s.0, [(axis - half(w), cy), (axis - half(w) - NOTE_LINK, cy)]) } else { (axis + half(w) + NOTE_LINK, [(axis + half(w), cy), (axis + half(w) + NOTE_LINK, cy)]) };
+            let (x, link) = if left {
+                (axis - half(w) - NOTE_LINK - s.0, [(axis - half(w), cy), (axis - half(w) - NOTE_LINK, cy)])
+            } else {
+                (axis + half(w) + NOTE_LINK, [(axis + half(w), cy), (axis + half(w) + NOTE_LINK, cy)])
+            };
             let r = Rect { x, y: cy - s.1 / 2.0, w: s.0, h: s.1 };
             (vec![NoteBox { rect: r, text: text.clone(), wrap: NOTE_WRAP }], vec![link])
         })
@@ -862,7 +910,8 @@ fn place_split(split: &Split, block: &Sized, origins: &Origins, axis: f64, y: f6
         .collect();
     let at_home = |arm: &SizedArm| arm.seq.entry_lane().is_none_or(|lane| lane == block.lane);
     let spanned = |x: f64, arm: &SizedArm| !stacked || at_home(arm) || x == axis;
-    let xs: Vec<f64> = placed_arms.iter().zip(&split.arms).filter(|((_, x), arm)| spanned(*x, arm)).map(|((_, x), _)| *x).chain([axis]).collect();
+    let xs: Vec<f64> =
+        placed_arms.iter().zip(&split.arms).filter(|((_, x), arm)| spanned(*x, arm)).map(|((_, x), _)| *x).chain([axis]).collect();
     let bar_span = spread(&xs);
     let home_left = axis - block.reach[&block.lane].0;
     let home_right = axis + block.reach[&block.lane].1;
@@ -870,7 +919,9 @@ fn place_split(split: &Split, block: &Sized, origins: &Origins, axis: f64, y: f6
     let cy = open_top + HALF;
     let (notes, links) = risen_marks(&split.notes, axis, y, split.rise, open_top, !split.is_fork);
     let opener = match split.is_fork {
-        true => Node { kind: NodeKind::Bar, rect: Rect { x: bar_span.0, y: open_top, w: bar_span.1 - bar_span.0, h: BAR }, lines: Vec::new() },
+        true => {
+            Node { kind: NodeKind::Bar, rect: Rect { x: bar_span.0, y: open_top, w: bar_span.1 - bar_span.0, h: BAR }, lines: Vec::new() }
+        }
         false => diamond(NodeKind::Decision, axis, open_top),
     };
     let opener_bottom = if split.is_fork { open_top + BAR } else { open_top + 2.0 * HALF };
@@ -894,8 +945,12 @@ fn place_split(split: &Split, block: &Sized, origins: &Origins, axis: f64, y: f6
                 (vec![(x, opener_bottom)], arm.guard.as_ref().map(|g| beside_vertical(g, x, opener_bottom)))
             } else {
                 let label = arm.guard.as_ref().map(|g| match arm.tail {
-                    Tail::Corner if x > axis => Label { rect: Rect { x: axis + HALF + 6.0, y: cy - g.h - 3.0, w: g.w, h: g.h }, lines: g.lines.clone() },
-                    Tail::Corner => Label { rect: Rect { x: axis - HALF - 6.0 - g.w, y: cy - g.h - 3.0, w: g.w, h: g.h }, lines: g.lines.clone() },
+                    Tail::Corner if x > axis => {
+                        Label { rect: Rect { x: axis + HALF + 6.0, y: cy - g.h - 3.0, w: g.w, h: g.h }, lines: g.lines.clone() }
+                    }
+                    Tail::Corner => {
+                        Label { rect: Rect { x: axis - HALF - 6.0 - g.w, y: cy - g.h - 3.0, w: g.w, h: g.h }, lines: g.lines.clone() }
+                    }
                     _ => above_at(g, x, cy),
                 });
                 (side_start(axis, x, cy), label)
@@ -933,10 +988,15 @@ fn place_split(split: &Split, block: &Sized, origins: &Origins, axis: f64, y: f6
                 .collect();
             let left_free = exits.iter().all(|e| e.path[e.path.len() - 1].0 >= axis);
             let corner = left_free.then_some((axis - HALF, my));
-            (vec![diamond(NodeKind::Merge, axis, close_y)], edges, Some(Exit { path: vec![(axis, close_y + 2.0 * HALF)], span: None, corner }))
+            (
+                vec![diamond(NodeKind::Merge, axis, close_y)],
+                edges,
+                Some(Exit { path: vec![(axis, close_y + 2.0 * HALF)], span: None, corner }),
+            )
         }
         Closure::Join => {
-            let joining: Vec<f64> = exits.iter().map(|e| e.path[e.path.len() - 1].0).filter(|&x| !stacked || home_lane(x)).chain([axis]).collect();
+            let joining: Vec<f64> =
+                exits.iter().map(|e| e.path[e.path.len() - 1].0).filter(|&x| !stacked || home_lane(x)).chain([axis]).collect();
             let span = spread(&joining);
             let target = Port { x: axis, y: close_y, band: close_y, span: Some(span) };
             let edges = exits.iter().map(|e| connect(e, &target));
@@ -944,7 +1004,13 @@ fn place_split(split: &Split, block: &Sized, origins: &Origins, axis: f64, y: f6
             (vec![bar], edges.collect(), Some(Exit { path: vec![(axis, close_y + BAR)], span: Some(span), corner: None }))
         }
     };
-    let opened = Placed { nodes: vec![opener], notes, links, entry: Some(Port { x: axis, y: open_top, band: y, span: split.is_fork.then_some(bar_span) }), ..Placed::default() };
+    let opened = Placed {
+        nodes: vec![opener],
+        notes,
+        links,
+        entry: Some(Port { x: axis, y: open_top, band: y, span: split.is_fork.then_some(bar_span) }),
+        ..Placed::default()
+    };
     let body = wired.into_iter().fold(opened, |acc, (p, _)| {
         let entry = acc.entry.clone();
         Placed { entry, ..concat(acc, p) }
@@ -1018,7 +1084,10 @@ fn place_repeat(l: &Looping, origins: &Origins, axis: f64, y: f64, stacked: bool
     let else_guard = guard_of("else");
     let labels = vec![
         beside_vertical(&l.guard, axis, decision_bottom),
-        Label { rect: Rect { x: axis - HALF - 6.0 - else_guard.w, y: cd - else_guard.h - 3.0, w: else_guard.w, h: else_guard.h }, lines: else_guard.lines.clone() },
+        Label {
+            rect: Rect { x: axis - HALF - 6.0 - else_guard.w, y: cd - else_guard.h - 3.0, w: else_guard.w, h: else_guard.h },
+            lines: else_guard.lines.clone(),
+        },
     ];
     let (notes, links) = risen_marks(&l.notes, axis, y, l.rise, merge_top, true);
     let mut out = concat(
@@ -1052,11 +1121,12 @@ fn lane_columns(d: &Diagram, reach: &Reach) -> (Vec<(f64, f64)>, Origins) {
             (l, r, w)
         })
         .collect();
-    let (columns, origins, _) = spans.iter().enumerate().fold((Vec::new(), Origins::new(), 0.0), |(mut cols, mut origins, x), (i, &(l, r, w))| {
-        cols.push((x, w));
-        origins.insert(i, x + snap((w - (l + r)) / 2.0) + l);
-        (cols, origins, x + w)
-    });
+    let (columns, origins, _) =
+        spans.iter().enumerate().fold((Vec::new(), Origins::new(), 0.0), |(mut cols, mut origins, x), (i, &(l, r, w))| {
+            cols.push((x, w));
+            origins.insert(i, x + snap((w - (l + r)) / 2.0) + l);
+            (cols, origins, x + w)
+        });
     (columns, origins)
 }
 
@@ -1066,7 +1136,14 @@ pub fn layout(d: &Diagram) -> Layout {
         let (left, _) = seq.reach.get(&0).copied().unwrap_or((0.0, 0.0));
         let origins: Origins = [(0, left)].into_iter().collect();
         let placed = place_seq(&seq, &origins, 0.0, false);
-        return Layout { nodes: placed.nodes, edges: placed.edges, labels: placed.labels, notes: placed.notes, links: placed.links, bands: Vec::new() };
+        return Layout {
+            nodes: placed.nodes,
+            edges: placed.edges,
+            labels: placed.labels,
+            notes: placed.notes,
+            links: placed.links,
+            bands: Vec::new(),
+        };
     }
     let (columns, origins) = lane_columns(d, &seq.reach);
     let top = LANE_HEAD + LANE_PAD;

@@ -14,7 +14,9 @@ use crate::core::glyphs::ARROWHEAD;
 use crate::core::grow::{self, Room};
 use crate::core::layered::LabelSpot;
 use crate::core::metrics::Standing;
-use crate::core::router::{self, boundary_strips, facing, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
+use crate::core::router::{
+    self, boundary_strips, facing, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal,
+};
 use crate::core::text::small_width;
 use crate::diagrams::boxes::{Frame, CLEAR};
 
@@ -80,9 +82,17 @@ fn side_range(d: &Diagram, g: &Geometry, n: usize, side: Side) -> (f64, f64) {
 /// The side a choice or junction uses for a given outgoing line: spokes leave the
 /// symbol's corners, so a fan-out does not funnel through one point.
 fn spoke_sides(d: &Diagram, g: &Geometry, n: usize) -> Vec<(usize, Side)> {
-    let target_cross = |e: usize| g.labels[e].map_or_else(|| to_flow(d.direction, g.rects[d.edges[e].to].center()).1, |s| to_flow(d.direction, s.anchor).1);
+    let target_cross = |e: usize| {
+        g.labels[e].map_or_else(|| to_flow(d.direction, g.rects[d.edges[e].to].center()).1, |s| to_flow(d.direction, s.anchor).1)
+    };
     let own = to_flow(d.direction, g.rects[n].center()).1;
-    let mut out: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].from == n && d.edges[e].line == Line::Transition && to_flow(d.direction, g.rects[d.edges[e].to].center()).0 > to_flow(d.direction, g.rects[n].center()).0).collect();
+    let mut out: Vec<usize> = (0..d.edges.len())
+        .filter(|&e| {
+            d.edges[e].from == n
+                && d.edges[e].line == Line::Transition
+                && to_flow(d.direction, g.rects[d.edges[e].to].center()).0 > to_flow(d.direction, g.rects[n].center()).0
+        })
+        .collect();
     out.sort_by(|&a, &b| target_cross(a).total_cmp(&target_cross(b)));
     let (low, forward, high) = match d.direction {
         Direction::Down => (Side::Left, Side::Bottom, Side::Right),
@@ -90,7 +100,9 @@ fn spoke_sides(d: &Diagram, g: &Geometry, n: usize) -> Vec<(usize, Side)> {
     };
     let last = out.len().saturating_sub(1);
     // A line going back against the flow leaves by the corner on its own side.
-    let back = (0..d.edges.len()).filter(|&e| d.edges[e].from == n && d.edges[e].line == Line::Transition && !out.contains(&e)).map(|e| (e, if target_cross(e) >= own { high } else { low }));
+    let back = (0..d.edges.len())
+        .filter(|&e| d.edges[e].from == n && d.edges[e].line == Line::Transition && !out.contains(&e))
+        .map(|e| (e, if target_cross(e) >= own { high } else { low }));
     let back: Vec<(usize, Side)> = back.collect();
     // The branch whose target lies straight ahead continues the flow through
     // the symbol, out of the side opposite the incoming line (Drawing
@@ -139,15 +151,22 @@ fn arrival_sides(d: &Diagram, g: &Geometry, spokes: &[(usize, Side)], n: usize) 
             let from = d.edges[e].from;
             let side = facing(d.direction, &g.rects[from], &g.rects[n]).0;
             let (lo, hi) = side_range(d, g, from, side);
-            if side.is_vertical_edge() == (d.direction == Direction::Down) { (to_flow(d.direction, g.rects[from].center()).1, to_flow(d.direction, g.rects[from].center()).1) } else { (lo, hi) }
+            if side.is_vertical_edge() == (d.direction == Direction::Down) {
+                (to_flow(d.direction, g.rects[from].center()).1, to_flow(d.direction, g.rects[from].center()).1)
+            } else {
+                (lo, hi)
+            }
         }
     };
     let ahead = |e: usize| {
-        let before = g.labels[e].map_or_else(|| to_flow(d.direction, g.rects[d.edges[e].from].center()).0, |spot| to_flow(d.direction, spot.anchor).0);
+        let before = g.labels[e]
+            .map_or_else(|| to_flow(d.direction, g.rects[d.edges[e].from].center()).0, |spot| to_flow(d.direction, spot.anchor).0);
         before < to_flow(d.direction, g.rects[n].center()).0
     };
     (0..d.edges.len())
-        .filter(|&e| d.edges[e].to == n && d.edges[e].from != n && d.edges[e].line == Line::Transition && !d.is_local(&d.edges[e]) && ahead(e))
+        .filter(|&e| {
+            d.edges[e].to == n && d.edges[e].from != n && d.edges[e].line == Line::Transition && !d.is_local(&d.edges[e]) && ahead(e)
+        })
         .filter_map(|e| {
             // The last run must be long enough to show its arrowhead.
             let (lo, hi) = source(e);
@@ -198,7 +217,8 @@ fn ends_for(d: &Diagram, g: &Geometry, spokes: &[Vec<(usize, Side)>], arrivals: 
         (x, y, false, false)
     };
     let bordered = |n: usize, other: usize, side: Side| connection_side(d, n, other).unwrap_or(side);
-    let (side_a, side_b) = if local { (side_a, side_b) } else { (bordered(edge.from, edge.to, side_a), bordered(edge.to, edge.from, side_b)) };
+    let (side_a, side_b) =
+        if local { (side_a, side_b) } else { (bordered(edge.from, edge.to, side_a), bordered(edge.to, edge.from, side_b)) };
     let spoke = spokes[edge.from].iter().find(|(i, _)| *i == e).map(|(_, s)| *s);
     let arrival = arrivals[edge.to].iter().find(|(i, _)| *i == e).map(|(_, s)| *s);
     let end = |n: usize, side: Side, inward: bool| End {
@@ -275,9 +295,17 @@ fn terminal(d: &Diagram, g: &Geometry, end: &End, slide: (f64, f64), headed: boo
     // A state with internal behaviours takes new ends on its left and right
     // sides only below its compartment line, which meets those sides, so a
     // line never seems to continue that line.
-    let head = if node.activities.is_empty() { 0.0 } else { super::layout::header_height(node) - node.activities.len() as f64 * super::layout::ACTIVITY_LINE - 8.0 };
+    let head = if node.activities.is_empty() {
+        0.0
+    } else {
+        super::layout::header_height(node) - node.activities.len() as f64 * super::layout::ACTIVITY_LINE - 8.0
+    };
     let sides = [true; 4];
-    if node.kind == Kind::State && node.children.is_empty() && d.edges[end.edge].line == Line::Transition { sliding.on(Body { rect: g.rects[end.slot.item], inset: SLOT_INSET, sides, head }) } else { sliding }
+    if node.kind == Kind::State && node.children.is_empty() && d.edges[end.edge].line == Line::Transition {
+        sliding.on(Body { rect: g.rects[end.slot.item], inset: SLOT_INSET, sides, head })
+    } else {
+        sliding
+    }
 }
 
 /// The two terminals of the waypoint at a label anchor, for a line running
@@ -294,14 +322,21 @@ fn pass_terminals(d: &Diagram, anchor: Point, from_main: f64) -> (Terminal, Term
         let (dx, dy) = side.out();
         (anchor.0 + dx * STEM, anchor.1 + dy * STEM)
     };
-    (Terminal { point: anchor, stem: stem(back), outward: back, slide: None, body: None }, Terminal { point: anchor, stem: stem(ahead), outward: ahead, slide: None, body: None })
+    (
+        Terminal { point: anchor, stem: stem(back), outward: back, slide: None, body: None },
+        Terminal { point: anchor, stem: stem(ahead), outward: ahead, slide: None, body: None },
+    )
 }
 
 fn connection(d: &Diagram, g: &Geometry, shared: &[Rect], e: usize, from: Terminal, to: Terminal) -> Connection {
     let edge = &d.edges[e];
     let (a, b) = (edge.from, edge.to);
     // A line from a connection point to outside its state stays outside that state.
-    let inner = |end: usize, other: usize, n: usize| n != end && d.contains(n, end) && !(d.nodes[end].kind.is_connection_point() && d.nodes[end].parent == Some(n) && !d.contains(n, other));
+    let inner = |end: usize, other: usize, n: usize| {
+        n != end
+            && d.contains(n, end)
+            && !(d.nodes[end].kind.is_connection_point() && d.nodes[end].parent == Some(n) && !d.contains(n, other))
+    };
     let encloses = |n: usize| inner(a, b, n) || inner(b, a, n);
     let (containers, solid): (Vec<usize>, Vec<usize>) = (1..d.nodes.len()).partition(|&n| encloses(n));
     let headers = containers.iter().filter(|&&n| d.nodes[n].kind == Kind::State).map(|&n| header_text(d, g, n).inflate(CLEAR));
@@ -309,13 +344,20 @@ fn connection(d: &Diagram, g: &Geometry, shared: &[Rect], e: usize, from: Termin
     let strips = boundary_strips(containers.iter().filter(|&&n| d.nodes[n].kind == Kind::State).map(|&n| (g.rects[n], g.rects[n].y)));
     // Composite states keep long lines at their clearance; simple states keep
     // them off by their wall, which their spacing already holds near 16px.
-    let beside = solid.iter().copied().filter(|&n| n != a && n != b && d.nodes[n].kind == Kind::State && !d.nodes[n].children.is_empty()).map(|n| (g.rects[n], CONTAINER_CLEARANCE));
+    let beside = solid
+        .iter()
+        .copied()
+        .filter(|&n| n != a && n != b && d.nodes[n].kind == Kind::State && !d.nodes[n].children.is_empty())
+        .map(|n| (g.rects[n], CONTAINER_CLEARANCE));
     let room = room_strips(beside.collect());
     Connection {
         from,
         to,
         obstacles: walls.chain(headers).chain(shared.iter().copied()).collect(),
-        strips: Strips { vertical: strips.vertical.into_iter().chain(room.vertical).collect(), horizontal: strips.horizontal.into_iter().chain(room.horizontal).collect() },
+        strips: Strips {
+            vertical: strips.vertical.into_iter().chain(room.vertical).collect(),
+            horizontal: strips.horizontal.into_iter().chain(room.horizontal).collect(),
+        },
     }
 }
 
@@ -337,7 +379,9 @@ fn join_paths(first: Vec<Point>, second: Vec<Point>) -> Vec<Point> {
 
 /// The box around a self-transition's loop.
 fn loop_box(points: &[Point]) -> Rect {
-    let (min, max) = points.iter().fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |(lo, hi), p| ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1))));
+    let (min, max) = points
+        .iter()
+        .fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |(lo, hi), p| ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1))));
     Rect { x: min.0, y: min.1, w: max.0 - min.0, h: max.1 - min.1 }
 }
 
@@ -359,7 +403,11 @@ pub fn arranged(d: &Diagram) -> Geometry {
         return columned;
     }
     let settled = |g: &Geometry| super::hybrid::settle(d, g.clone()).routes.standing().flaws();
-    if settled(&plain) < settled(&columned) { plain } else { columned }
+    if settled(&plain) < settled(&columned) {
+        plain
+    } else {
+        columned
+    }
 }
 
 fn frame(d: &Diagram) -> Frame {
@@ -389,7 +437,9 @@ pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
         let (a, b) = (e.from, e.to);
         let lined = (across(&g.rects[a]) - across(&g.rects[b])).abs() < 0.5;
         // A transition between a connection point and a state outside it.
-        let outer = |p: usize, other: usize| connection(p) && !inside(d.nodes[p].parent.unwrap_or(0), other) && d.nodes[other].children.is_empty() && !connection(other);
+        let outer = |p: usize, other: usize| {
+            connection(p) && !inside(d.nodes[p].parent.unwrap_or(0), other) && d.nodes[other].children.is_empty() && !connection(other)
+        };
         if outer(a, b) || outer(b, a) || (lined && d.nodes[a].children.is_empty() && d.nodes[b].children.is_empty()) {
             pulls.push((point(a), point(b)));
         }
@@ -420,7 +470,10 @@ pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
         let branches = onward(f);
         let joins: Vec<usize> = branches.iter().flat_map(|&b| onward(b)).collect();
         let Some(&j) = joins.first() else { continue };
-        let closed = d.nodes[j].kind == Kind::Join && branches.len() >= 2 && branches.iter().all(|&b| onward(b) == vec![j]) && before(j).len() == branches.len();
+        let closed = d.nodes[j].kind == Kind::Join
+            && branches.len() >= 2
+            && branches.iter().all(|&b| onward(b) == vec![j])
+            && before(j).len() == branches.len();
         if let (true, [p], [q]) = (closed, &before(f)[..], &onward(j)[..]) {
             let fits = meets(&span(f), &point(*p)) && meets(&span(j), &point(*p));
             if fits && !bar(*p) && !bar(*q) && d.nodes[*q].children.is_empty() && d.nodes[*q].parent == d.nodes[*p].parent {
@@ -437,7 +490,11 @@ pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
         return g;
     }
     let moved = Geometry { loops: self_loops(d, &rects), rects, labels: g.labels.clone() };
-    if route(d, &moved).standing().no_worse(&route(d, &g).standing()) { moved } else { g }
+    if route(d, &moved).standing().no_worse(&route(d, &g).standing()) {
+        moved
+    } else {
+        g
+    }
 }
 
 /// Grows end states where that lets a transition run straight (`core::grow`).
@@ -459,14 +516,17 @@ pub fn grown(d: &Diagram, g: Geometry) -> Geometry {
 }
 
 pub fn route(d: &Diagram, g: &Geometry) -> Routes {
-    let spokes: Vec<Vec<(usize, Side)>> = (0..d.nodes.len()).map(|n| if matches!(d.nodes[n].kind, Kind::Choice | Kind::Junction) { spoke_sides(d, g, n) } else { Vec::new() }).collect();
+    let spokes: Vec<Vec<(usize, Side)>> = (0..d.nodes.len())
+        .map(|n| if matches!(d.nodes[n].kind, Kind::Choice | Kind::Junction) { spoke_sides(d, g, n) } else { Vec::new() })
+        .collect();
     let arrivals: Vec<Vec<(usize, Side)>> = (0..d.nodes.len()).map(|n| arrival_sides(d, g, &spokes[n], n)).collect();
     let flat: Vec<End> = (0..d.edges.len()).flat_map(|e| ends_for(d, g, &spokes, &arrivals, e)).collect();
     let ends = settle(d, g, flat);
     let slots: Vec<Slot> = ends.iter().map(|end| end.slot.clone()).collect();
     let slides = slide_ranges(&slots, router::SLIDE_GAP, |n, side| side_range(d, g, n, side));
     let is_loop = |e: usize| d.edges[e].from == d.edges[e].to;
-    let loop_rects: Vec<Rect> = g.loops.iter().map(|l| loop_box(&l.points).inflate(4.0)).chain(g.loops.iter().map(|l| l.label.inflate(LABEL_CLEAR))).collect();
+    let loop_rects: Vec<Rect> =
+        g.loops.iter().map(|l| loop_box(&l.points).inflate(4.0)).chain(g.loops.iter().map(|l| l.label.inflate(LABEL_CLEAR))).collect();
     let spots: Vec<LabelSpot> = g.labels.iter().flatten().copied().collect();
     let shared = own_obstacles(&loop_rects, &spots);
     let parts = |e: usize| -> Vec<(Terminal, Terminal)> {
@@ -483,7 +543,8 @@ pub fn route(d: &Diagram, g: &Geometry) -> Routes {
             _ => vec![(from, to)],
         }
     };
-    let pieces: Vec<(usize, Terminal, Terminal)> = (0..d.edges.len()).filter(|&e| !is_loop(e)).flat_map(|e| parts(e).into_iter().map(move |(f, t)| (e, f, t))).collect();
+    let pieces: Vec<(usize, Terminal, Terminal)> =
+        (0..d.edges.len()).filter(|&e| !is_loop(e)).flat_map(|e| parts(e).into_iter().map(move |(f, t)| (e, f, t))).collect();
     let problem = Problem {
         bounds: g.rects[1..].iter().copied().chain(spots.iter().map(|s| s.rect)).collect(),
         walls: (1..d.nodes.len()).map(|n| g.rects[n].inflate(CLEAR)).collect(),
@@ -496,7 +557,11 @@ pub fn route(d: &Diagram, g: &Geometry) -> Routes {
     let edges = (0..d.edges.len())
         .map(|e| match d.edges[e].line {
             Line::NoteLink => note_link(g.rects[d.edges[e].from], visual(d, g, d.edges[e].to)).to_vec(),
-            _ => pieces.iter().zip(&solution.paths).filter(|((owner, _, _), _)| *owner == e).fold(Vec::new(), |path: Vec<Point>, (_, part)| join_paths(path, part.clone())),
+            _ => pieces
+                .iter()
+                .zip(&solution.paths)
+                .filter(|((owner, _, _), _)| *owner == e)
+                .fold(Vec::new(), |path: Vec<Point>, (_, part)| join_paths(path, part.clone())),
         })
         .collect();
     let failed = solution.failed.iter().map(|&i| pieces[i].0).collect();

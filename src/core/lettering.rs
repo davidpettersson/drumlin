@@ -185,13 +185,23 @@ pub fn run(left: f64, baseline: f64, s: &str, hand: Hand, italic: bool, halo: bo
     };
     let band = if halo {
         let (top, bottom) = (ASCENT / UNITS * em + HALO, DESCENT / UNITS * em + HALO);
-        format!("<rect class=\"lt-halo\" x=\"-{HALO}\" y=\"-{}\" width=\"{}\" height=\"{}\"/>", n(top), n(width(s, hand) + 2.0 * HALO), n(top + bottom))
+        format!(
+            "<rect class=\"lt-halo\" x=\"-{HALO}\" y=\"-{}\" width=\"{}\" height=\"{}\"/>",
+            n(top),
+            n(width(s, hand) + 2.0 * HALO),
+            n(top + bottom)
+        )
     } else {
         String::new()
     };
     // The words as text, invisible, stretched to the drawn run so that a
     // selection covers the letters it copies.
-    let words = format!("<text font-size=\"{}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>", n(em), n(width(s, hand)), escape(s));
+    let words = format!(
+        "<text font-size=\"{}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",
+        n(em),
+        n(width(s, hand)),
+        escape(s)
+    );
     format!("<g class=\"lt\" role=\"img\" aria-label=\"{}\" transform=\"{transform}\">{band}{uses}{words}</g>\n", escape_attribute(s))
 }
 
@@ -255,7 +265,18 @@ pub fn defs(body: &str) -> String {
     if used.is_empty() {
         return String::new();
     }
-    let paths: String = used.iter().map(|&(hand, c)| format!("<path id=\"{ID}{}{:x}\" stroke-width=\"{}\" d=\"{}\"/>\n", hand.key(), c as u32, hand.pen(), path_data(drawn(c).1, hand.em()))).collect();
+    let paths: String = used
+        .iter()
+        .map(|&(hand, c)| {
+            format!(
+                "<path id=\"{ID}{}{:x}\" stroke-width=\"{}\" d=\"{}\"/>\n",
+                hand.key(),
+                c as u32,
+                hand.pen(),
+                path_data(drawn(c).1, hand.em())
+            )
+        })
+        .collect();
     format!("<defs>\n{paths}</defs>\n")
 }
 
@@ -331,7 +352,10 @@ mod tests {
     #[test]
     fn a_run_carries_its_words_as_invisible_text_over_the_letters() {
         let svg = run(10.0, 20.0, "Order <A>", Hand::Name, false, false);
-        let words = format!("<text font-size=\"12.5\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">Order &lt;A&gt;</text></g>", n(width("Order <A>", Hand::Name)));
+        let words = format!(
+            "<text font-size=\"12.5\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">Order &lt;A&gt;</text></g>",
+            n(width("Order <A>", Hand::Name))
+        );
         assert!(svg.ends_with(&format!("{words}\n")), "as written, not in capitals, after the glyphs: {svg}");
         let leaning = run(0.0, 0.0, "ab", Hand::Small, true, true);
         assert!(leaning.contains("skewX(-15)") && leaning.ends_with(">ab</text></g>\n"), "the text leans with the letters: {leaning}");

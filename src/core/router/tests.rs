@@ -71,7 +71,12 @@ fn merging_lines_meet_at_one_junction() {
         obstacles: [a, b, c].iter().map(|r| r.inflate(8.0)).collect(),
         strips: Strips::default(),
     };
-    let problem = Problem { bounds: vec![a, b, c], walls: [a, b, c].iter().map(|r| r.inflate(8.0)).collect(), connections: vec![into(&a), into(&b)], centred: false };
+    let problem = Problem {
+        bounds: vec![a, b, c],
+        walls: [a, b, c].iter().map(|r| r.inflate(8.0)).collect(),
+        connections: vec![into(&a), into(&b)],
+        centred: false,
+    };
     let paths = route(&problem).paths;
     assert!(ends::near_misses(&paths).is_empty(), "{paths:?}");
 }
@@ -119,7 +124,8 @@ fn soft_strips_divert_a_route_when_possible() {
 fn an_enclosed_goal_is_reported_as_failed() {
     let mut problem = across(vec![]);
     let wall = rect(360.0, 40.0, 16.0, 128.0);
-    problem.connections[0].obstacles = vec![wall, rect(344.0, 40.0, 128.0, 16.0), rect(344.0, 152.0, 128.0, 16.0), rect(464.0, 40.0, 16.0, 128.0)];
+    problem.connections[0].obstacles =
+        vec![wall, rect(344.0, 40.0, 128.0, 16.0), rect(344.0, 152.0, 128.0, 16.0), rect(464.0, 40.0, 16.0, 128.0)];
     let solution = route(&problem);
     assert_eq!(solution.failed, vec![0]);
     assert_eq!(solution.paths[0].len(), 2);
@@ -141,7 +147,12 @@ fn nudging_separates_lines_sharing_a_lane() {
         obstacles: boxes.iter().map(|r| r.inflate(8.0)).collect(),
         strips: Strips::default(),
     };
-    let problem = Problem { bounds: boxes.to_vec(), walls: boxes.iter().map(|r| r.inflate(8.0)).collect(), connections: vec![link(&boxes[0], &boxes[2]), link(&boxes[1], &boxes[3])], centred: false };
+    let problem = Problem {
+        bounds: boxes.to_vec(),
+        walls: boxes.iter().map(|r| r.inflate(8.0)).collect(),
+        connections: vec![link(&boxes[0], &boxes[2]), link(&boxes[1], &boxes[3])],
+        centred: false,
+    };
     let paths = route(&problem).paths;
     assert!(paths.iter().all(|p| is_orthogonal(p)));
     assert_eq!(metrics::measure(&paths).overlaps, 0);
@@ -157,7 +168,8 @@ fn a_sliding_end_straightens_its_line() {
         obstacles: vec![a.inflate(8.0), b.inflate(8.0)],
         strips: Strips::default(),
     };
-    let problem = Problem { bounds: vec![a, b], walls: vec![a.inflate(8.0), b.inflate(8.0)], connections: vec![connection], centred: false };
+    let problem =
+        Problem { bounds: vec![a, b], walls: vec![a.inflate(8.0), b.inflate(8.0)], connections: vec![connection], centred: false };
     let path = &route(&problem).paths[0];
     assert_eq!(path.len(), 2, "expected a straight line: {path:?}");
     assert!((16.0..=80.0).contains(&path[0].0) && (56.0..=120.0).contains(&path[1].0));

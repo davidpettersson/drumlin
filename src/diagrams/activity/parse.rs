@@ -11,9 +11,12 @@ use crate::syntax::{self, describe, err, keyword, name_of, reject_rest, Lexicon,
 const LEXICON: Lexicon = Lexicon { arrows: &[], symbols: "{},;" };
 
 const KEYWORDS: [&str; 17] = [
-    "start", "stop", "end", "action", "send", "accept", "object", "note", "if", "else", "while", "repeat", "until",
-    "fork", "and", "switch", "case",
+    "start", "stop", "end", "action", "send", "accept", "object", "note", "if", "else", "while", "repeat", "until", "fork", "and",
+    "switch", "case",
 ];
+
+/// A branch: its guard, if any, and its statements.
+type DraftArm = (Option<String>, Vec<Draft>);
 
 /// A statement while parsing: its lane is still optional and its position kept.
 #[derive(Clone, Debug)]
@@ -138,7 +141,7 @@ fn decision<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(C
 
 /// Reads `else if`, `else "guard"` and `else` arms. Without a final `else`, an
 /// empty one is added, so the decision always offers a way on.
-fn else_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, arms: Vec<(Option<String>, Vec<Draft>)>) -> Res<(Ctx, Vec<(Option<String>, Vec<Draft>)>, Stmts<'a>)> {
+fn else_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
     let Some(next) = upcoming(rest, "else") else {
         let arms = arms.into_iter().chain([(Some("else".to_string()), Vec::new())]).collect();
         return Ok((ctx, arms, rest));
@@ -178,7 +181,7 @@ fn switch_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -
     Ok((ctx, draft(DraftKind::Decision { subject, arms }, toks, scope), rest))
 }
 
-fn case_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, head: &Tok, arms: Vec<(Option<String>, Vec<Draft>)>) -> Res<(Ctx, Vec<(Option<String>, Vec<Draft>)>, Stmts<'a>)> {
+fn case_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, head: &Tok, arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
     let Some((next, after)) = rest.split_first() else {
         return err(ctx.line_count, 1, "missing `}` for `switch`");
     };
@@ -356,12 +359,16 @@ fn check_placement(word: &str, toks: &[Tok], items: &[Draft], scope: Scope) -> R
     let first = items.is_empty() && scope.top;
     match word {
         "start" if !first => err(head.line, head.col, "an initial node has no incoming flow, so `start` must be the first statement"),
-        "object" if matches!(items.last(), Some(Draft { kind: DraftKind::Start, .. })) => {
-            err(head.line, head.col, "an initial node can only begin a control flow, so `object` cannot follow `start`; put an action or `accept` between them")
-        }
-        "if" | "switch" | "fork" | "while" | "repeat" if first => {
-            err(head.line, head.col, format!("this `{word}` needs an incoming flow, so it cannot begin the activity; put `start` before it"))
-        }
+        "object" if matches!(items.last(), Some(Draft { kind: DraftKind::Start, .. })) => err(
+            head.line,
+            head.col,
+            "an initial node can only begin a control flow, so `object` cannot follow `start`; put an action or `accept` between them",
+        ),
+        "if" | "switch" | "fork" | "while" | "repeat" if first => err(
+            head.line,
+            head.col,
+            format!("this `{word}` needs an incoming flow, so it cannot begin the activity; put `start` before it"),
+        ),
         _ => Ok(()),
     }
 }
@@ -404,7 +411,13 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope, items: V
 }
 
 /// Reads statements onto `items`, up to the closing `}` or the end of the file.
-fn block<'a>(mut ctx: Ctx, mut rest: Stmts<'a>, open: Option<&str>, scope: Scope, mut items: Vec<Draft>) -> Res<(Ctx, Vec<Draft>, Stmts<'a>)> {
+fn block<'a>(
+    mut ctx: Ctx,
+    mut rest: Stmts<'a>,
+    open: Option<&str>,
+    scope: Scope,
+    mut items: Vec<Draft>,
+) -> Res<(Ctx, Vec<Draft>, Stmts<'a>)> {
     loop {
         let Some((next, after)) = rest.split_first() else {
             return match open {
@@ -449,7 +462,7 @@ fn check_lanes(flow: &[Draft]) -> Res<()> {
     })
 }
 
-fn settle_arm(arm: (Option<String>, Vec<Draft>), lane: usize) -> Arm {
+fn settle_arm(arm: DraftArm, lane: usize) -> Arm {
     Arm { guard: arm.0, body: settle_flow(arm.1, Some(lane)) }
 }
 
@@ -463,7 +476,9 @@ fn settle_kind(kind: DraftKind, lane: usize) -> Kind {
         DraftKind::Send(text) => Kind::Send(text),
         DraftKind::Accept(text) => Kind::Accept(text),
         DraftKind::Object(text) => Kind::Object(text),
-        DraftKind::Decision { subject, arms } => Kind::Decision { subject, arms: arms.into_iter().map(|arm| settle_arm(arm, lane)).collect() },
+        DraftKind::Decision { subject, arms } => {
+            Kind::Decision { subject, arms: arms.into_iter().map(|arm| settle_arm(arm, lane)).collect() }
+        }
         DraftKind::Fork(branches) => Kind::Fork(branches.into_iter().map(inner).collect()),
         DraftKind::While { guard, body } => Kind::While { guard, body: inner(body) },
         DraftKind::Repeat { body, guard } => Kind::Repeat { body: inner(body), guard },
@@ -489,12 +504,18 @@ fn check_open_end(flow: &[Draft]) -> Res<()> {
     let Some(last) = flow.last() else { return Ok(()) };
     let dangling = match &last.kind {
         DraftKind::While { .. } | DraftKind::Repeat { .. } => true,
-        DraftKind::Decision { arms, .. } => arms.iter().filter(|(_, body)| flow_falls(body)).count() > 1 || arms.iter().any(|(_, body)| body.is_empty()),
+        DraftKind::Decision { arms, .. } => {
+            arms.iter().filter(|(_, body)| flow_falls(body)).count() > 1 || arms.iter().any(|(_, body)| body.is_empty())
+        }
         DraftKind::Fork(branches) => branches.iter().filter(|branch| flow_falls(branch)).count() > 1,
         _ => false,
     };
     if dangling {
-        return err(last.at.0, last.at.1, format!("the flow continues after this `{}` but nothing follows; add a step, or end it with `stop` or `end`", last.word));
+        return err(
+            last.at.0,
+            last.at.1,
+            format!("the flow continues after this `{}` but nothing follows; add a step, or end it with `stop` or `end`", last.word),
+        );
     }
     Ok(())
 }

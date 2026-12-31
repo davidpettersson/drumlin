@@ -29,7 +29,11 @@ pub struct PlacedLabel {
 }
 
 fn activity_room(node: &Node) -> f64 {
-    if node.activities.is_empty() { 0.0 } else { node.activities.len() as f64 * ACTIVITY_LINE + 8.0 }
+    if node.activities.is_empty() {
+        0.0
+    } else {
+        node.activities.len() as f64 * ACTIVITY_LINE + 8.0
+    }
 }
 
 fn name_marks(node: &Node, r: Rect, (middle, anchor): (f64, Anchor)) -> Vec<Mark> {
@@ -46,7 +50,11 @@ fn name_marks(node: &Node, r: Rect, (middle, anchor): (f64, Anchor)) -> Vec<Mark
 
 fn activity_marks(node: &Node, r: Rect) -> Vec<Mark> {
     let start = r.y + header_height(node) - node.activities.len() as f64 * ACTIVITY_LINE - 8.0;
-    node.activities.iter().enumerate().map(|(i, line)| text(r.x + 12.0, start + 12.0 + i as f64 * ACTIVITY_LINE, line, TextStyle::Small, Anchor::Start)).collect()
+    node.activities
+        .iter()
+        .enumerate()
+        .map(|(i, line)| text(r.x + 12.0, start + 12.0 + i as f64 * ACTIVITY_LINE, line, TextStyle::Small, Anchor::Start))
+        .collect()
 }
 
 fn separator(r: Rect, y: f64, style: Style) -> Mark {
@@ -58,8 +66,13 @@ fn state_marks(d: &Diagram, g: &Geometry, n: usize, r: Rect) -> Vec<Mark> {
     let regions = d.regions(n);
     let decomposed = node.children.iter().any(|&c| !d.nodes[c].kind.is_connection_point());
     let style = d.style;
-    let body = if decomposed && (!node.activities.is_empty() || !regions.is_empty()) { vec![separator(r, r.y + header_height(node), style)] } else { Vec::new() };
-    let name_rule = if node.activities.is_empty() { Vec::new() } else { vec![separator(r, r.y + header_height(node) - activity_room(node), style)] };
+    let body = if decomposed && (!node.activities.is_empty() || !regions.is_empty()) {
+        vec![separator(r, r.y + header_height(node), style)]
+    } else {
+        Vec::new()
+    };
+    let name_rule =
+        if node.activities.is_empty() { Vec::new() } else { vec![separator(r, r.y + header_height(node) - activity_room(node), style)] };
     let tiles: Vec<Mark> = regions
         .windows(2)
         .map(|pair| {
@@ -78,7 +91,8 @@ fn state_marks(d: &Diagram, g: &Geometry, n: usize, r: Rect) -> Vec<Mark> {
         })
         .collect();
     let outline = if decomposed { Role::Container } else { Role::Box };
-    [vec![rounded_box(r, outline, style)], name_marks(node, r, name_place(d, &g.rects, n)), activity_marks(node, r), name_rule, body, tiles].concat()
+    [vec![rounded_box(r, outline, style)], name_marks(node, r, name_place(d, &g.rects, n)), activity_marks(node, r), name_rule, body, tiles]
+        .concat()
 }
 
 fn connection_point_marks(node: &Node, r: Rect, direction: Direction, parent: Rect, style: Style) -> Vec<Mark> {
@@ -86,15 +100,23 @@ fn connection_point_marks(node: &Node, r: Rect, direction: Direction, parent: Re
     let radius = r.w / 2.0;
     let cross = if node.kind == Kind::ExitPoint {
         let d = radius * 0.71;
-        vec![path(&format!("M{} {} L{} {} M{} {} L{} {}", c.0 - d, c.1 - d, c.0 + d, c.1 + d, c.0 - d, c.1 + d, c.0 + d, c.1 - d), style.class(Role::Line))]
+        vec![path(
+            &format!("M{} {} L{} {} M{} {} L{} {}", c.0 - d, c.1 - d, c.0 + d, c.1 + d, c.0 - d, c.1 + d, c.0 + d, c.1 - d),
+            style.class(Role::Line),
+        )]
     } else {
         Vec::new()
     };
     let (x, y, anchor) = match direction {
         Direction::Down => (c.0 + radius + 4.0, if r.center().1 <= parent.y + 1.0 { c.1 - 6.0 } else { c.1 + 14.0 }, Anchor::Start),
-        Direction::Right => (c.0, if r.center().0 <= parent.x + 1.0 { c.1 - radius - 4.0 } else { c.1 - radius - 4.0 }, Anchor::Middle),
+        Direction::Right => (c.0, c.1 - radius - 4.0, Anchor::Middle),
     };
-    [vec![bound(vec![(r.x, r.y), (r.right(), r.bottom())]), circle(c, radius, style.class(Role::Box))], cross, vec![text(x, y, &node.name, TextStyle::Aside, anchor)]].concat()
+    [
+        vec![bound(vec![(r.x, r.y), (r.right(), r.bottom())]), circle(c, radius, style.class(Role::Box))],
+        cross,
+        vec![text(x, y, &node.name, TextStyle::Aside, anchor)],
+    ]
+    .concat()
 }
 
 fn symbol_marks(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
@@ -109,8 +131,13 @@ fn symbol_marks(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
             let label = if node.kind == Kind::Deep { "H*" } else { "H" };
             vec![extent, circle(c, r.w / 2.0 - 1.0, outline), text(c.0, c.1 + 4.5, label, TextStyle::Name, Anchor::Middle)]
         }
-        Kind::Choice => vec![extent, path(&format!("M{} {} L{} {} L{} {} L{} {} Z", c.0, r.y, r.right(), c.1, c.0, r.bottom(), r.x, c.1), outline)],
-        Kind::Terminate => vec![extent, path(&format!("M{} {} L{} {} M{} {} L{} {}", r.x, r.y, r.right(), r.bottom(), r.right(), r.y, r.x, r.bottom()), line)],
+        Kind::Choice => {
+            vec![extent, path(&format!("M{} {} L{} {} L{} {} L{} {} Z", c.0, r.y, r.right(), c.1, c.0, r.bottom(), r.x, c.1), outline)]
+        }
+        Kind::Terminate => vec![
+            extent,
+            path(&format!("M{} {} L{} {} M{} {} L{} {}", r.x, r.y, r.right(), r.bottom(), r.right(), r.y, r.x, r.bottom()), line),
+        ],
         Kind::Fork | Kind::Join => vec![extent, rect(r, &format!("class=\"{solid}\""))],
         Kind::Note => note(r, &node.name, style),
         _ => Vec::new(),
@@ -125,7 +152,11 @@ fn draw_node(d: &Diagram, g: &Geometry, n: usize) -> Vec<Mark> {
         Kind::Root => Vec::new(),
         Kind::State => state_marks(d, g, n, r),
         Kind::Region => {
-            if node.name.is_empty() { Vec::new() } else { vec![text(r.x + 4.0, r.y + 14.0, &node.name, TextStyle::Aside, Anchor::Start)] }
+            if node.name.is_empty() {
+                Vec::new()
+            } else {
+                vec![text(r.x + 4.0, r.y + 14.0, &node.name, TextStyle::Aside, Anchor::Start)]
+            }
         }
         Kind::EntryPoint | Kind::ExitPoint => Vec::new(),
         _ => symbol_marks(node, r, d.style),
@@ -135,7 +166,10 @@ fn draw_node(d: &Diagram, g: &Geometry, n: usize) -> Vec<Mark> {
 }
 
 pub fn connection_points(d: &Diagram, g: &Geometry) -> Vec<Mark> {
-    (1..d.nodes.len()).filter(|&n| d.nodes[n].kind.is_connection_point()).flat_map(|n| connection_point_marks(&d.nodes[n], g.rects[n], d.direction, g.rects[d.nodes[n].parent.unwrap()], d.style)).collect()
+    (1..d.nodes.len())
+        .filter(|&n| d.nodes[n].kind.is_connection_point())
+        .flat_map(|n| connection_point_marks(&d.nodes[n], g.rects[n], d.direction, g.rects[d.nodes[n].parent.unwrap()], d.style))
+        .collect()
 }
 
 fn draw_edge(edge: &Edge, points: &[Point], style: Style) -> Vec<Mark> {
@@ -148,7 +182,12 @@ fn draw_edge(edge: &Edge, points: &[Point], style: Style) -> Vec<Mark> {
 }
 
 fn loop_marks(g: &Geometry, style: Style) -> Vec<Mark> {
-    g.loops.iter().flat_map(|l| [bound(l.points.clone()), path(&style.line(&l.points), style.class(Role::Line)), arrowhead(&l.points, style.class(Role::Head))]).collect()
+    g.loops
+        .iter()
+        .flat_map(|l| {
+            [bound(l.points.clone()), path(&style.line(&l.points), style.class(Role::Line)), arrowhead(&l.points, style.class(Role::Head))]
+        })
+        .collect()
 }
 
 /// Lines of a label stacked inside its box, using `anchor` for their alignment.
@@ -158,7 +197,12 @@ pub fn label_marks(label: &PlacedLabel) -> Vec<Mark> {
         Anchor::Middle => label.rect.x + label.rect.w / 2.0,
         Anchor::End => label.rect.right(),
     };
-    label.lines.iter().enumerate().map(|(i, line)| text(x, label.rect.y + 10.5 + i as f64 * LABEL_LINE, line, TextStyle::Small, label.anchor)).collect()
+    label
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| text(x, label.rect.y + 10.5 + i as f64 * LABEL_LINE, line, TextStyle::Small, label.anchor))
+        .collect()
 }
 
 /// Labels placed by the layout, beside their reserved anchors.
@@ -190,7 +234,13 @@ fn occupancy(d: &Diagram, g: &Geometry, r: &Routes, placed: &[PlacedLabel]) -> P
     let leaves = (1..d.nodes.len()).filter(|&n| d.nodes[n].children.is_empty() && d.nodes[n].kind != Kind::Region).map(|n| g.rects[n]);
     let outlines = (1..d.nodes.len()).filter(|&n| !d.nodes[n].children.is_empty() && d.nodes[n].kind != Kind::Region).flat_map(|n| {
         let b = g.rects[n];
-        [Rect { x: b.x - 1.0, y: b.y, w: 2.0, h: b.h }, Rect { x: b.right() - 1.0, y: b.y, w: 2.0, h: b.h }, Rect { x: b.x, y: b.y - 1.0, w: b.w, h: 2.0 }, Rect { x: b.x, y: b.bottom() - 1.0, w: b.w, h: 2.0 }, Rect { x: b.x, y: b.y, w: b.w, h: header_height(&d.nodes[n]) }]
+        [
+            Rect { x: b.x - 1.0, y: b.y, w: 2.0, h: b.h },
+            Rect { x: b.right() - 1.0, y: b.y, w: 2.0, h: b.h },
+            Rect { x: b.x, y: b.y - 1.0, w: b.w, h: 2.0 },
+            Rect { x: b.x, y: b.bottom() - 1.0, w: b.w, h: 2.0 },
+            Rect { x: b.x, y: b.y, w: b.w, h: header_height(&d.nodes[n]) },
+        ]
     });
     let base = Placer::default().occupy_all(leaves).occupy_all(outlines).occupy_all(placed.iter().map(|p| p.rect));
     let withloops = g.loops.iter().fold(base, |p, l| p.avoid_polyline(&l.points));
@@ -218,7 +268,11 @@ fn fallback_label(placer: Placer, d: &Diagram, r: &Routes, e: usize) -> (Placer,
 /// routing (`hybrid`), then any left over.
 pub fn all_labels(d: &Diagram, g: &Geometry, r: &Routes, freed: &[PlacedLabel]) -> Vec<PlacedLabel> {
     let placed: Vec<PlacedLabel> = reserved_labels(d, g).into_iter().chain(loop_labels(g)).chain(freed.iter().cloned()).collect();
-    let leftover: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].label.is_some() && !placed.iter().any(|p| p.edge == e) && d.edges[e].from != d.edges[e].to && r.edges[e].len() >= 2).collect();
+    let leftover: Vec<usize> = (0..d.edges.len())
+        .filter(|&e| {
+            d.edges[e].label.is_some() && !placed.iter().any(|p| p.edge == e) && d.edges[e].from != d.edges[e].to && r.edges[e].len() >= 2
+        })
+        .collect();
     let (_, rest) = leftover.into_iter().fold((occupancy(d, g, r, &placed), Vec::new()), |(placer, mut rest), e| {
         let (placer, label) = fallback_label(placer, d, r, e);
         rest.push(label);

@@ -96,7 +96,7 @@ pub(super) fn place_across(local: &Local, layers: &Layers, order: &[Vec<usize>],
                 }
                 blocks.push(block);
             }
-            let block_means = blocks.iter().flat_map(|&(mean, _, members)| std::iter::repeat(mean).take(members));
+            let block_means = blocks.iter().flat_map(|&(mean, _, members)| std::iter::repeat_n(mean, members));
             for ((&x, mean), offset) in row.iter().zip(block_means).zip(&offsets) {
                 cross[x] = mean + offset;
             }
@@ -174,7 +174,14 @@ pub(super) fn columns(local: &Local, layers: &Layers, item_rank: &[usize], stret
     });
     let mut near: Vec<(usize, usize)> = links.iter().copied().filter(|&(a, b)| item_rank[b] - item_rank[a] == stretch).collect();
     let mut seen = Vec::new();
-    near.retain(|pair| if seen.contains(pair) { false } else { seen.push(*pair); true });
+    near.retain(|pair| {
+        if seen.contains(pair) {
+            false
+        } else {
+            seen.push(*pair);
+            true
+        }
+    });
     let score = |&(a, b): &(usize, usize)| up[a] + down[b];
     // A bar spans its branches, so it starts no column, and ends one only
     // under a decision, whose main branch it is.
@@ -185,23 +192,26 @@ pub(super) fn columns(local: &Local, layers: &Layers, item_rank: &[usize], stret
         let others = near.iter().filter(|o| o.0 == pair.0 && o.1 != pair.1);
         local.pivots[pair.0] || others.clone().count() == 0 || others.map(score).all(|s| s < score(pair))
     };
-    let mut wanted: Vec<(usize, (usize, usize))> = near.iter().enumerate().filter(|(_, p)| !barred(p) && eligible(p)).map(|(i, &p)| (i, p)).collect();
+    let mut wanted: Vec<(usize, (usize, usize))> =
+        near.iter().enumerate().filter(|(_, p)| !barred(p) && eligible(p)).map(|(i, &p)| (i, p)).collect();
     wanted.sort_by(|x, y| score(&y.1).cmp(&score(&x.1)).then(x.0.cmp(&y.0)));
     let p = positions(order, local.count.max(order.iter().flatten().copied().max().map_or(0, |m| m + 1)));
     let (mut above, mut below) = (vec![None; count], vec![None; count]);
     let mut taken: Vec<(usize, usize)> = Vec::new();
     for (_, (a, b)) in wanted {
-        let clash = taken.iter().any(|&(c, d)| item_rank[c] == item_rank[a] && item_rank[d] == item_rank[b] && (p[a] < p[c]) != (p[b] < p[d]));
+        let clash =
+            taken.iter().any(|&(c, d)| item_rank[c] == item_rank[a] && item_rank[d] == item_rank[b] && (p[a] < p[c]) != (p[b] < p[d]));
         if below[a].is_none() && above[b].is_none() && !clash {
             below[a] = Some(b);
             above[b] = Some(a);
             taken.push((a, b));
         }
     }
-    let lane = layers.chains.iter().filter(|(lo, _, hi)| below[*lo] == Some(*hi)).fold(vec![None; layers.total], |mut lane, (lo, dummies, _)| {
-        dummies.iter().for_each(|&d| lane[d] = Some(*lo));
-        lane
-    });
+    let lane =
+        layers.chains.iter().filter(|(lo, _, hi)| below[*lo] == Some(*hi)).fold(vec![None; layers.total], |mut lane, (lo, dummies, _)| {
+            dummies.iter().for_each(|&d| lane[d] = Some(*lo));
+            lane
+        });
     Partners { above, below, lane }
 }
 
@@ -214,7 +224,8 @@ pub(super) fn hold_columns(local: &Local, layers: &Layers, order: &[Vec<usize>],
     let p = positions(order, layers.total);
     let rank_of = rank_index(order, layers.total);
     let tops = (0..local.count).filter(|&x| partners.above[x].is_none() && partners.below[x].is_some());
-    let chains: Vec<Vec<usize>> = tops.map(|top| std::iter::successors(Some(top), |&x| partners.below[x]).take(local.count).collect()).collect();
+    let chains: Vec<Vec<usize>> =
+        tops.map(|top| std::iter::successors(Some(top), |&x| partners.below[x]).take(local.count).collect()).collect();
     let fits = |cross: &[f64], x: usize, at: f64| {
         let (lo, hi) = row_room(local, layers, order, &p, &rank_of, cross, x);
         lo <= at && at <= hi
@@ -265,7 +276,11 @@ pub(super) fn straighten_chains(local: &Local, layers: &Layers, order: &[Vec<usi
         let mut members: Vec<&(usize, Vec<usize>, usize)> = layers.chains.iter().filter(|c| key(c) == k).collect();
         members.sort_by_key(|(_, dummies, _)| p[dummies[0]]);
         let adjacent = members.windows(2).all(|w| w[0].1.iter().zip(&w[1].1).all(|(&x, &y)| rank_of[x] == rank_of[y] && p[y] == p[x] + 1));
-        if adjacent { vec![members] } else { members.into_iter().map(|m| vec![m]).collect() }
+        if adjacent {
+            vec![members]
+        } else {
+            members.into_iter().map(|m| vec![m]).collect()
+        }
     });
     blocks.fold(cross, |mut cross, members| {
         let (lo, hi) = (members[0].0, members[0].2);
@@ -330,15 +345,22 @@ pub(super) fn align_pendants(local: &Local, layers: &Layers, order: &[Vec<usize>
     let count = local.count;
     let p = positions(order, layers.total);
     let rank_of = rank_index(order, layers.total);
-    let mut pairs: Vec<(usize, usize)> = local.edges.iter().filter(|e| e.from != e.to).map(|e| (e.from.min(e.to), e.from.max(e.to))).collect();
+    let mut pairs: Vec<(usize, usize)> =
+        local.edges.iter().filter(|e| e.from != e.to).map(|e| (e.from.min(e.to), e.from.max(e.to))).collect();
     pairs.sort_unstable();
     pairs.dedup();
-    let neighbours = |x: usize| pairs.iter().filter_map(move |&(a, b)| match () {
-        _ if a == x => Some(b),
-        _ if b == x => Some(a),
-        _ => None,
-    });
-    let constrained = |x: usize| local.adjacent.iter().chain(&local.across).any(|&(a, b)| a == x || b == x) || local.group[x] != x || local.group.iter().enumerate().any(|(i, &g)| g == x && i != x);
+    let neighbours = |x: usize| {
+        pairs.iter().filter_map(move |&(a, b)| match () {
+            _ if a == x => Some(b),
+            _ if b == x => Some(a),
+            _ => None,
+        })
+    };
+    let constrained = |x: usize| {
+        local.adjacent.iter().chain(&local.across).any(|&(a, b)| a == x || b == x)
+            || local.group[x] != x
+            || local.group.iter().enumerate().any(|(i, &g)| g == x && i != x)
+    };
     let level = |x: usize| pairs.iter().any(|&(a, b)| (a == x || b == x) && rank_of[a] == rank_of[b]);
     let movable = |x: usize| !constrained(x) && !level(x) && neighbours(x).count() <= 2;
     // Each pendant path, from the item next to its attachment out to its leaf.
@@ -352,39 +374,44 @@ pub(super) fn align_pendants(local: &Local, layers: &Layers, order: &[Vec<usize>
         items.reverse();
         (anchor, items)
     });
-    let chain_of = |a: usize, b: usize| layers.chains.iter().find(|(lo, _, hi)| (*lo == a && *hi == b) || (*lo == b && *hi == a)).map(|(_, dummies, _)| dummies);
+    let chain_of = |a: usize, b: usize| {
+        layers.chains.iter().find(|(lo, _, hi)| (*lo == a && *hi == b) || (*lo == b && *hi == a)).map(|(_, dummies, _)| dummies)
+    };
     paths.fold(cross, |cross, (anchor, items)| {
         let Some(anchor) = anchor else { return cross };
-        items.iter().fold((cross, anchor), |(mut cross, before), &x| {
-            let dummies = chain_of(before, x).cloned().unwrap_or_default();
-            let (ours, theirs) = (attach_range(local, &cross, x), attach_range(local, &cross, before));
-            let fits = |cross: &[f64], y: usize, at: f64| {
-                let (lo, hi) = row_room(local, layers, order, &p, &rank_of, cross, y);
-                lo <= at && at <= hi
-            };
-            // The line the edge takes: the nearest place the item before can take,
-            // moving the edge's dummies there if their rows allow.
-            let start = dummies.first().map_or(cross[x], |&d| cross[d]);
-            let line = snap(start.clamp(theirs.0, theirs.1)).clamp(theirs.0, theirs.1);
-            if dummies.iter().all(|&d| fits(&cross, d, line)) {
-                for &d in &dummies {
-                    cross[d] = line;
+        items
+            .iter()
+            .fold((cross, anchor), |(mut cross, before), &x| {
+                let dummies = chain_of(before, x).cloned().unwrap_or_default();
+                let (ours, theirs) = (attach_range(local, &cross, x), attach_range(local, &cross, before));
+                let fits = |cross: &[f64], y: usize, at: f64| {
+                    let (lo, hi) = row_room(local, layers, order, &p, &rank_of, cross, y);
+                    lo <= at && at <= hi
+                };
+                // The line the edge takes: the nearest place the item before can take,
+                // moving the edge's dummies there if their rows allow.
+                let start = dummies.first().map_or(cross[x], |&d| cross[d]);
+                let line = snap(start.clamp(theirs.0, theirs.1)).clamp(theirs.0, theirs.1);
+                if dummies.iter().all(|&d| fits(&cross, d, line)) {
+                    for &d in &dummies {
+                        cross[d] = line;
+                    }
                 }
-            }
-            let line = dummies.first().map_or(line, |&d| cross[d]);
-            if line < theirs.0 || line > theirs.1 || (ours.0 <= line && line <= ours.1) {
-                return (cross, x);
-            }
-            // The smallest move that brings the line within this item's range.
-            let shift = if line < ours.0 { line - ours.0 } else { line - ours.1 };
-            let reach = (ours.1 - ours.0) / 2.0;
-            let exact = cross[x] + shift;
-            let snapped = snap(exact);
-            let target = if (snapped - line).abs() <= reach { snapped } else { exact };
-            if fits(&cross, x, target) {
-                cross[x] = target;
-            }
-            (cross, x)
-        }).0
+                let line = dummies.first().map_or(line, |&d| cross[d]);
+                if line < theirs.0 || line > theirs.1 || (ours.0 <= line && line <= ours.1) {
+                    return (cross, x);
+                }
+                // The smallest move that brings the line within this item's range.
+                let shift = if line < ours.0 { line - ours.0 } else { line - ours.1 };
+                let reach = (ours.1 - ours.0) / 2.0;
+                let exact = cross[x] + shift;
+                let snapped = snap(exact);
+                let target = if (snapped - line).abs() <= reach { snapped } else { exact };
+                if fits(&cross, x, target) {
+                    cross[x] = target;
+                }
+                (cross, x)
+            })
+            .0
     })
 }

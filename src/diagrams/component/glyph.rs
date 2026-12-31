@@ -54,10 +54,16 @@ pub fn segment_length(a: Point, b: Point) -> f64 {
 
 /// Index of the longest segment. Earlier segments win ties.
 fn longest(points: &[Point]) -> usize {
-    (0..points.len() - 1).fold((0, -1.0), |(best, length), i| {
-        let l = segment_length(points[i], points[i + 1]);
-        if l > length { (i, l) } else { (best, length) }
-    }).0
+    (0..points.len() - 1)
+        .fold((0, -1.0), |(best, length), i| {
+            let l = segment_length(points[i], points[i + 1]);
+            if l > length {
+                (i, l)
+            } else {
+                (best, length)
+            }
+        })
+        .0
 }
 
 /// Index of the segment for a ball-and-socket glyph. Segments along the flow

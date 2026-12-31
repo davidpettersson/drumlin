@@ -36,7 +36,9 @@ pub(super) fn lift(graph: &Graph, container: usize, children: &[usize], arranged
         .constraints
         .iter()
         .filter_map(|c| match *c {
-            Constraint::Note { note, anchor } => Some((children.iter().position(|&x| x == note)?, local_child(graph, container, children, anchor)?)),
+            Constraint::Note { note, anchor } => {
+                Some((children.iter().position(|&x| x == note)?, local_child(graph, container, children, anchor)?))
+            }
             _ => None,
         })
         .filter(|&(n, a)| n != a)
@@ -48,7 +50,15 @@ pub(super) fn lift(graph: &Graph, container: usize, children: &[usize], arranged
         .edges
         .iter()
         .enumerate()
-        .filter_map(|(index, edge)| pair(edge.from, edge.to).map(|(from, to)| Lifted { from, to, weight: edge.weight, gap: edge.gap, label: edge.label.map(|label| (label, index)) }))
+        .filter_map(|(index, edge)| {
+            pair(edge.from, edge.to).map(|(from, to)| Lifted {
+                from,
+                to,
+                weight: edge.weight,
+                gap: edge.gap,
+                label: edge.label.map(|label| (label, index)),
+            })
+        })
         .collect();
     let select = |pick: fn(&Constraint) -> Option<(usize, usize)>| -> Vec<(usize, usize)> {
         graph.constraints.iter().filter_map(pick).filter_map(|(a, b)| pair(a, b)).collect()
@@ -220,7 +230,7 @@ pub(super) fn insert_dummies(local: &Local, item_rank: &[usize]) -> Layers {
             gap_need[r0] = gap_need[r0].max(stagger[r0].min(local.spacing.stagger_limit));
         }
         // Repeating a link is what gives an edge its weight in both sweeps.
-        let mut add = |a: usize, b: usize| links.extend(std::iter::repeat((a, b)).take(edge.weight as usize));
+        let mut add = |a: usize, b: usize| links.extend(std::iter::repeat_n((a, b), edge.weight as usize));
         let mut previous = lo;
         let first = total;
         for (r, rank) in ranks.iter_mut().enumerate().take(r1).skip(r0 + 1) {

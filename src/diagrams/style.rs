@@ -61,8 +61,14 @@ mod tests {
     fn the_statement_names_a_style() {
         assert_eq!(statement(&toks("style plain")), Ok(Style::Plain));
         assert_eq!(statement(&toks("style \"pens\"")), Ok(Style::Pens));
-        assert_eq!(statement(&toks("style sketch")), Err("1:7: error: unknown style `sketch`; the styles are `pens`, `plain`, `lettering`".to_string()));
-        assert_eq!(statement(&toks("style")), Err("1:1: error: expected `style <name>`; the styles are `pens`, `plain`, `lettering`".to_string()));
+        assert_eq!(
+            statement(&toks("style sketch")),
+            Err("1:7: error: unknown style `sketch`; the styles are `pens`, `plain`, `lettering`".to_string())
+        );
+        assert_eq!(
+            statement(&toks("style")),
+            Err("1:1: error: expected `style <name>`; the styles are `pens`, `plain`, `lettering`".to_string())
+        );
         assert_eq!(statement(&toks("style plain now")), Err("1:13: error: unexpected `now`".to_string()));
     }
 

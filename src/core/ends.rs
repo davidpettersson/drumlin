@@ -61,7 +61,12 @@ pub struct Counts {
 impl std::ops::Add for Counts {
     type Output = Counts;
     fn add(self, o: Counts) -> Counts {
-        Counts { off_centre: self.off_centre + o.off_centre, near_misses: self.near_misses + o.near_misses, uncentred: self.uncentred + o.uncentred, cramped: self.cramped + o.cramped }
+        Counts {
+            off_centre: self.off_centre + o.off_centre,
+            near_misses: self.near_misses + o.near_misses,
+            uncentred: self.uncentred + o.uncentred,
+            cramped: self.cramped + o.cramped,
+        }
     }
 }
 
@@ -85,7 +90,8 @@ fn on_side(p: Point, (at, lo, hi, vertical): (f64, f64, f64, bool)) -> Option<f6
 /// Ends and fixtures alone on a side of a box but more than `CENTRED` from its
 /// middle, as (box, point). Several lines meeting at one point count once.
 pub fn off_centre(boxes: &[Rect], lines: &[Vec<Point>], fixtures: &[Point]) -> Vec<(usize, Point)> {
-    let mut points: Vec<Point> = lines.iter().filter(|l| l.len() >= 2).flat_map(|l| [l[0], l[l.len() - 1]]).chain(fixtures.iter().copied()).collect();
+    let mut points: Vec<Point> =
+        lines.iter().filter(|l| l.len() >= 2).flat_map(|l| [l[0], l[l.len() - 1]]).chain(fixtures.iter().copied()).collect();
     points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     points.dedup_by(|a, b| (a.0 - b.0).abs() < EPS && (a.1 - b.1).abs() < EPS);
     boxes
@@ -160,7 +166,10 @@ pub fn near_miss(a: &[Point], b: &[Point]) -> Option<Miss> {
 /// Both lines oriented from an end they share, for each end they share.
 fn shared_starts(a: &[Point], b: &[Point]) -> Vec<(Vec<Point>, Vec<Point>)> {
     let forms = |l: &[Point]| [l.to_vec(), l.iter().rev().copied().collect::<Vec<Point>>()];
-    forms(a).into_iter().flat_map(|x| forms(b).into_iter().filter(|y| same(x[0], y[0])).map(|y| (x.clone(), y)).collect::<Vec<_>>()).collect()
+    forms(a)
+        .into_iter()
+        .flat_map(|x| forms(b).into_iter().filter(|y| same(x[0], y[0])).map(|y| (x.clone(), y)).collect::<Vec<_>>())
+        .collect()
 }
 
 /// Pairs of lines that share an end and part a few pixels apart, with where;
@@ -169,13 +178,22 @@ pub fn near_misses(lines: &[Vec<Point>]) -> Vec<(usize, usize, Miss)> {
     let pairs = (0..lines.len()).flat_map(|i| (i + 1..lines.len()).map(move |j| (i, j)));
     pairs
         .filter(|&(i, j)| lines[i].len() >= 2 && lines[j].len() >= 2)
-        .filter_map(|(i, j)| shared_starts(&lines[i], &lines[j]).into_iter().find_map(|(a, b)| near_miss(&a, &b)).map(|m| (i, j, Miss { runs_on: if m.runs_on == 0 { i } else { j }, ..m })))
+        .filter_map(|(i, j)| {
+            shared_starts(&lines[i], &lines[j])
+                .into_iter()
+                .find_map(|(a, b)| near_miss(&a, &b))
+                .map(|m| (i, j, Miss { runs_on: if m.runs_on == 0 { i } else { j }, ..m }))
+        })
         .collect()
 }
 
 fn median(sorted: &[f64]) -> f64 {
     let middle = sorted.len() / 2;
-    if sorted.len() % 2 == 1 { sorted[middle] } else { (sorted[middle - 1] + sorted[middle]) / 2.0 }
+    if sorted.len() % 2 == 1 {
+        sorted[middle]
+    } else {
+        (sorted[middle - 1] + sorted[middle]) / 2.0
+    }
 }
 
 /// Each box with two or more children: boxes in the same container, linked
@@ -185,7 +203,11 @@ pub fn families(direction: Direction, rects: &[Rect], containers: &[Option<usize
     let beyond = |p: &Rect, c: &Rect| if direction == Direction::Right { c.x >= p.right() } else { c.y >= p.bottom() };
     (0..rects.len())
         .filter_map(|p| {
-            let mut children: Vec<usize> = links.iter().filter(|&&(a, b)| a == p && b != p && containers[b] == containers[p] && beyond(&rects[p], &rects[b])).map(|&(_, b)| b).collect();
+            let mut children: Vec<usize> = links
+                .iter()
+                .filter(|&&(a, b)| a == p && b != p && containers[b] == containers[p] && beyond(&rects[p], &rects[b]))
+                .map(|&(_, b)| b)
+                .collect();
             children.sort_unstable();
             children.dedup();
             (children.len() >= 2).then_some((p, children))
@@ -236,7 +258,12 @@ pub fn cramped(lines: &[Vec<Point>], marks: &[(f64, f64)]) -> Vec<(usize, bool)>
         .flat_map(|(i, (l, &(start, end)))| {
             let first = distance(l[0], l[1]);
             let last = distance(l[l.len() - 2], l[l.len() - 1]);
-            [(start > 0.0 && first < start + HEAD_ROOM - EPS).then_some((i, false)), (end > 0.0 && last < end + HEAD_ROOM - EPS).then_some((i, true))].into_iter().flatten()
+            [
+                (start > 0.0 && first < start + HEAD_ROOM - EPS).then_some((i, false)),
+                (end > 0.0 && last < end + HEAD_ROOM - EPS).then_some((i, true)),
+            ]
+            .into_iter()
+            .flatten()
         })
         .collect()
 }
@@ -260,7 +287,8 @@ pub fn doubled_back(boxes: &[Rect], lines: &[Vec<Point>]) -> Vec<(usize, Point)>
         boxes.iter().any(|r| {
             let on_top_bottom = (q3.1 == r.y || q3.1 == r.bottom()) && q3.0 > r.x && q3.0 < r.right();
             let on_left_right = (q3.0 == r.x || q3.0 == r.right()) && q3.1 > r.y && q3.1 < r.bottom();
-            (on_top_bottom && vertical(q2, q3) && (q1.0 >= r.right() + 16.0 || q1.0 <= r.x - 16.0)) || (on_left_right && !vertical(q2, q3) && (q1.1 >= r.bottom() + 16.0 || q1.1 <= r.y - 16.0))
+            (on_top_bottom && vertical(q2, q3) && (q1.0 >= r.right() + 16.0 || q1.0 <= r.x - 16.0))
+                || (on_left_right && !vertical(q2, q3) && (q1.1 >= r.bottom() + 16.0 || q1.1 <= r.y - 16.0))
         })
     };
     lines
@@ -290,10 +318,18 @@ pub fn count(f: &Figure) -> Counts {
 /// One line per flaw counted in `f`, for finding them in a drawing.
 pub fn explain(f: &Figure) -> Vec<String> {
     let rects: Vec<Rect> = f.boxes.iter().map(|b| b.0).collect();
-    let off = off_centre(&rects, &f.lines, &f.fixtures).into_iter().map(|(b, p)| format!("off centre: ({}, {}) on box {b} {:?}", p.0, p.1, rects[b]));
-    let near = near_misses(&f.lines).into_iter().map(|(i, j, m)| format!("near miss: lines {i} and {j} part at ({}, {}); line {} turns at ({}, {})", m.at.0, m.at.1, m.runs_on, m.turn.0, m.turn.1));
-    let parents = uncentred_parents(f.direction, &f.boxes, &f.links, &f.pivots).into_iter().map(|b| format!("uncentred parent: box {b} {:?}", rects[b]));
-    let heads = cramped(&f.lines, &f.marks).into_iter().map(|(i, end)| format!("cramped {}: line {i} {:?}", if end { "head" } else { "start" }, f.lines[i]));
+    let off = off_centre(&rects, &f.lines, &f.fixtures)
+        .into_iter()
+        .map(|(b, p)| format!("off centre: ({}, {}) on box {b} {:?}", p.0, p.1, rects[b]));
+    let near = near_misses(&f.lines).into_iter().map(|(i, j, m)| {
+        format!("near miss: lines {i} and {j} part at ({}, {}); line {} turns at ({}, {})", m.at.0, m.at.1, m.runs_on, m.turn.0, m.turn.1)
+    });
+    let parents = uncentred_parents(f.direction, &f.boxes, &f.links, &f.pivots)
+        .into_iter()
+        .map(|b| format!("uncentred parent: box {b} {:?}", rects[b]));
+    let heads = cramped(&f.lines, &f.marks)
+        .into_iter()
+        .map(|(i, end)| format!("cramped {}: line {i} {:?}", if end { "head" } else { "start" }, f.lines[i]));
     off.chain(near).chain(parents).chain(heads).collect()
 }
 
@@ -332,13 +368,17 @@ mod tests {
         let links = [(0, 1), (0, 2)];
         assert_eq!(uncentred_parents(Direction::Down, &[parent(100.0), children[0], children[1]], &links, &[]).len(), 0);
         assert_eq!(uncentred_parents(Direction::Down, &[parent(40.0), children[0], children[1]], &links, &[]).len(), 1);
-        assert_eq!(uncentred_parents(Direction::Down, &[parent(0.0), children[0], children[1]], &links, &[]).len(), 0, "in a column with one child");
+        assert_eq!(
+            uncentred_parents(Direction::Down, &[parent(0.0), children[0], children[1]], &links, &[]).len(),
+            0,
+            "in a column with one child"
+        );
     }
 
     #[test]
     fn a_head_needs_a_run_longer_than_itself() {
         let line = vec![(0.0, 0.0), (0.0, 50.0), (40.0, 50.0), (40.0, 60.0)];
-        assert_eq!(cramped(&[line.clone()], &[(0.0, 10.0)]), vec![(0, true)]);
+        assert_eq!(cramped(std::slice::from_ref(&line), &[(0.0, 10.0)]), vec![(0, true)]);
         assert_eq!(cramped(&[line], &[(12.0, 0.0)]).len(), 0);
     }
 }

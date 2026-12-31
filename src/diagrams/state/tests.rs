@@ -3,10 +3,10 @@
 
 //! Invariants of laid-out state diagrams over every golden state case.
 
+use super::hybrid::settle;
 use super::model::{Kind, Line};
 use super::parse::parse;
 use super::render::all_labels;
-use super::hybrid::settle;
 use super::routing::grown;
 use crate::core::geometry::{Point, Rect};
 use std::fs;
@@ -14,14 +14,20 @@ use std::path::Path;
 
 fn cases() -> Vec<(String, String)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/state");
-    let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "uml")).collect();
+    let mut names: Vec<_> =
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "uml")).collect();
     names.sort();
     names.iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), fs::read_to_string(p).unwrap())).collect()
 }
 
 fn hits_path(rect: &Rect, points: &[Point]) -> bool {
     points.windows(2).any(|pair| {
-        let s = Rect { x: pair[0].0.min(pair[1].0) - 1.0, y: pair[0].1.min(pair[1].1) - 1.0, w: (pair[0].0 - pair[1].0).abs() + 2.0, h: (pair[0].1 - pair[1].1).abs() + 2.0 };
+        let s = Rect {
+            x: pair[0].0.min(pair[1].0) - 1.0,
+            y: pair[0].1.min(pair[1].1) - 1.0,
+            w: (pair[0].0 - pair[1].0).abs() + 2.0,
+            h: (pair[0].1 - pair[1].1).abs() + 2.0,
+        };
         s.intersects(rect)
     })
 }
@@ -77,7 +83,10 @@ fn siblings_do_not_overlap() {
         let g = super::routing::arranged(&d);
         for a in 1..d.nodes.len() {
             for b in a + 1..d.nodes.len() {
-                if d.nodes[a].parent == d.nodes[b].parent && !d.nodes[a].kind.is_connection_point() && !d.nodes[b].kind.is_connection_point() {
+                if d.nodes[a].parent == d.nodes[b].parent
+                    && !d.nodes[a].kind.is_connection_point()
+                    && !d.nodes[b].kind.is_connection_point()
+                {
                     assert!(!g.rects[a].intersects(&g.rects[b]), "{name}: {a} and {b} overlap");
                 }
             }
@@ -118,11 +127,15 @@ fn debug_stages() {
     let g = super::routing::arranged(&d);
     let r = super::routing::route(&d, &g);
     println!("plain {:?}", crate::core::metrics::measure(&r.edges));
-    for (i, e) in r.edges.iter().enumerate() { println!("  {i}: {e:?}"); }
+    for (i, e) in r.edges.iter().enumerate() {
+        println!("  {i}: {e:?}");
+    }
     let g2 = grown(&d, g);
     let r2 = super::routing::route(&d, &g2);
     println!("grown {:?}", crate::core::metrics::measure(&r2.edges));
-    for (i, e) in r2.edges.iter().enumerate() { println!("  {i}: {e:?}"); }
+    for (i, e) in r2.edges.iter().enumerate() {
+        println!("  {i}: {e:?}");
+    }
     let s = settle(&d, g2);
     println!("settled {:?}", crate::core::metrics::measure(&s.routes.edges));
 }
@@ -147,7 +160,8 @@ fn an_entry_point_continues_its_chain() {
 /// compartment line, and enters Default on the right.
 #[test]
 fn a_return_line_runs_round_the_outside() {
-    let source = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/state/gallery-usb.uml")).unwrap();
+    let source =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/state/gallery-usb.uml")).unwrap();
     let (d, drawn) = super::drawing(&source, None).unwrap();
     let id = |name: &str| d.nodes.iter().position(|n| n.name == name).unwrap();
     let (configured, default) = (id("Configured"), id("Default"));
@@ -168,11 +182,18 @@ fn a_return_line_runs_round_the_outside() {
 /// (Drawing principles, Flow: keep the spine on one line).
 #[test]
 fn the_spine_keeps_one_line_through_points_and_bars() {
-    let golden = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/state").join(format!("{name}.uml"))).unwrap();
-    for (name, chain) in [("element-entry-and-exit-points", vec!["Idle", "again", "Prompt", "aborted"]), ("element-pseudostates", vec!["Ready", "c", "Done"])] {
+    let golden = |name: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/state").join(format!("{name}.uml")))
+            .unwrap()
+    };
+    for (name, chain) in [
+        ("element-entry-and-exit-points", vec!["Idle", "again", "Prompt", "aborted"]),
+        ("element-pseudostates", vec!["Ready", "c", "Done"]),
+    ] {
         let (d, drawn) = super::drawing(&golden(name), None).unwrap();
         let centre = |n: usize| drawn.geometry.rects[n].center().0;
-        let mut columns: Vec<f64> = chain.iter().map(|&c| centre(d.nodes.iter().position(|n| n.name == c).unwrap_or_else(|| panic!("{name}: no {c}")))).collect();
+        let mut columns: Vec<f64> =
+            chain.iter().map(|&c| centre(d.nodes.iter().position(|n| n.name == c).unwrap_or_else(|| panic!("{name}: no {c}")))).collect();
         columns.extend((1..d.nodes.len()).filter(|&n| matches!(d.nodes[n].kind, Kind::Initial | Kind::Final)).map(centre));
         assert!(columns.iter().all(|&x| (x - columns[0]).abs() < 0.5), "{name}: the spine is not on one line: {columns:?}");
     }

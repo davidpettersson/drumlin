@@ -26,7 +26,8 @@ pub(super) fn network_simplex(local: &Local) -> Vec<usize> {
     let pairs = oriented(local);
     let solved = parts(local, &pairs).into_iter().fold(start.clone(), |mut rank, part| {
         let index = |child: usize| part.binary_search(&child).unwrap();
-        let own: Vec<Pair> = pairs.iter().filter(|p| part.binary_search(&p.0).is_ok()).map(|&(a, b, w)| (index(a), index(b), i64::from(w))).collect();
+        let own: Vec<Pair> =
+            pairs.iter().filter(|p| part.binary_search(&p.0).is_ok()).map(|&(a, b, w)| (index(a), index(b), i64::from(w))).collect();
         let begun: Vec<i64> = part.iter().map(|&child| start[child] as i64).collect();
         let ranked = solve(&begun, &own, pivot_cap(own.len()));
         let lowest = ranked.iter().copied().min().unwrap_or(0);
@@ -114,7 +115,8 @@ fn feasible_tree(start: &[i64], pairs: &[Pair]) -> (Vec<i64>, Vec<bool>) {
     let mut inside = vec![false; count];
     inside[0] = true;
     loop {
-        while let Some(e) = (0..pairs.len()).find(|&e| !tree[e] && inside[pairs[e].0] != inside[pairs[e].1] && slack(&rank, &pairs[e]) == 0) {
+        while let Some(e) = (0..pairs.len()).find(|&e| !tree[e] && inside[pairs[e].0] != inside[pairs[e].1] && slack(&rank, &pairs[e]) == 0)
+        {
             tree[e] = true;
             inside[pairs[e].0] = true;
             inside[pairs[e].1] = true;
@@ -165,7 +167,7 @@ fn cut_value(pairs: &[Pair], tree: &[bool], cut: usize, count: usize) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Direction, Lifted, Gap, Spacing};
+    use super::super::{Direction, Gap, Lifted, Spacing};
     use super::*;
 
     /// A container of `count` children with weighted edges, `Before` hints
@@ -238,7 +240,12 @@ mod tests {
     fn check(local: &Local) -> Vec<usize> {
         let rank = network_simplex(local);
         assert_feasible(local, &rank);
-        assert_eq!(total(local, &rank), brute_force(local), "optimal for {:?}", local.edges.iter().map(|e| (e.from, e.to, e.weight)).collect::<Vec<_>>());
+        assert_eq!(
+            total(local, &rank),
+            brute_force(local),
+            "optimal for {:?}",
+            local.edges.iter().map(|e| (e.from, e.to, e.weight)).collect::<Vec<_>>()
+        );
         assert!(total(local, &rank) <= total(local, &assign_ranks(local)));
         rank
     }
@@ -248,7 +255,12 @@ mod tests {
         // 0 heads a long chain 0 -> 1 -> 2 -> 3 -> {5, 6, 7}; 4 hangs from 0 and
         // feeds 5, 6 and 7. Longest path puts 4 just below 0, three ranks
         // above its children; the optimum puts it right above them.
-        let l = local(8, &[(0, 1, 1), (1, 2, 1), (2, 3, 1), (3, 5, 1), (3, 6, 1), (3, 7, 1), (0, 4, 1), (4, 5, 1), (4, 6, 1), (4, 7, 1)], &[], &[]);
+        let l = local(
+            8,
+            &[(0, 1, 1), (1, 2, 1), (2, 3, 1), (3, 5, 1), (3, 6, 1), (3, 7, 1), (0, 4, 1), (4, 5, 1), (4, 6, 1), (4, 7, 1)],
+            &[],
+            &[],
+        );
         assert_eq!(assign_ranks(&l)[4], 1);
         let rank = network_simplex(&l);
         assert_eq!(rank[4], 3);
@@ -285,8 +297,10 @@ mod tests {
                     edges.push(if next(100) < 15 { (b, a, weight) } else { (a, b, weight) });
                 }
             }
-            let before: Vec<(usize, usize)> = (0..next(2)).map(|_| (next(n as u64) as usize, next(n as u64) as usize)).filter(|(a, b)| a != b).collect();
-            let same: Vec<(usize, usize)> = (0..next(2)).map(|_| (next(n as u64) as usize, next(n as u64) as usize)).filter(|(a, b)| a != b).collect();
+            let before: Vec<(usize, usize)> =
+                (0..next(2)).map(|_| (next(n as u64) as usize, next(n as u64) as usize)).filter(|(a, b)| a != b).collect();
+            let same: Vec<(usize, usize)> =
+                (0..next(2)).map(|_| (next(n as u64) as usize, next(n as u64) as usize)).filter(|(a, b)| a != b).collect();
             let l = local(n, &edges, &before, &same);
             improved += usize::from(total(&l, &check(&l)) < total(&l, &assign_ranks(&l)));
         }

@@ -150,7 +150,9 @@ impl Style {
     pub fn class(self, role: Role) -> &'static str {
         match self {
             Style::Plain => match role {
-                Role::Container | Role::Box | Role::HollowHead | Role::DashedHollowHead | Role::Note | Role::FrameTab | Role::RefFrame => "shape",
+                Role::Container | Role::Box | Role::HollowHead | Role::DashedHollowHead | Role::Note | Role::FrameTab | Role::RefFrame => {
+                    "shape"
+                }
                 Role::Icon => "icon",
                 Role::Line | Role::Head | Role::DashedHead | Role::NoteFold | Role::Rule => "edge",
                 Role::DashedLine | Role::DashedRule => "edge dashed",
@@ -325,9 +327,15 @@ mod tests {
     fn plain_has_one_ink_one_width_and_one_weight() {
         let sheet = Style::Plain.rules(&[Extra::Lifeline, Extra::Frame, Extra::Solid]);
         let values = |property: &str| -> BTreeSet<String> {
-            sheet.iter().flat_map(|rule| rule.declarations.split(';')).filter_map(|d| d.trim().strip_prefix(property)).map(|v| v.trim().to_string()).collect()
+            sheet
+                .iter()
+                .flat_map(|rule| rule.declarations.split(';'))
+                .filter_map(|d| d.trim().strip_prefix(property))
+                .map(|v| v.trim().to_string())
+                .collect()
         };
-        let colours: BTreeSet<String> = values("fill:").into_iter().chain(values("stroke:")).filter(|v| v.starts_with('#') && v != "#fff").collect();
+        let colours: BTreeSet<String> =
+            values("fill:").into_iter().chain(values("stroke:")).filter(|v| v.starts_with('#') && v != "#fff").collect();
         assert_eq!(colours, BTreeSet::from([PLAIN_INK.to_string()]));
         let widths: BTreeSet<String> = values("stroke-width:").into_iter().filter(|v| v != "4px").collect();
         assert_eq!(widths, BTreeSet::from([PLAIN_WIDTH.to_string()]), "one width; the 4px is the white halo");
@@ -343,7 +351,10 @@ mod tests {
         for base in [".shape", ".edge", ".frame", ".icon"] {
             assert!(at(base) < at(".heavy") && at(base) < at(".fine"), "{base}");
         }
-        assert!(!sheet.iter().any(|rule| rule.selector != ".tag" && rule.selector != ".aside" && rule.declarations.contains(PENS_SOFT)), "the soft ink is for keywords and asides only");
+        assert!(
+            !sheet.iter().any(|rule| rule.selector != ".tag" && rule.selector != ".aside" && rule.declarations.contains(PENS_SOFT)),
+            "the soft ink is for keywords and asides only"
+        );
     }
 
     /// Lettering draws with the pens, and strokes its text instead of setting it.
@@ -351,7 +362,17 @@ mod tests {
     fn lettering_is_pens_with_stroked_text() {
         let extras = [Extra::Lifeline, Extra::Frame, Extra::Solid];
         let (pens, lettering) = (Style::Pens.rules(&extras), Style::Lettering.rules(&extras));
-        let lines = |sheet: &[Rule]| sheet.iter().filter(|rule| rule.selector.starts_with('.') && !rule.selector.starts_with(".lt") && !["text", ".title", ".name", ".italic", ".small", ".halo", ".tag", ".aside"].contains(&rule.selector)).map(|rule| (rule.selector, rule.declarations.clone())).collect::<Vec<_>>();
+        let lines = |sheet: &[Rule]| {
+            sheet
+                .iter()
+                .filter(|rule| {
+                    rule.selector.starts_with('.')
+                        && !rule.selector.starts_with(".lt")
+                        && !["text", ".title", ".name", ".italic", ".small", ".halo", ".tag", ".aside"].contains(&rule.selector)
+                })
+                .map(|rule| (rule.selector, rule.declarations.clone()))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(lines(&pens), lines(&lettering));
         assert!(lettering.iter().any(|rule| rule.selector == ".lt") && !lettering.iter().any(|rule| rule.selector == "text"));
         for role in [Role::Container, Role::DashedHead, Role::Note, Role::Lifeline] {

@@ -43,21 +43,23 @@ fn candidates_on(a: Point, b: Point, w: f64, occupied: &[Rect], beside: Beside) 
         (false, Beside::Either) => &[false, true],
         _ => &[false],
     };
-    [0.5, 0.35, 0.65, 0.2, 0.8].into_iter().flat_map(move |fraction: f64| sides.iter().map(move |&left| (fraction, left))).map(move |(fraction, left)| {
-        let c = (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction);
-        let (placement, rect) = if horizontal {
-            (Placement { x: c.0, y: c.1 - 7.0, anchor: Anchor::Middle }, Rect { x: c.0 - w / 2.0, y: c.1 - 5.0 - h, w, h })
-        } else if left {
-            (Placement { x: c.0 - 8.0, y: c.1 + 4.0, anchor: Anchor::End }, Rect { x: c.0 - 6.0 - w, y: c.1 - h / 2.0, w, h })
-        } else {
-            (Placement { x: c.0 + 8.0, y: c.1 + 4.0, anchor: Anchor::Start }, Rect { x: c.0 + 6.0, y: c.1 - h / 2.0, w, h })
-        };
-        let hits = occupied.iter().filter(|o| o.intersects(&rect)).count() as f64;
-        let tight = if length < w + 16.0 && horizontal { 200.0 } else { 0.0 };
-        let centred = (fraction - 0.5).abs() * 40.0;
-        let vertical = if horizontal { 0.0 } else { 30.0 };
-        Candidate { score: hits * 1000.0 + tight + centred - length.min(240.0) * 0.5 + vertical, placement, rect }
-    })
+    [0.5, 0.35, 0.65, 0.2, 0.8].into_iter().flat_map(move |fraction: f64| sides.iter().map(move |&left| (fraction, left))).map(
+        move |(fraction, left)| {
+            let c = (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction);
+            let (placement, rect) = if horizontal {
+                (Placement { x: c.0, y: c.1 - 7.0, anchor: Anchor::Middle }, Rect { x: c.0 - w / 2.0, y: c.1 - 5.0 - h, w, h })
+            } else if left {
+                (Placement { x: c.0 - 8.0, y: c.1 + 4.0, anchor: Anchor::End }, Rect { x: c.0 - 6.0 - w, y: c.1 - h / 2.0, w, h })
+            } else {
+                (Placement { x: c.0 + 8.0, y: c.1 + 4.0, anchor: Anchor::Start }, Rect { x: c.0 + 6.0, y: c.1 - h / 2.0, w, h })
+            };
+            let hits = occupied.iter().filter(|o| o.intersects(&rect)).count() as f64;
+            let tight = if length < w + 16.0 && horizontal { 200.0 } else { 0.0 };
+            let centred = (fraction - 0.5).abs() * 40.0;
+            let vertical = if horizontal { 0.0 } else { 30.0 };
+            Candidate { score: hits * 1000.0 + tight + centred - length.min(240.0) * 0.5 + vertical, placement, rect }
+        },
+    )
 }
 
 impl Placer {

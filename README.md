@@ -147,9 +147,10 @@ DRUMLIN_BLESS=1 cargo test --test golden
 
 ## Contributing
 
-Issues and pull requests are welcome at https://github.com/davidpettersson/drumlin. Please do not run
-`cargo fmt` over existing files: the code is not rustfmt-formatted, and a reformat buries the real
-change. New source files start with the copyright and SPDX lines that every existing file carries:
+Issues and pull requests are welcome at https://github.com/davidpettersson/drumlin. CI runs
+`cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. To see how far
+a change reaches beyond the golden files, compare two builds on a few thousand random diagrams with
+`scripts/compare.py <old-binary> <new-binary>`. New source files start with the copyright and SPDX lines that every existing file carries:
 
 ```
 // Copyright 2026 David Pettersson

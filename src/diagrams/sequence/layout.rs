@@ -118,12 +118,7 @@ fn at(depth: &[usize], end: End) -> usize {
 }
 
 fn arrow_step(message: &Message, depth: &[usize], opens: bool) -> ArrowStep {
-    ArrowStep {
-        message: message.clone(),
-        from_depth: at(depth, message.from),
-        to_depth: at(depth, message.to) + usize::from(opens),
-        opens,
-    }
+    ArrowStep { message: message.clone(), from_depth: at(depth, message.from), to_depth: at(depth, message.to) + usize::from(opens), opens }
 }
 
 fn walk_item(item: &Item, depth: Vec<usize>) -> (Vec<Step>, Vec<usize>) {
@@ -139,11 +134,14 @@ fn walk_item(item: &Item, depth: Vec<usize>) -> (Vec<Step>, Vec<usize>) {
         }
         Item::Return(message) => (vec![Step::Arrow(arrow_step(message, &depth, false))], depth),
         Item::Call(message, body) => {
-            let opened = lifeline(message.to).map_or_else(|| depth.clone(), |l| {
-                let mut next = depth.clone();
-                next[l] += 1;
-                next
-            });
+            let opened = lifeline(message.to).map_or_else(
+                || depth.clone(),
+                |l| {
+                    let mut next = depth.clone();
+                    next[l] += 1;
+                    next
+                },
+            );
             let first = Step::Arrow(arrow_step(message, &depth, true));
             let (inner, after_body) = walk(body, opened);
             let closes = match (lifeline(message.to), body.last()) {
@@ -226,7 +224,8 @@ fn head_height(diagram: &Diagram) -> f64 {
 }
 
 fn head_width(p: &Participant) -> f64 {
-    let (name, stereo) = (wrap(&p.name, FONT, NAME_WRAP), p.stereotype.as_deref().map_or(0.0, |s| label_width(&format!("\u{ab}{s}\u{bb}"))));
+    let (name, stereo) =
+        (wrap(&p.name, FONT, NAME_WRAP), p.stereotype.as_deref().map_or(0.0, |s| label_width(&format!("\u{ab}{s}\u{bb}"))));
     let text = name.iter().map(|l| width(l, FONT, Weight::Bold)).fold(0.0, f64::max).max(stereo);
     match p.figure {
         Figure::Box => snap_up((text + 24.0).max(72.0), 2.0 * GRID),
@@ -257,11 +256,19 @@ struct ColumnScan<'a> {
 
 /// Room for enclosing frame edges, so a frame's edge stays off the next lifeline.
 fn frame_margin(scan: &ColumnScan) -> f64 {
-    if scan.frames == 0 { 0.0 } else { scan.frames as f64 * FRAME_INSET + 8.0 }
+    if scan.frames == 0 {
+        0.0
+    } else {
+        scan.frames as f64 * FRAME_INSET + 8.0
+    }
 }
 
 fn right_of(scan: &ColumnScan, l: usize, need: f64) -> Option<Gap> {
-    (l + 1 < scan.participants).then(|| Gap { i: l, j: l + 1, gap: need + frame_margin(scan) + scan.reach[l].right + scan.reach[l + 1].left })
+    (l + 1 < scan.participants).then(|| Gap {
+        i: l,
+        j: l + 1,
+        gap: need + frame_margin(scan) + scan.reach[l].right + scan.reach[l + 1].left,
+    })
 }
 
 fn left_of(scan: &ColumnScan, l: usize, need: f64) -> Option<Gap> {
@@ -290,7 +297,11 @@ fn arrow_gaps(scan: &ColumnScan, a: &ArrowStep) -> Vec<Gap> {
             let body = own(LABEL_WRAP) + 28.0 + scan.reach[i].right + scan.reach[j].left + head;
             // Crossing lifelines: keep the label beside the sender, in one gap.
             let (k, l) = if from < to { (from, from + 1) } else { (from - 1, from) };
-            let first_gap = (j > i + 1).then(|| Gap { i: k, j: l, gap: own(LABEL_WRAP).min(LONG_LABEL) + 28.0 + scan.reach[k].right + scan.reach[l].left });
+            let first_gap = (j > i + 1).then(|| Gap {
+                i: k,
+                j: l,
+                gap: own(LABEL_WRAP).min(LONG_LABEL) + 28.0 + scan.reach[k].right + scan.reach[l].left,
+            });
             std::iter::once(Gap { i, j, gap: body }).chain(first_gap).collect()
         }
         _ => Vec::new(),
@@ -331,7 +342,11 @@ fn step_gaps(scan: &ColumnScan, step: &Step) -> Vec<Gap> {
                 }
                 NotePlace::Over(list) => {
                     let (lo, hi) = (*list.iter().min().unwrap(), *list.iter().max().unwrap());
-                    if lo == hi { Vec::new() } else { vec![Gap { i: lo, j: hi, gap: w }] }
+                    if lo == hi {
+                        Vec::new()
+                    } else {
+                        vec![Gap { i: lo, j: hi, gap: w }]
+                    }
                 }
             }
         }
@@ -352,13 +367,10 @@ fn frame_gaps(scan: &ColumnScan, frame: &Step, operator: Operator, bounds: &Opti
     let columns = step_columns(frame);
     let (lo, hi) = (columns.iter().copied().min().unwrap_or(0), columns.iter().copied().max().unwrap_or(0));
     let tab = tab_width(&operator_text(operator, bounds), TAB_HEIGHT);
-    let guard = operands.iter().filter_map(|o| o.guard.as_deref()).map(|g| widest(&wrapped(&format!("[{g}]"), LABEL_WRAP))).fold(0.0, f64::max);
+    let guard =
+        operands.iter().filter_map(|o| o.guard.as_deref()).map(|g| widest(&wrapped(&format!("[{g}]"), LABEL_WRAP))).fold(0.0, f64::max);
     let need = tab + 8.0 + guard + 20.0;
-    let own = if lo == hi {
-        right_of(scan, lo, need - FRAME_INSET).into_iter().collect()
-    } else {
-        vec![Gap { i: lo, j: hi, gap: need }]
-    };
+    let own = if lo == hi { right_of(scan, lo, need - FRAME_INSET).into_iter().collect() } else { vec![Gap { i: lo, j: hi, gap: need }] };
     let height = nesting(frame) as f64 + 1.0;
     let inset = height * FRAME_INSET + 8.0;
     let edges = [left_of(scan, lo, inset), right_of(scan, hi, inset)].into_iter().flatten();
@@ -381,7 +393,7 @@ fn solve(heads: &[f64], gaps: &[Gap]) -> Vec<f64> {
     let mut width: Vec<f64> = (1..n).map(|j| heads[j - 1] / 2.0 + heads[j] / 2.0 + 16.0).collect();
     gaps.iter().filter(|g| g.j == g.i + 1).for_each(|g| width[g.i] = width[g.i].max(g.gap));
     let mut spans: Vec<Gap> = gaps.iter().copied().filter(|g| g.j > g.i + 1).collect();
-    spans.sort_by(|a, b| (a.j - a.i, a.i, a.j).cmp(&(b.j - b.i, b.i, b.j)));
+    spans.sort_by_key(|a| (a.j - a.i, a.i, a.j));
     spans.iter().for_each(|g| {
         let deficit = g.gap - width[g.i..g.j].iter().sum::<f64>();
         if deficit > 0.0 {
@@ -389,12 +401,14 @@ fn solve(heads: &[f64], gaps: &[Gap]) -> Vec<f64> {
             width[g.i..g.j].iter_mut().for_each(|w| *w += share);
         }
     });
-    (0..n).scan(0.0, |x, j| {
-        if j > 0 {
-            *x += snap_up(width[j - 1], GRID);
-        }
-        Some(*x)
-    }).collect()
+    (0..n)
+        .scan(0.0, |x, j| {
+            if j > 0 {
+                *x += snap_up(width[j - 1], GRID);
+            }
+            Some(*x)
+        })
+        .collect()
 }
 
 /// A placed multi-line label. `baseline` is that of the last line.
@@ -550,10 +564,12 @@ fn label_slot(text: &str, intervals: &[(f64, f64)], toward_right: bool) -> (Vec<
         return (vec![text.to_string()], (i.0 + i.1) / 2.0);
     }
     let by_lines = ordered.iter().map(|i| (wrapped(text, room(i).max(64.0)).len(), i));
-    let (_, best) = by_lines.fold(None, |best: Option<(usize, &(f64, f64))>, (n, i)| match best {
-        Some((m, _)) if m <= n => best,
-        _ => Some((n, i)),
-    }).expect("at least one interval");
+    let (_, best) = by_lines
+        .fold(None, |best: Option<(usize, &(f64, f64))>, (n, i)| match best {
+            Some((m, _)) if m <= n => best,
+            _ => Some((n, i)),
+        })
+        .expect("at least one interval");
     (wrapped(text, room(best).max(64.0)), (best.0 + best.1) / 2.0)
 }
 
@@ -630,7 +646,7 @@ fn boundary_arrow(g: &Grid, mut s: Rows, a: &ArrowStep, side: Side, life: usize,
     };
     let points = if incoming { vec![(far, y), (near, y)] } else { vec![(near, y), (dot_x, y)] };
     s.span = widen(s.span, [near, far, g.xs[life] - BAR_HALF, g.xs[life] + BAR_HALF]);
-    s.arrows.push(DrawnArrow { points, sort: m.sort, dot: Some((if incoming { far } else { far }, y)), label: drawn_label });
+    s.arrows.push(DrawnArrow { points, sort: m.sort, dot: Some((far, y)), label: drawn_label });
     if a.opens && incoming {
         s.open.push((life, a.to_depth, y));
     }
@@ -662,7 +678,9 @@ fn lifeline_arrow(g: &Grid, mut s: Rows, a: &ArrowStep, from: usize, to: usize) 
     let label = (!lines.is_empty()).then(|| place_label(lines, centre, y));
     s.span = widen(
         s.span,
-        [sender, receiver, g.xs[from] - BAR_HALF, g.xs[from] + BAR_HALF, g.xs[to] - BAR_HALF, g.xs[to] + BAR_HALF].into_iter().chain(label.iter().flat_map(|l| [l.rect.x, l.rect.right()])),
+        [sender, receiver, g.xs[from] - BAR_HALF, g.xs[from] + BAR_HALF, g.xs[to] - BAR_HALF, g.xs[to] + BAR_HALF]
+            .into_iter()
+            .chain(label.iter().flat_map(|l| [l.rect.x, l.rect.right()])),
     );
     s.arrows.push(DrawnArrow { points: vec![(sender, y), (receiver, y)], sort: m.sort, dot: None, label });
     let top = y;
@@ -769,7 +787,15 @@ fn place_destroy(g: &Grid, mut s: Rows, life: usize) -> Rows {
 
 /// A guard sits above the first event, just right of that lifeline's bars and
 /// clear of the operator tab, as 17.6.4.2 places an interaction constraint.
-fn guard_at(g: &Grid, guard: &Option<String>, first: Option<(usize, usize)>, frame_left: f64, tab_right: f64, frame_right: f64, y: f64) -> Option<DrawnGuard> {
+fn guard_at(
+    g: &Grid,
+    guard: &Option<String>,
+    first: Option<(usize, usize)>,
+    frame_left: f64,
+    tab_right: f64,
+    frame_right: f64,
+    y: f64,
+) -> Option<DrawnGuard> {
     let guard = guard.as_deref()?;
     let text = format!("[{guard}]");
     let lines = wrapped(&text, LABEL_WRAP);
@@ -804,9 +830,14 @@ fn place_frame(g: &Grid, mut s: Rows, operator: Operator, bounds: &Option<String
     let (x0, mut x1) = (lo - FRAME_INSET, hi + FRAME_INSET);
     let tab_right = x0 + tab_w;
     let guard_tops: Vec<f64> = std::iter::once(top).chain(separators.iter().copied()).collect();
-    let first_guard = operands.iter().zip(&guard_tops).map(|(o, &y)| guard_at(g, &o.guard, o.first_event, x0, tab_right, f64::MAX, y)).collect::<Vec<_>>();
+    let first_guard = operands
+        .iter()
+        .zip(&guard_tops)
+        .map(|(o, &y)| guard_at(g, &o.guard, o.first_event, x0, tab_right, f64::MAX, y))
+        .collect::<Vec<_>>();
     x1 = first_guard.iter().flatten().map(|d| d.rect.right() + 12.0).fold(x1, f64::max).max(x0 + tab_w + 24.0);
-    let guards: Vec<DrawnGuard> = operands.iter().zip(&guard_tops).filter_map(|(o, &y)| guard_at(g, &o.guard, o.first_event, x0, tab_right, x1, y)).collect();
+    let guards: Vec<DrawnGuard> =
+        operands.iter().zip(&guard_tops).filter_map(|(o, &y)| guard_at(g, &o.guard, o.first_event, x0, tab_right, x1, y)).collect();
     let rect = Rect { x: x0, y: top, w: x1 - x0, h: bottom - top };
     s.frames.push(DrawnFrame { rect, tab: Rect { x: x0, y: top, w: tab_w, h: TAB_HEIGHT }, operator: op_text, separators, guards });
     s.span = widen(outer_span, [x0, x1]);
@@ -864,7 +895,15 @@ pub fn layout(diagram: &Diagram) -> Layout {
     let rows = steps.iter().fold(start, |s, step| place_step(&grid, s, step));
     let end_y = snap_up(rows.y + 16.0, GRID);
     let lifelines = lifelines(&grid, &rows, end_y);
-    Layout { lifelines, bars: rows.bars, arrows: rows.arrows, crosses: rows.crosses, frames: rows.frames, refs: rows.refs, notes: rows.notes }
+    Layout {
+        lifelines,
+        bars: rows.bars,
+        arrows: rows.arrows,
+        crosses: rows.crosses,
+        frames: rows.frames,
+        refs: rows.refs,
+        notes: rows.notes,
+    }
 }
 
 // The tab geometry used by the drawing stage.

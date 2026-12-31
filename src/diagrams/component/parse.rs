@@ -37,13 +37,7 @@ struct Draft {
 
 fn empty_draft() -> Draft {
     let root = Node { name: String::new(), stereotype: None, kind: Kind::Root, parent: None, children: vec![], ports: vec![] };
-    Draft {
-        common: Common::new(Direction::Right),
-        nodes: vec![root],
-        ports: vec![],
-        interfaces: vec![],
-        edges: vec![],
-    }
+    Draft { common: Common::new(Direction::Right), nodes: vec![root], ports: vec![], interfaces: vec![], edges: vec![] }
 }
 
 fn apply(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
@@ -237,7 +231,11 @@ fn match_interface(d: &Diagram, decls: &[Decl], name: &str) -> (Vec<Stub>, Vec<E
     let with_role = |role: Role| -> Vec<&Decl> { decls.iter().filter(|x| x.role == role && x.interface == name).collect() };
     let (providers, requirers) = (with_role(Role::Provided), with_role(Role::Required));
     if providers.is_empty() || requirers.is_empty() {
-        let stubs = providers.iter().chain(&requirers).map(|decl| Stub { at: decl_end(decl), interface: name.to_string(), role: decl.role }).collect();
+        let stubs = providers
+            .iter()
+            .chain(&requirers)
+            .map(|decl| Stub { at: decl_end(decl), interface: name.to_string(), role: decl.role })
+            .collect();
         return (stubs, Vec::new());
     }
     let outer_providers = outermost(d, &providers);

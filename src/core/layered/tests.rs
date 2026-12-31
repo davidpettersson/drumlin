@@ -55,12 +55,8 @@ fn edges_advance_along_the_flow() {
 #[test]
 fn containers_enclose_their_children_and_keep_minimum_size() {
     let insets = Insets { top: 40.0, right: 24.0, bottom: 24.0, left: 24.0 };
-    let nodes = vec![
-        Node::default(),
-        Node { parent: Some(0), size: Size { w: 640.0, h: 0.0 }, insets, ..Node::default() },
-        leaf(1),
-        leaf(1),
-    ];
+    let nodes =
+        vec![Node::default(), Node { parent: Some(0), size: Size { w: 640.0, h: 0.0 }, insets, ..Node::default() }, leaf(1), leaf(1)];
     let g = graph(nodes, vec![edge(2, 3)], vec![]);
     let result = layout(&g);
     let outer = result.rects[1];
@@ -94,7 +90,10 @@ fn a_labelled_edge_reserves_room_beside_its_line() {
 
 #[test]
 fn opposite_edges_keep_their_labels_on_the_outside() {
-    let (before, after) = (EdgeLabel { size: Size { w: 120.0, h: 14.0 }, side: LabelSide::Before }, EdgeLabel { size: Size { w: 120.0, h: 14.0 }, side: LabelSide::After });
+    let (before, after) = (
+        EdgeLabel { size: Size { w: 120.0, h: 14.0 }, side: LabelSide::Before },
+        EdgeLabel { size: Size { w: 120.0, h: 14.0 }, side: LabelSide::After },
+    );
     let edges = vec![Edge { label: Some(after), ..edge(1, 2) }, Edge { label: Some(before), ..edge(2, 1) }];
     let g = Graph { direction: Direction::Down, ..graph(root_with(2), edges, vec![]) };
     let result = layout(&g);
@@ -119,7 +118,10 @@ fn long_edges_and_pendants_line_up_with_their_ends() {
     assert!(start.center().0 >= wide.x + 16.0 && start.center().0 <= wide.right() - 16.0, "the start sits over the box");
     let spot = result.labels[2].expect("a reserved label");
     let far = result.rects[4];
-    assert!((far.x + 16.0..=far.right() - 16.0).contains(&spot.anchor.0) || (wide.x + 16.0..=wide.right() - 16.0).contains(&spot.anchor.0), "the long edge meets one end straight");
+    assert!(
+        (far.x + 16.0..=far.right() - 16.0).contains(&spot.anchor.0) || (wide.x + 16.0..=wide.right() - 16.0).contains(&spot.anchor.0),
+        "the long edge meets one end straight"
+    );
 }
 
 #[test]
@@ -172,5 +174,9 @@ fn network_simplex_ranks_a_node_next_to_its_children() {
     assert_eq!(simplex.rects[4].y, simplex.rects[3].y, "network simplex puts 4 right over its children");
     assert_no_sibling_overlap(&g, &simplex);
     let chain = graph(root_with(3), vec![edge(1, 2), edge(2, 3)], vec![]);
-    assert_eq!(layout(&Graph { strategy: Strategy { ranking: Ranking::NetworkSimplex }, ..chain.clone() }), layout(&chain), "an optimal longest-path ranking is kept");
+    assert_eq!(
+        layout(&Graph { strategy: Strategy { ranking: Ranking::NetworkSimplex }, ..chain.clone() }),
+        layout(&chain),
+        "an optimal longest-path ranking is kept"
+    );
 }

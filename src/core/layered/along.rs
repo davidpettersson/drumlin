@@ -62,7 +62,10 @@ pub(super) fn place_along_labelled(local: &Local, layers: &Layers, order: &[Vec<
         } else {
             let label = largest(&mut layers.labels.iter().filter(|label| label.rank == r - 1).map(|label| label.main));
             let room = if label > 0.0 { label + 2.0 * spacing.label_gap } else { 0.0 };
-            let gap = snap_up((pending_after + before + spacing.margin_clearance).max(spacing.rank_gap).max(layers.gap_need[r - 2]).max(room), GRID);
+            let gap = snap_up(
+                (pending_after + before + spacing.margin_clearance).max(spacing.rank_gap).max(layers.gap_need[r - 2]).max(room),
+                GRID,
+            );
             label_centre[r - 1] = snap(at + pending_after + (gap - pending_after - before) / 2.0);
             at += gap;
         }
@@ -95,7 +98,15 @@ pub(super) fn label_spots(direction: Direction, layers: &Layers, along: &Along, 
 }
 
 /// Converts item positions into child offsets and the container's size.
-pub(super) fn compose(graph: &Graph, node: usize, arranged: Vec<Arranged>, local: &Local, along: &Along, cross: &[f64], spots: Vec<(usize, LabelSpot)>) -> Arranged {
+pub(super) fn compose(
+    graph: &Graph,
+    node: usize,
+    arranged: Vec<Arranged>,
+    local: &Local,
+    along: &Along,
+    cross: &[f64],
+    spots: Vec<(usize, LabelSpot)>,
+) -> Arranged {
     let (main, extent) = (&along.main[..], along.extent);
     let spec = &graph.nodes[node];
     let insets = spec.insets;

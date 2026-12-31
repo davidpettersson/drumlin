@@ -84,8 +84,13 @@ const EPS: f64 = 0.01;
 /// failed route has, are ignored.
 fn runs(path: &[Point]) -> (Vec<Run>, Vec<Run>) {
     let segments = path.windows(2).filter(|w| w[0] != w[1]);
-    let horizontal = segments.clone().filter(|w| (w[0].1 - w[1].1).abs() < EPS).map(|w| Run { at: w[0].1, lo: w[0].0.min(w[1].0), hi: w[0].0.max(w[1].0) });
-    let vertical = segments.filter(|w| (w[0].0 - w[1].0).abs() < EPS).map(|w| Run { at: w[0].0, lo: w[0].1.min(w[1].1), hi: w[0].1.max(w[1].1) });
+    let horizontal = segments.clone().filter(|w| (w[0].1 - w[1].1).abs() < EPS).map(|w| Run {
+        at: w[0].1,
+        lo: w[0].0.min(w[1].0),
+        hi: w[0].0.max(w[1].0),
+    });
+    let vertical =
+        segments.filter(|w| (w[0].0 - w[1].0).abs() < EPS).map(|w| Run { at: w[0].0, lo: w[0].1.min(w[1].1), hi: w[0].1.max(w[1].1) });
     (horizontal.collect(), vertical.collect())
 }
 
@@ -370,7 +375,11 @@ pub fn tip_box(points: &[Point], back: f64, half: f64) -> Rect {
     let (tip, before) = (points[points.len() - 1], points[points.len() - 2]);
     let l = ((tip.0 - before.0).powi(2) + (tip.1 - before.1).powi(2)).sqrt().max(0.001);
     let (dx, dy) = ((tip.0 - before.0) / l, (tip.1 - before.1) / l);
-    let corners = [(tip.0 - dx * back - dy * half, tip.1 - dy * back + dx * half), (tip.0 - dx * back + dy * half, tip.1 - dy * back - dx * half), tip];
+    let corners = [
+        (tip.0 - dx * back - dy * half, tip.1 - dy * back + dx * half),
+        (tip.0 - dx * back + dy * half, tip.1 - dy * back - dx * half),
+        tip,
+    ];
     let (x0, x1) = (corners.iter().map(|c| c.0).fold(f64::MAX, f64::min), corners.iter().map(|c| c.0).fold(f64::MIN, f64::max));
     let (y0, y1) = (corners.iter().map(|c| c.1).fold(f64::MAX, f64::min), corners.iter().map(|c| c.1).fold(f64::MIN, f64::max));
     Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
@@ -438,30 +447,80 @@ fn pairs(n: usize) -> impl Iterator<Item = (usize, usize)> {
 
 /// One line per offending item or pair, for finding what `assess` counted.
 pub fn explain(s: &Scene) -> Vec<String> {
-    let strokes: Vec<(&str, &Vec<Point>)> = s.lines.iter().map(|l| ("line", l)).chain(s.rules.iter().map(|l| ("rule", l))).chain(s.borders.iter().map(|l| ("border", l))).collect();
-    let through = s.lines.iter().flat_map(|l| s.solids.iter().filter(|o| path_enters(l, &o.rect)).map(move |o| format!("line {l:?} through {:?}", o.rect)));
-    let solid_pairs = pairs(s.solids.len()).filter(|&(i, j)| rects_meet(&s.solids[i].rect, &s.solids[j].rect)).map(|(i, j)| format!("solid {:?} on solid {:?}", s.solids[i].rect, s.solids[j].rect));
-    let covered = s.solids.iter().flat_map(|o| s.backs.iter().filter(|b| rects_meet(&o.rect, b)).map(move |b| format!("solid {:?} covers {b:?}", o.rect)));
-    let across = s.solids.iter().filter(|o| !o.across).flat_map(|o| s.borders.iter().filter(|b| path_enters(b, &o.rect)).map(move |b| format!("solid {:?} across {b:?}", o.rect)));
-    let on_strokes = s.labels.iter().flat_map(|r| strokes.iter().filter(|(_, p)| path_touches(p, r)).map(move |(k, p)| format!("label {r:?} on {k} {p:?}")));
-    let on_marks = s.labels.iter().flat_map(|r| s.marks.iter().filter(|m| mark_touches(m, r)).map(move |m| format!("label {r:?} on mark {m:?}")));
-    let on_shapes = s.labels.iter().flat_map(|r| s.solids.iter().map(|o| o.rect).chain(s.backs.iter().copied()).filter(|o| rects_meet(r, o)).map(move |o| format!("label {r:?} on shape {o:?}")));
-    let on_labels = pairs(s.labels.len()).filter(|&(i, j)| rects_meet(&s.labels[i], &s.labels[j])).map(|(i, j)| format!("label {:?} on label {:?}", s.labels[i], s.labels[j]));
+    let strokes: Vec<(&str, &Vec<Point>)> = s
+        .lines
+        .iter()
+        .map(|l| ("line", l))
+        .chain(s.rules.iter().map(|l| ("rule", l)))
+        .chain(s.borders.iter().map(|l| ("border", l)))
+        .collect();
+    let through = s
+        .lines
+        .iter()
+        .flat_map(|l| s.solids.iter().filter(|o| path_enters(l, &o.rect)).map(move |o| format!("line {l:?} through {:?}", o.rect)));
+    let solid_pairs = pairs(s.solids.len())
+        .filter(|&(i, j)| rects_meet(&s.solids[i].rect, &s.solids[j].rect))
+        .map(|(i, j)| format!("solid {:?} on solid {:?}", s.solids[i].rect, s.solids[j].rect));
+    let covered = s
+        .solids
+        .iter()
+        .flat_map(|o| s.backs.iter().filter(|b| rects_meet(&o.rect, b)).map(move |b| format!("solid {:?} covers {b:?}", o.rect)));
+    let across = s
+        .solids
+        .iter()
+        .filter(|o| !o.across)
+        .flat_map(|o| s.borders.iter().filter(|b| path_enters(b, &o.rect)).map(move |b| format!("solid {:?} across {b:?}", o.rect)));
+    let on_strokes = s
+        .labels
+        .iter()
+        .flat_map(|r| strokes.iter().filter(|(_, p)| path_touches(p, r)).map(move |(k, p)| format!("label {r:?} on {k} {p:?}")));
+    let on_marks =
+        s.labels.iter().flat_map(|r| s.marks.iter().filter(|m| mark_touches(m, r)).map(move |m| format!("label {r:?} on mark {m:?}")));
+    let on_shapes = s.labels.iter().flat_map(|r| {
+        s.solids
+            .iter()
+            .map(|o| o.rect)
+            .chain(s.backs.iter().copied())
+            .filter(|o| rects_meet(r, o))
+            .map(move |o| format!("label {r:?} on shape {o:?}"))
+    });
+    let on_labels = pairs(s.labels.len())
+        .filter(|&(i, j)| rects_meet(&s.labels[i], &s.labels[j]))
+        .map(|(i, j)| format!("label {:?} on label {:?}", s.labels[i], s.labels[j]));
     let overflow = s.texts.iter().filter(|(t, room)| !inside(t, room)).map(|(t, room)| format!("text {t:?} outside {room:?}"));
     let gaps = format!("gaps {:?}", s.gaps);
-    through.chain(solid_pairs).chain(covered).chain(across).chain(on_strokes).chain(on_marks).chain(on_shapes).chain(on_labels).chain(overflow).chain([gaps]).collect()
+    through
+        .chain(solid_pairs)
+        .chain(covered)
+        .chain(across)
+        .chain(on_strokes)
+        .chain(on_marks)
+        .chain(on_shapes)
+        .chain(on_labels)
+        .chain(overflow)
+        .chain([gaps])
+        .collect()
 }
 
 /// Everything a reader would call a flaw in a drawing that `Scene` describes.
 pub fn assess(s: &Scene) -> Quality {
     let lines = measure(&s.lines);
-    let through = s.lines.iter().flat_map(|l| l.windows(2)).map(|w| s.solids.iter().filter(|o| segment_enters(w[0], w[1], &o.rect)).count()).sum();
+    let through =
+        s.lines.iter().flat_map(|l| l.windows(2)).map(|w| s.solids.iter().filter(|o| segment_enters(w[0], w[1], &o.rect)).count()).sum();
     let solid_pairs = pairs(s.solids.len()).filter(|&(i, j)| rects_meet(&s.solids[i].rect, &s.solids[j].rect)).count();
     let covered = s.solids.iter().map(|o| s.backs.iter().filter(|b| rects_meet(&o.rect, b)).count()).sum::<usize>();
     let across = s.solids.iter().filter(|o| !o.across).map(|o| s.borders.iter().filter(|b| path_enters(b, &o.rect)).count()).sum::<usize>();
     let strokes: Vec<&Vec<Point>> = s.lines.iter().chain(&s.rules).chain(&s.borders).collect();
-    let label_lines = s.labels.iter().map(|r| strokes.iter().filter(|p| path_touches(p, r)).count() + s.marks.iter().filter(|m| mark_touches(m, r)).count()).sum();
-    let label_shapes = s.labels.iter().map(|r| s.solids.iter().filter(|o| rects_meet(r, &o.rect)).count() + s.backs.iter().filter(|b| rects_meet(r, b)).count()).sum();
+    let label_lines = s
+        .labels
+        .iter()
+        .map(|r| strokes.iter().filter(|p| path_touches(p, r)).count() + s.marks.iter().filter(|m| mark_touches(m, r)).count())
+        .sum();
+    let label_shapes = s
+        .labels
+        .iter()
+        .map(|r| s.solids.iter().filter(|o| rects_meet(r, &o.rect)).count() + s.backs.iter().filter(|b| rects_meet(r, b)).count())
+        .sum();
     let label_labels = pairs(s.labels.len()).filter(|&(i, j)| rects_meet(&s.labels[i], &s.labels[j])).count();
     Quality {
         crossings: lines.crossings,
@@ -539,23 +598,31 @@ pub fn explain_labels(s: &Scene) -> Vec<String> {
     owned(s)
         .flat_map(|(i, r, own)| {
             let d = rect_to_line(r, &s.lines[own]);
-            let nearest = (0..s.lines.len()).filter(|&j| j != own).map(|j| (j, rect_to_line(r, &s.lines[j]))).fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
+            let nearest = (0..s.lines.len())
+                .filter(|&j| j != own)
+                .map(|j| (j, rect_to_line(r, &s.lines[j])))
+                .fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
             let flaws = [
-                (label_strokes(s, r) > 0).then(|| "on a line"),
-                (label_solids(s, r) > 0).then(|| "on a shape"),
-                (s.labels.iter().enumerate().any(|(j, o)| j != i && rects_meet(r, o))).then(|| "on a label"),
-                (nearest.1 <= d).then(|| "ambiguous"),
-                (d > FAR).then(|| "far"),
+                (label_strokes(s, r) > 0).then_some("on a line"),
+                (label_solids(s, r) > 0).then_some("on a shape"),
+                (s.labels.iter().enumerate().any(|(j, o)| j != i && rects_meet(r, o))).then_some("on a label"),
+                (nearest.1 <= d).then_some("ambiguous"),
+                (d > FAR).then_some("far"),
             ];
             let flaws: Vec<&str> = flaws.into_iter().flatten().collect();
-            (!flaws.is_empty()).then(|| format!("label {i} {r:?} of line {own}: {} (own {d:.1}, line {} at {:.1})", flaws.join(", "), nearest.0, nearest.1))
+            (!flaws.is_empty()).then(|| {
+                format!("label {i} {r:?} of line {own}: {} (own {d:.1}, line {} at {:.1})", flaws.join(", "), nearest.0, nearest.1)
+            })
         })
         .collect()
 }
 
 /// Labels that belong to a line: index, ink box and the line.
 fn owned(s: &Scene) -> impl Iterator<Item = (usize, &Rect, usize)> {
-    s.labels.iter().enumerate().filter_map(|(i, r)| s.owners.get(i).copied().flatten().filter(|&own| own < s.lines.len()).map(|own| (i, r, own)))
+    s.labels
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| s.owners.get(i).copied().flatten().filter(|&own| own < s.lines.len()).map(|own| (i, r, own)))
 }
 
 fn label_strokes(s: &Scene, r: &Rect) -> usize {
@@ -574,7 +641,12 @@ pub fn read_labels(s: &Scene) -> Reading {
     let is_owned = |i: usize| mine.iter().any(|&(j, _, _)| j == i);
     let distances: Vec<(f64, f64)> = mine
         .iter()
-        .map(|&(_, r, own)| (rect_to_line(r, &s.lines[own]), (0..s.lines.len()).filter(|&j| j != own).map(|j| rect_to_line(r, &s.lines[j])).fold(f64::INFINITY, f64::min)))
+        .map(|&(_, r, own)| {
+            (
+                rect_to_line(r, &s.lines[own]),
+                (0..s.lines.len()).filter(|&j| j != own).map(|j| rect_to_line(r, &s.lines[j])).fold(f64::INFINITY, f64::min),
+            )
+        })
         .collect();
     Reading {
         count: mine.len(),
@@ -592,6 +664,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn flaws_weigh_failures_then_crossings_then_overlaps() {
+        let standing = |failed, crossings, overlaps, bends| Standing { failed, crossings, overlaps, bends };
+        assert!(standing(0, 9, 9, 0).flaws() < standing(1, 0, 0, 0).flaws());
+        assert!(standing(0, 1, 9, 0).flaws() < standing(0, 2, 0, 0).flaws());
+        assert_eq!(standing(0, 1, 1, 0).flaws(), standing(0, 1, 1, 9).flaws());
+        assert!(standing(0, 1, 1, 3).no_worse(&standing(0, 1, 1, 3)));
+        assert!(!standing(0, 2, 0, 0).no_worse(&standing(1, 1, 1, 3)), "count by count, nothing pays for a crossing");
+    }
+
+    #[test]
     fn against_sums_the_pairwise_counts() {
         let a = vec![(0.0, 20.0), (100.0, 20.0), (100.0, 80.0)];
         let others = [
@@ -601,7 +683,9 @@ mod tests {
             vec![(0.0, 20.0), (0.0, 90.0)],
             vec![(104.0, 30.0), (104.0, 70.0), (130.0, 70.0)],
         ];
-        let expected = others.iter().fold((0, 0, 0), |(c, o, n), b| (c + crossings_between(&a, b), o + overlaps_between(&a, b), n + close_runs(&a, b, 8.0)));
+        let expected = others
+            .iter()
+            .fold((0, 0, 0), |(c, o, n), b| (c + crossings_between(&a, b), o + overlaps_between(&a, b), n + close_runs(&a, b, 8.0)));
         assert_eq!(against(&a, others.iter().map(|p| p.as_slice()), 8.0), expected);
         assert!(expected.0 > 0 && expected.1 > 0 && expected.2 > 0, "every count is exercised: {expected:?}");
     }
@@ -632,7 +716,8 @@ mod tests {
     fn shared_runs_overlap_unless_the_lines_share_an_end() {
         let apart = vec![vec![(0.0, 0.0), (100.0, 0.0)], vec![(20.0, 0.0), (80.0, 0.0)]];
         assert_eq!(measure(&apart).overlaps, 1);
-        let tree = vec![vec![(0.0, 0.0), (0.0, 20.0), (-50.0, 20.0), (-50.0, 40.0)], vec![(0.0, 0.0), (0.0, 20.0), (50.0, 20.0), (50.0, 40.0)]];
+        let tree =
+            vec![vec![(0.0, 0.0), (0.0, 20.0), (-50.0, 20.0), (-50.0, 40.0)], vec![(0.0, 0.0), (0.0, 20.0), (50.0, 20.0), (50.0, 40.0)]];
         assert_eq!(measure(&tree), Metrics { crossings: 0, overlaps: 0, bends: 4 });
     }
 
@@ -668,7 +753,11 @@ mod tests {
 
     #[test]
     fn a_line_ending_on_a_shape_does_not_pass_through_it() {
-        let s = Scene { lines: vec![vec![(50.0, 0.0), (50.0, 20.0)], vec![(50.0, 60.0), (50.0, 120.0)]], solids: vec![Solid { rect: boxed(0.0, 20.0, 100.0, 40.0), across: false }], ..Scene::default() };
+        let s = Scene {
+            lines: vec![vec![(50.0, 0.0), (50.0, 20.0)], vec![(50.0, 60.0), (50.0, 120.0)]],
+            solids: vec![Solid { rect: boxed(0.0, 20.0, 100.0, 40.0), across: false }],
+            ..Scene::default()
+        };
         assert_eq!(assess(&s).through, 0);
         let s = Scene { lines: vec![vec![(50.0, 0.0), (50.0, 120.0)]], ..s };
         assert_eq!(assess(&s).through, 1);
@@ -711,7 +800,14 @@ mod tests {
 
     #[test]
     fn text_must_fit_and_gaps_should_match() {
-        let s = Scene { texts: vec![(boxed(2.0, 2.0, 10.0, 10.0), boxed(0.0, 0.0, 20.0, 20.0)), (boxed(15.0, 2.0, 10.0, 10.0), boxed(0.0, 0.0, 20.0, 20.0))], gaps: vec![32.0, 34.0, 32.0, 80.0], ..Scene::default() };
+        let s = Scene {
+            texts: vec![
+                (boxed(2.0, 2.0, 10.0, 10.0), boxed(0.0, 0.0, 20.0, 20.0)),
+                (boxed(15.0, 2.0, 10.0, 10.0), boxed(0.0, 0.0, 20.0, 20.0)),
+            ],
+            gaps: vec![32.0, 34.0, 32.0, 80.0],
+            ..Scene::default()
+        };
         assert_eq!((assess(&s).overflow, assess(&s).uneven), (1, 1));
     }
 }

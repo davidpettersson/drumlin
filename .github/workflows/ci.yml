@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Builds drumlin and runs every test (unit, error messages, golden drawings, quality budgets) on Linux,
 # macOS and Windows, and builds the library for WebAssembly, on each pull request and on each push to
-# main. Warnings fail the build.
+# main. A separate job checks the formatting and the lints, builds with the oldest supported Rust, and
+# packs the crate. Warnings fail the build.
 name: CI
 
 on:
@@ -45,6 +46,23 @@ jobs:
         run: cargo build --workspace --locked
       - name: Test
         run: cargo test --workspace --locked
+
+  lint:
+    name: Lints, oldest Rust and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup component add rustfmt clippy && rustc --version
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Package
+        run: cargo package -p drumlin --locked
+      # The version is `rust-version` in Cargo.toml.
+      - name: Oldest supported Rust
+        run: rustup toolchain install 1.82 --profile minimal && cargo +1.82 build -p drumlin --locked
 
   wasm:
     name: WebAssembly

@@ -15,8 +15,24 @@ const LEXICON: Lexicon = Lexicon { arrows: &["-->", "->>", "->"], symbols: "{},;
 
 /// Words that start a statement, for did-you-mean on a misspelt one.
 const KEYWORDS: [&str; 18] = [
-    "actor", "participant", "create", "destroy", "return", "note", "ref", "alt", "else", "opt", "loop", "break",
-    "critical", "neg", "par", "and", "diagram", "over",
+    "actor",
+    "participant",
+    "create",
+    "destroy",
+    "return",
+    "note",
+    "ref",
+    "alt",
+    "else",
+    "opt",
+    "loop",
+    "break",
+    "critical",
+    "neg",
+    "par",
+    "and",
+    "diagram",
+    "over",
 ];
 
 enum Piece {
@@ -145,7 +161,8 @@ fn label_text(text: &str) -> String {
 }
 
 fn lookup(ctx: &Ctx, tok: &Tok) -> Res<usize> {
-    let name = name_of(tok).ok_or_else(|| format!("{}:{}: error: expected a participant name, found {}", tok.line, tok.col, describe(tok)))?;
+    let name =
+        name_of(tok).ok_or_else(|| format!("{}:{}: error: expected a participant name, found {}", tok.line, tok.col, describe(tok)))?;
     match ctx.names.get(&name) {
         Some(&index) => Ok(index),
         None => {
@@ -254,7 +271,11 @@ fn message(ctx: Ctx, toks: &[Tok]) -> Res<(Ctx, Message, bool)> {
 
 fn not_a_message<X>(toks: &[Tok], head: &Tok) -> Res<X> {
     if let (T::Ident(word), Some(next)) = (&head.t, toks.get(1)) {
-        return err(next.line, next.col, format!("expected an arrow after `{word}`, found {}{}", describe(next), syntax::keyword_hint(&KEYWORDS, word)));
+        return err(
+            next.line,
+            next.col,
+            format!("expected an arrow after `{word}`, found {}{}", describe(next), syntax::keyword_hint(&KEYWORDS, word)),
+        );
     }
     if let (T::Ident(word), None) = (&head.t, toks.get(1)) {
         return err(head.line, head.col, format!("incomplete statement `{word}`{}", syntax::keyword_hint(&KEYWORDS, word)));
@@ -271,8 +292,12 @@ fn place_and_text(ctx: &Ctx, toks: &[Tok]) -> Res<(NotePlace, String)> {
     };
     let place = match front {
         [Tok { t: T::Ident(k), .. }, list @ ..] if k == "over" => NotePlace::Over(participant_list(ctx, list, head)?),
-        [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "left" => NotePlace::LeftOf(alive(ctx, target)?),
-        [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "right" => NotePlace::RightOf(alive(ctx, target)?),
+        [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "left" => {
+            NotePlace::LeftOf(alive(ctx, target)?)
+        }
+        [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "right" => {
+            NotePlace::RightOf(alive(ctx, target)?)
+        }
         _ => return err(head.line, head.col, "expected `note over <participant>: <text>`, or `left of` or `right of`"),
     };
     Ok((place, text))
@@ -394,7 +419,7 @@ fn message_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, I
 }
 
 fn message_name(toks: &[Tok]) -> String {
-    toks.iter().find_map(|tok| name_of(tok)).unwrap_or_else(|| "message".to_string())
+    toks.iter().find_map(name_of).unwrap_or_else(|| "message".to_string())
 }
 
 /// `create <name> [as alias] [<<stereotype>>] [: label] [{`, sent by the running block.
@@ -460,7 +485,9 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>
     let single = |(ctx, item, rest)| Ok((ctx, vec![item], rest));
     match word.as_str() {
         "diagram" => Ok((Ctx { title: syntax::header_title(toks, "sequence")?, ..ctx }, Vec::new(), rest)),
-        "style" if crate::diagrams::style::is_statement(toks) => Ok((Ctx { style: crate::diagrams::style::statement(toks)?, ..ctx }, Vec::new(), rest)),
+        "style" if crate::diagrams::style::is_statement(toks) => {
+            Ok((Ctx { style: crate::diagrams::style::statement(toks)?, ..ctx }, Vec::new(), rest))
+        }
         "layout" if crate::diagrams::engine::is_statement(toks) => crate::diagrams::engine::not_layered("sequence", head.line, head.col),
         "participant" => declaration(ctx, toks, Figure::Box, rest),
         "actor" => declaration(ctx, toks, Figure::Actor, rest),
@@ -475,7 +502,9 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>
             let (over, text) = reference(&ctx, toks)?;
             Ok((ctx, vec![Item::Ref(over, text)], rest))
         }
-        "else" | "and" => err(head.line, head.col, format!("`{word}` must follow the `}}` of {}", if word == "else" { "an `alt`" } else { "a `par`" })),
+        "else" | "and" => {
+            err(head.line, head.col, format!("`{word}` must follow the `}}` of {}", if word == "else" { "an `alt`" } else { "a `par`" }))
+        }
         _ if operator_of(&word).is_some() => fragment(ctx, toks, rest).and_then(single),
         _ => message_statement(ctx, toks, rest).and_then(single),
     }

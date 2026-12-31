@@ -24,9 +24,17 @@ fn hits(seg: &(Point, Point), r: &Rect) -> bool {
 }
 
 fn drawn_clean(l: &Layout, name: &str) {
-    l.edges.iter().flat_map(|e| e.points.windows(2)).for_each(|w| assert!(w[0].0 == w[1].0 || w[0].1 == w[1].1, "{name}: oblique segment {w:?}"));
+    l.edges
+        .iter()
+        .flat_map(|e| e.points.windows(2))
+        .for_each(|w| assert!(w[0].0 == w[1].0 || w[0].1 == w[1].1, "{name}: oblique segment {w:?}"));
     // Note links may be diagonal, but are one short straight line, never a stub.
-    l.links.iter().for_each(|[a, b]| assert!(((a.0 - b.0).hypot(a.1 - b.1)) >= 12.0 && ((a.0 - b.0).hypot(a.1 - b.1)) <= 48.0, "{name}: note link {a:?} {b:?} too short or long"));
+    l.links.iter().for_each(|[a, b]| {
+        assert!(
+            ((a.0 - b.0).hypot(a.1 - b.1)) >= 12.0 && ((a.0 - b.0).hypot(a.1 - b.1)) <= 48.0,
+            "{name}: note link {a:?} {b:?} too short or long"
+        )
+    });
     l.edges.iter().for_each(|e| assert!(e.points.len() >= 2, "{name}: degenerate edge"));
     l.nodes.iter().enumerate().for_each(|(i, a)| {
         assert_eq!(a.rect.x.rem_euclid(GRID), 0.0, "{name}: node off the grid: {:?}", a.rect);
@@ -39,12 +47,19 @@ fn drawn_clean(l: &Layout, name: &str) {
         l.nodes.iter().for_each(|n| assert!(!hits(s, &shrink(&n.rect)), "{name}: line {s:?} through node {:?}", n.rect));
         l.notes.iter().for_each(|n| assert!(!hits(s, &n.rect), "{name}: line {s:?} through note {:?}", n.rect));
     });
-    l.notes.iter().enumerate().for_each(|(i, a)| l.notes.iter().skip(i + 1).for_each(|b| assert!(!a.rect.intersects(&b.rect), "{name}: notes overlap")));
+    l.notes
+        .iter()
+        .enumerate()
+        .for_each(|(i, a)| l.notes.iter().skip(i + 1).for_each(|b| assert!(!a.rect.intersects(&b.rect), "{name}: notes overlap")));
     l.labels.iter().enumerate().for_each(|(i, a)| {
-        l.labels.iter().skip(i + 1).for_each(|b| assert!(!a.rect.intersects(&b.rect), "{name}: labels overlap: {:?}@{:?} {:?}@{:?}", a.lines, a.rect, b.lines, b.rect));
+        l.labels.iter().skip(i + 1).for_each(|b| {
+            assert!(!a.rect.intersects(&b.rect), "{name}: labels overlap: {:?}@{:?} {:?}@{:?}", a.lines, a.rect, b.lines, b.rect)
+        });
         l.nodes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on node {:?}", a.lines, n.rect));
         l.notes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on note", a.lines));
-        l.links.iter().for_each(|[p, q]| assert!(!crate::core::metrics::path_touches(&[*p, *q], &a.rect), "{name}: label {:?} on note link", a.lines));
+        l.links.iter().for_each(|[p, q]| {
+            assert!(!crate::core::metrics::path_touches(&[*p, *q], &a.rect), "{name}: label {:?} on note link", a.lines)
+        });
         segs.iter().for_each(|s| assert!(!hits(s, &a.rect), "{name}: label {:?} at {:?} on line {s:?}", a.lines, a.rect));
         l.bands.windows(2).for_each(|w| {
             let x = w[1].rect.x;
@@ -117,7 +132,8 @@ fn the_first_of_two_filled_arms_continues_the_column() {
 
 #[test]
 fn the_arm_that_continues_takes_the_axis_over_the_first_declared() {
-    let (_, l) = laid("diagram activity\nstart\nif \"x\" {\n  action \"Ends\"\n  stop\n} else {\n  action \"Goes on\"\n}\naction \"Next\"\nstop\n");
+    let (_, l) =
+        laid("diagram activity\nstart\nif \"x\" {\n  action \"Ends\"\n  stop\n} else {\n  action \"Goes on\"\n}\naction \"Next\"\nstop\n");
     let d = l.nodes.iter().find(|n| n.kind == NodeKind::Decision).unwrap().rect.center().0;
     assert_eq!(node_with(&l, "Goes on").center().0, d);
     assert!(node_with(&l, "Ends").center().0 > d);
@@ -133,7 +149,9 @@ fn a_fork_of_two_stays_symmetric() {
 
 #[test]
 fn an_action_in_a_lane_sits_in_that_column() {
-    let (_, l) = laid("diagram activity\nlane \"A\" {\n  action \"One\"\n}\nlane \"B\" {\n  action \"Two\"\n}\nlane \"A\" {\n  action \"Three\"\n}\n");
+    let (_, l) = laid(
+        "diagram activity\nlane \"A\" {\n  action \"One\"\n}\nlane \"B\" {\n  action \"Two\"\n}\nlane \"A\" {\n  action \"Three\"\n}\n",
+    );
     let two = node_with(&l, "Two");
     assert!(two.x >= l.bands[1].rect.x && two.right() <= l.bands[1].rect.right());
     assert_eq!(node_with(&l, "One").center().0, node_with(&l, "Three").center().0);
@@ -177,13 +195,22 @@ impl Gen {
         match self.next(12) {
             9 => format!("if \"{label}\" {{\n{}stop\n}}\n", self.body(depth - 1, false, false)),
             10 => format!("fork {{\n{}end\n}} and {{\n{}}}\n", self.body(depth - 1, false, false), self.body(depth - 1, false, false)),
-            11 => format!("if \"{label}\" {{\n{}}} else if \"o\" {{\n{}}} else \"z\" {{\n}}\n", self.body(depth - 1, false, false), self.body(depth - 1, false, false)),
+            11 => format!(
+                "if \"{label}\" {{\n{}}} else if \"o\" {{\n{}}} else \"z\" {{\n}}\n",
+                self.body(depth - 1, false, false),
+                self.body(depth - 1, false, false)
+            ),
             0 => format!("if \"{label}\" {{\n{}}}\n", self.body(depth - 1, false, false)),
             1 => format!("if \"{label}\" {{\n{}}} else {{\n{}}}\n", self.body(depth - 1, false, false), self.body(depth - 1, false, false)),
             2 => format!("while \"{label}\" {{\n{}}}\n", self.body(depth - 1, false, false)),
             3 => format!("repeat {{\n{}}} until \"{label}\"\n", self.body(depth - 1, false, false)),
             4 => format!("fork {{\n{}}} and {{\n{}}}\n", self.body(depth - 1, false, false), self.body(depth - 1, false, false)),
-            5 => format!("switch \"s\" {{\ncase \"a\" {{\n{}}}\ncase \"b\" {{\n{}}}\ncase \"c\" {{\n{}}}\n}}\n", self.body(depth - 1, false, false), self.body(depth - 1, false, false), self.body(depth - 1, false, false)),
+            5 => format!(
+                "switch \"s\" {{\ncase \"a\" {{\n{}}}\ncase \"b\" {{\n{}}}\ncase \"c\" {{\n{}}}\n}}\n",
+                self.body(depth - 1, false, false),
+                self.body(depth - 1, false, false),
+                self.body(depth - 1, false, false)
+            ),
             6 => format!("action \"{label}\"\nnote: a note about {label}\n"),
             7 => format!("send \"{label}\"\n"),
             _ => format!("action \"{label}\"\n"),
