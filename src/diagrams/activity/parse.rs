@@ -6,7 +6,7 @@
 //! its statements join the surrounding flow, so a flow is checked as one list.
 
 use super::model::*;
-use crate::diagnostic::{Code, Diagnostic};
+use crate::diagnostic::{Code, Diagnostic, Span};
 use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Lexicon, Res, Stmts, Tok, T};
 
 const LEXICON: Lexicon = Lexicon { arrows: &[], symbols: "{},;" };
@@ -25,7 +25,7 @@ struct Draft {
     kind: DraftKind,
     lane: Option<usize>,
     note: Option<String>,
-    at: (usize, usize),
+    at: Span,
     word: String,
 }
 
@@ -71,6 +71,11 @@ struct Scope {
     top: bool,
 }
 
+/// The error for statements that read well but describe no UML activity.
+fn no_meaning<X>(at: impl Into<Span>, message: impl Into<String>) -> Res<X> {
+    Err(Diagnostic::error(Code::Notation, at, message))
+}
+
 /// A guard may be written with its brackets, which are drawn anyway.
 fn guard_text(text: &str) -> String {
     text.trim().strip_prefix('[').and_then(|t| t.strip_suffix(']')).unwrap_or(text.trim()).trim().to_string()
@@ -114,7 +119,7 @@ fn guarded_header(toks: &[Tok], at: usize, word: &str) -> Res<String> {
 }
 
 fn draft(kind: DraftKind, toks: &[Tok], scope: Scope) -> Draft {
-    Draft { kind, lane: scope.lane, note: None, at: (toks[0].line, toks[0].col), word: keyword(toks).to_string() }
+    Draft { kind, lane: scope.lane, note: None, at: (&toks[0]).into(), word: keyword(toks).to_string() }
 }
 
 /// The next statement if it starts with `word`.
@@ -135,7 +140,7 @@ fn decision<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(C
     let (ctx, body, rest) = block(ctx, rest, Some("if"), nested(scope), Vec::new())?;
     let (ctx, arms, rest) = else_arms(ctx, rest, scope, vec![(Some(guard), body)])?;
     if arms.iter().all(|(_, body)| body.is_empty()) {
-        return err(&toks[0], "every branch of this `if` is empty; add a step to one of them");
+        return no_meaning(&toks[0], "every branch of this `if` is empty; add a step to one of them");
     }
     Ok((ctx, draft(DraftKind::Decision { subject: None, arms }, toks, scope), rest))
 }
@@ -177,7 +182,7 @@ fn switch_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -
     };
     let (ctx, arms, rest) = case_arms(ctx, rest, scope, head, Vec::new())?;
     if arms.iter().all(|(_, body)| body.is_empty()) {
-        return err(head, "every `case` of this `switch` is empty; add a step to one of them");
+        return no_meaning(head, "every `case` of this `switch` is empty; add a step to one of them");
     }
     Ok((ctx, draft(DraftKind::Decision { subject, arms }, toks, scope), rest))
 }
@@ -194,7 +199,7 @@ fn case_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, head: &Tok, arms: Vec<
             case_arms(ctx, after, scope, head, arms.into_iter().chain([(Some(guard), body)]).collect())
         }
         _ if toks[0].t == T::Sym('}') => match arms.len() {
-            0 | 1 => err(head, "a `switch` needs at least two `case` branches; use `if` for one"),
+            0 | 1 => no_meaning(head, "a `switch` needs at least two `case` branches; use `if` for one"),
             _ => Ok((ctx, arms, after)),
         },
         _ => err(&toks[0], format!("expected `case` inside `switch`, found {}", describe(&toks[0]))),
@@ -206,10 +211,10 @@ fn fork_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> 
     let (ctx, first, rest) = block(ctx, rest, Some("fork"), nested(scope), Vec::new())?;
     let (ctx, branches, rest) = and_branches(ctx, rest, scope, vec![(toks[0].clone(), first)])?;
     if branches.len() < 2 {
-        return err(&toks[0], "a `fork` needs at least two branches; add `and { ... }`");
+        return no_meaning(&toks[0], "a `fork` needs at least two branches; add `and { ... }`");
     }
     if let Some((at, _)) = branches.iter().find(|(_, body)| body.is_empty()) {
-        return err(at, "this `fork` branch is empty; each branch needs a step, or remove the branch");
+        return no_meaning(at, "this `fork` branch is empty; each branch needs a step, or remove the branch");
     }
     let bodies = branches.into_iter().map(|(_, body)| body).collect();
     Ok((ctx, draft(DraftKind::Fork(bodies), toks, scope), rest))
@@ -231,10 +236,10 @@ fn and_branches<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, branches: Branches)
 fn check_body(body: &[Draft], toks: &[Tok], word: &str) -> Res<()> {
     let head = &toks[0];
     if body.is_empty() {
-        return err(head, format!("the body of this `{word}` is empty"));
+        return no_meaning(head, format!("the body of this `{word}` is empty"));
     }
     if !flow_falls(body) {
-        return err(head, format!("the body of this `{word}` always ends the flow, so it can never loop; use `if`"));
+        return no_meaning(head, format!("the body of this `{word}` always ends the flow, so it can never loop; use `if`"));
     }
     Ok(())
 }
@@ -288,14 +293,16 @@ fn attach_note(toks: &[Tok], mut items: Vec<Draft>) -> Res<Vec<Draft>> {
     Ok(items)
 }
 
-fn unreachable_error(toks: &[Tok], items: &[Draft]) -> Option<Diagnostic> {
-    let last = items.last().filter(|last| !draft_falls(last))?;
-    let why = match last.kind {
-        DraftKind::Stop | DraftKind::End => format!("the flow already ended with `{}` on line {}", last.word, last.at.0),
-        _ => format!("every branch of the `{}` on line {} ends the flow", last.word, last.at.0),
+/// Nothing can follow a statement that ends the flow.
+fn check_reachable(toks: &[Tok], items: &[Draft]) -> Res<()> {
+    let Some(last) = items.last().filter(|last| !draft_falls(last)) else {
+        return Ok(());
     };
-    let message = format!("this statement can never run: {why}; remove it, or move it before the end");
-    Some(Diagnostic::error(Code::Notation, &toks[0], message))
+    let why = match last.kind {
+        DraftKind::Stop | DraftKind::End => format!("the flow already ended with `{}` on line {}", last.word, last.at.start.line),
+        _ => format!("every branch of the `{}` on line {} ends the flow", last.word, last.at.start.line),
+    };
+    no_meaning(&toks[0], format!("this statement can never run: {why}; remove it, or move it before the end"))
 }
 
 /// A word that is not a statement. Words that look like the header get a precise hint.
@@ -361,13 +368,13 @@ fn check_placement(word: &str, toks: &[Tok], items: &[Draft], scope: Scope) -> R
     let head = &toks[0];
     let first = items.is_empty() && scope.top;
     match word {
-        "start" if !first => err(head, "an initial node has no incoming flow, so `start` must be the first statement"),
-        "object" if matches!(items.last(), Some(Draft { kind: DraftKind::Start, .. })) => err(
+        "start" if !first => no_meaning(head, "an initial node has no incoming flow, so `start` must be the first statement"),
+        "object" if matches!(items.last(), Some(Draft { kind: DraftKind::Start, .. })) => no_meaning(
             head,
             "an initial node can only begin a control flow, so `object` cannot follow `start`; put an action or `accept` between them",
         ),
         "if" | "switch" | "fork" | "while" | "repeat" if first => {
-            err(head, format!("this `{word}` needs an incoming flow, so it cannot begin the activity; put `start` before it"))
+            no_meaning(head, format!("this `{word}` needs an incoming flow, so it cannot begin the activity; put `start` before it"))
         }
         _ => Ok(()),
     }
@@ -393,9 +400,7 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope, items: V
     if let Some(problem) = orphan_error(&word) {
         return err(&toks[0], problem);
     }
-    if let Some(error) = unreachable_error(toks, &items) {
-        return Err(error);
-    }
+    check_reachable(toks, &items)?;
     check_placement(&word, toks, &items, scope)?;
     if let Some(kind) = leaf(&word, toks)? {
         let items = items.into_iter().chain([draft(kind, toks, scope)]).collect();
@@ -511,7 +516,7 @@ fn check_open_end(flow: &[Draft]) -> Res<()> {
         _ => false,
     };
     if dangling {
-        return err(
+        return no_meaning(
             last.at,
             format!("the flow continues after this `{}` but nothing follows; add a step, or end it with `stop` or `end`", last.word),
         );

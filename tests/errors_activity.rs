@@ -4,6 +4,8 @@
 //! Keeps the exact text of every activity error that `errors.rs` does not
 //! already cover.
 
+use drumlin::{Code, Document, Position};
+
 /// Statements after `diagram activity`, so the first one is on line 2.
 const CASES: &[(&str, &str)] = &[
     // Names.
@@ -136,4 +138,33 @@ fn error_messages_keep_their_exact_text() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Text that breaks the grammar is told apart from statements that read well
+/// but describe no UML activity. Both point at the word at fault.
+#[test]
+fn an_error_says_whether_the_text_or_the_flow_is_wrong() {
+    let at = |line: usize, column: usize| Some(Position { line, column });
+    let cases = [
+        ("start\naction Store order", Code::Syntax, at(3, 14), at(3, 19)),
+        ("start\nacton A", Code::Syntax, at(3, 1), at(3, 6)),
+        ("start\nuntil x", Code::Syntax, at(3, 1), at(3, 6)),
+        ("lane A {\n}\naction B", Code::Syntax, at(4, 1), at(4, 7)),
+        ("start\nif x {\nstop", Code::Syntax, at(4, 1), None),
+        ("start\nstyle sketch", Code::UnknownOption, at(3, 7), at(3, 13)),
+        ("start\ndiagram state", Code::UnknownKind, at(3, 1), at(3, 8)),
+        ("action A\nstart", Code::Notation, at(3, 1), at(3, 6)),
+        ("start\nobject A", Code::Notation, at(3, 1), at(3, 7)),
+        ("fork {", Code::Notation, at(2, 1), at(2, 5)),
+        ("start\nstop\naction A", Code::Notation, at(4, 1), at(4, 7)),
+        ("start\nif x {\n}", Code::Notation, at(3, 1), at(3, 3)),
+        ("start\nswitch {\n}", Code::Notation, at(3, 1), at(3, 7)),
+        ("start\nfork {\naction A\n} and {\n}", Code::Notation, at(5, 3), at(5, 6)),
+        ("start\nwhile x {\nstop\n}", Code::Notation, at(3, 1), at(3, 6)),
+        ("start\nwhile x {\naction A\n}", Code::Notation, at(3, 1), at(3, 6)),
+    ];
+    for (statements, code, start, end) in cases {
+        let error = Document::parse(&format!("diagram activity\n{statements}")).unwrap_err();
+        assert_eq!((error.code, error.start, error.end), (code, start, end), "{statements}\n{error}");
+    }
 }
