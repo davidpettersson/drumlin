@@ -296,10 +296,11 @@ fn place_and_text(ctx: &Ctx, toks: &[Tok]) -> Res<(NotePlace, String)> {
 }
 
 fn participant_list(ctx: &Ctx, list: &[Tok], head: &Tok) -> Res<Vec<usize>> {
-    if list.is_empty() {
+    let mut names = list.iter().filter(|tok| tok.t != T::Sym(',')).peekable();
+    if names.peek().is_none() {
         return err(head, "expected at least one participant after `over`");
     }
-    list.iter().filter(|tok| tok.t != T::Sym(',')).map(|tok| alive(ctx, tok)).collect()
+    names.map(|tok| alive(ctx, tok)).collect()
 }
 
 fn reference(ctx: &Ctx, toks: &[Tok]) -> Res<(Vec<usize>, String)> {
@@ -417,13 +418,13 @@ fn message_name(toks: &[Tok]) -> String {
 /// `create <name> [as alias] [<<stereotype>>] [: label] [{`, sent by the running block.
 fn create<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmts<'a>)> {
     let head = &toks[0];
-    if toks.len() < 2 {
+    let (front, label, opens) = trailer(toks)?;
+    if front.len() < 2 {
         return err(head, "expected a name after `create`");
     }
     let Some(sender) = ctx.calls.last().map(|call| call.callee) else {
         return err(head, "`create` outside a block has no sender; write `<sender> -> new <name>`");
     };
-    let (front, label, opens) = trailer(toks)?;
     let (ctx, created) = new_participant(ctx, &front[1..], Figure::Box)?;
     let parsed = Message { from: sender, to: End::Life(created), sort: Sort::Create, label };
     if !opens {

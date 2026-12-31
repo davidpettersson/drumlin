@@ -6,7 +6,7 @@
 
 /// Statements at fault, each after a header and the participants `A` and `B`,
 /// so the first of them is on line 4.
-const CASES: [(&str, &str); 77] = [
+const CASES: [(&str, &str); 82] = [
     // A message.
     ("A -> B now", "4:8: error: unexpected `now`"),
     ("[-> A now", "4:7: error: unexpected `now`"),
@@ -30,6 +30,8 @@ const CASES: [(&str, &str); 77] = [
     ("A -> B {\n  create , : x", "5:10: error: expected a name, found `,`"),
     ("A -> B {\n  create C D", "5:12: error: unexpected `D`"),
     ("A -> B {\n  create A", "5:10: error: `A` is already declared"),
+    ("A -> B {\n  create {", "5:3: error: expected a name after `create`"),
+    ("A -> B {\n  create : make", "5:3: error: expected a name after `create`"),
     // A declaration.
     ("participant", "4:1: error: expected a name after the keyword"),
     ("actor", "4:1: error: expected a name after the keyword"),
@@ -52,6 +54,8 @@ const CASES: [(&str, &str); 77] = [
     ("note", "4:1: error: expected `note over <participant>: <text>`, or `left of` or `right of`"),
     ("note over A", "4:1: error: expected `note over <participant>: <text>`, or `left of` or `right of`"),
     ("note over : x", "4:1: error: expected at least one participant after `over`"),
+    ("note over , : x", "4:1: error: expected at least one participant after `over`"),
+    ("note over ,, : x", "4:1: error: expected at least one participant after `over`"),
     ("note over A : x {", "4:1: error: expected `note over <participant>: <text>`, or `left of` or `right of`"),
     ("note left A : x", "4:1: error: expected `note over <participant>: <text>`, or `left of` or `right of`"),
     ("note left of A B : x", "4:1: error: expected `note over <participant>: <text>`, or `left of` or `right of`"),
@@ -63,6 +67,7 @@ const CASES: [(&str, &str); 77] = [
     ("ref", "4:1: error: expected `ref over <participant>[, <participant>]: <name>`"),
     ("ref over A", "4:1: error: expected `ref over <participant>[, <participant>]: <name>`"),
     ("ref over : x", "4:1: error: expected at least one participant after `over`"),
+    ("ref over , : x", "4:1: error: expected at least one participant after `over`"),
     ("ref A : x", "4:1: error: expected `ref over <participant>[, <participant>]: <name>`"),
     ("ref over A, Q : x", "4:13: error: unknown participant `Q`; did you mean `A`?; declare it with `participant` before its first use"),
     // A fragment.
@@ -111,4 +116,83 @@ fn a_sequence_diagram_needs_a_participant() {
     for source in ["diagram sequence", "diagram sequence \"T\"\n# nothing yet"] {
         assert_eq!(drumlin::check(source).unwrap_err(), expected, "{source}");
     }
+}
+
+/// A linear congruential generator, so every run damages the sources alike.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as usize % sides
+    }
+}
+
+/// Every statement form, one word lost, doubled, swapped or replaced at a time:
+/// whatever is wrong, the answer is a drawing or an error, never a crash.
+#[test]
+fn damaged_sources_do_not_crash() {
+    const SOURCE: &str = "diagram sequence \"T\"
+style plain
+actor \"U s\" as u <<x>>
+participant A
+participant B
+u -> A : go {
+  create C : make {
+    return done
+  }
+  A ->> B : tell
+  A -> new D as d <<y>> : make
+  destroy d
+  return
+}
+[-> A : in {
+  return out
+}
+B ->] : lost
+alt \"x\" {
+  A -> A : self
+  destroy B
+} else {
+  par {
+    A --> u : back
+  } and \"y\" {
+    note over A , B : text
+  }
+}
+loop \"(1,2)\" {
+  ref over u , A : other
+}
+note left of A : l
+note right of u : r";
+    const SPARE: [&str; 20] = [
+        "{", "}", ",", ";", ":", "->", "-->", "->>", "[", "]", "\"", "<<", ">>", "new", "over", "create", "return", "else", "destroy", "A",
+    ];
+    let lines: Vec<&str> = SOURCE.lines().collect();
+    let mut dice = Dice(1);
+    let mut drawn = 0;
+    for _ in 0..4000 {
+        let mut damaged: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        for _ in 0..=dice.roll(3) {
+            let at = dice.roll(damaged.len());
+            if dice.roll(5) == 0 {
+                damaged.remove(at);
+                continue;
+            }
+            let mut words: Vec<String> = damaged[at].split_whitespace().map(str::to_string).collect();
+            let word = dice.roll(words.len().max(1));
+            let spare = SPARE[dice.roll(SPARE.len())].to_string();
+            match dice.roll(4) {
+                0 if word < words.len() => drop(words.remove(word)),
+                1 if word < words.len() => words.insert(word, words[word].clone()),
+                2 if word < words.len() => words[word] = spare,
+                _ => words.insert(word.min(words.len()), spare),
+            }
+            damaged[at] = words.join(" ");
+        }
+        let source = damaged.join("\n");
+        let result = std::panic::catch_unwind(|| drumlin::render(&source));
+        drawn += usize::from(result.unwrap_or_else(|_| panic!("crashed on:\n{source}")).is_ok());
+    }
+    assert!(drawn > 100, "only {drawn} of the damaged sources were still diagrams");
 }
