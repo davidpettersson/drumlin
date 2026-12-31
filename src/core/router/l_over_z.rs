@@ -6,11 +6,12 @@
 //! better (Drawing principles, Lines: an L over a Z).
 
 use super::grid::{blocked, simplify};
-use super::nudge::{is_orthogonal, standing};
+use super::lines::{Clashes, Lines};
+use super::nudge::{is_orthogonal, Intrusions};
 use super::{manhattan, Body, Connection, Problem, Terminal, SLIDE_GAP, STEM};
 use crate::core::ends;
 use crate::core::geometry::{Point, Rect, Side, GRID};
-use crate::core::metrics;
+use crate::core::metrics::{self, Traced};
 
 /// The shortest run into a side, so the arrowhead shows.
 const ARRIVAL: f64 = 16.0;
@@ -65,55 +66,61 @@ fn holds(rect: &Rect, p: Point) -> bool {
     rect.x <= p.0 && p.0 <= rect.right() && rect.y <= p.1 && p.1 <= rect.bottom()
 }
 
-/// Segments of `path` through obstacles of `connection`, and segments along
-/// its strips. The obstacle around each end, which every line starts in, does
-/// not count: for an end on a body, the one that also holds the body's centre.
-fn intrusions_of(connection: &Connection, path: &[Point], bodies: [Option<&Body>; 2]) -> (usize, usize) {
-    let ends = [path[0], path[path.len() - 1]];
-    let own = |o: &Rect| ends.iter().zip(bodies).any(|(&p, body)| holds(o, p) && body.is_none_or(|b| holds(o, b.rect.center())));
-    let walls: Vec<Rect> = connection.obstacles.iter().filter(|o| !own(o)).copied().collect();
-    let pieces = path.windows(2);
-    let hits = pieces.clone().filter(|w| blocked(&walls, w[0], w[1])).count();
-    let strips = pieces
-        .filter(|w| blocked(if w[0].1 == w[1].1 { &connection.strips.horizontal } else { &connection.strips.vertical }, w[0], w[1]))
-        .count();
-    (hits, strips)
+/// What `path` meets as the line of `connection`. The obstacle around each end, which every
+/// line starts in, does not count: for an end on a body, the one that also holds
+/// the body's centre.
+fn intrusions_of(connection: &Connection, path: &[Point]) -> Intrusions {
+    let ends = [(path[0], &connection.from), (path[path.len() - 1], &connection.to)];
+    let own = |o: &Rect| ends.iter().any(|&(p, t)| holds(o, p) && t.body.as_ref().is_none_or(|b| holds(o, b.rect.center())));
+    Intrusions::of(connection, path, own)
 }
 
-/// How many strips `path` crosses: (horizontal runs across strips beside
-/// left and right boundaries, vertical runs across strips beside top and
-/// bottom boundaries). A line that left a container through its side should
-/// not come to leave it through its top instead.
-fn crossings_of(connection: &Connection, path: &[Point]) -> (usize, usize) {
+/// How many strips a path crosses.
+struct Crossed {
+    /// Strips beside left and right boundaries, by its horizontal runs.
+    sides: usize,
+    /// Strips beside top and bottom boundaries, by its vertical runs.
+    ends: usize,
+}
+
+/// How many strips `path` crosses. A line that left a container through its
+/// side should not come to leave it through its top instead.
+fn crossed_by(connection: &Connection, path: &[Point]) -> Crossed {
     let across = |horizontal: bool, strips: &[Rect]| {
         path.windows(2)
             .filter(|w| (w[0].1 == w[1].1) == horizontal)
             .map(|w| strips.iter().filter(|s| blocked(std::slice::from_ref(s), w[0], w[1])).count())
             .sum()
     };
-    (across(true, &connection.strips.vertical), across(false, &connection.strips.horizontal))
+    Crossed { sides: across(true, &connection.strips.vertical), ends: across(false, &connection.strips.horizontal) }
+}
+
+/// How far the ends of every line but `i` lie from `p` along the side of `body`
+/// that holds it, for the ends on that side.
+fn beside<'a>(paths: &'a [Vec<Point>], i: usize, body: &Body, p: Point) -> impl Iterator<Item = f64> + 'a {
+    let r = body.rect;
+    let on_left_right = p.0 == r.x || p.0 == r.right();
+    let same_side = move |q: Point| {
+        if on_left_right {
+            q.0 == p.0 && q.1 >= r.y && q.1 <= r.bottom()
+        } else {
+            q.1 == p.1 && q.0 >= r.x && q.0 <= r.right()
+        }
+    };
+    let gap = move |q: Point| if on_left_right { (q.1 - p.1).abs() } else { (q.0 - p.0).abs() };
+    let others = paths.iter().enumerate().filter(move |&(j, l)| j != i && l.len() >= 2);
+    others.flat_map(|(_, l)| [l[0], l[l.len() - 1]]).filter(move |&q| same_side(q)).map(gap)
 }
 
 /// Whether an end at `p` on a side of `body` keeps `SLIDE_GAP` from every
 /// other line's end on that side.
 fn spaced(paths: &[Vec<Point>], i: usize, body: &Body, p: Point) -> bool {
-    let r = body.rect;
-    let on_left_right = p.0 == r.x || p.0 == r.right();
-    let same_side =
-        |q: Point| if on_left_right { q.0 == p.0 && q.1 >= r.y && q.1 <= r.bottom() } else { q.1 == p.1 && q.0 >= r.x && q.0 <= r.right() };
-    let gap = |q: Point| if on_left_right { (q.1 - p.1).abs() } else { (q.0 - p.0).abs() };
-    let ends = paths.iter().enumerate().filter(|&(j, l)| j != i && l.len() >= 2).flat_map(|(_, l)| [l[0], l[l.len() - 1]]);
-    ends.filter(|&q| same_side(q)).all(|q| gap(q) >= SLIDE_GAP)
+    beside(paths, i, body, p).all(|gap| gap >= SLIDE_GAP)
 }
 
 /// Whether no other line ends on the side of `body` that holds `p`.
 fn alone(paths: &[Vec<Point>], i: usize, body: &Body, p: Point) -> bool {
-    let r = body.rect;
-    let on_left_right = p.0 == r.x || p.0 == r.right();
-    let same_side =
-        |q: Point| if on_left_right { q.0 == p.0 && q.1 >= r.y && q.1 <= r.bottom() } else { q.1 == p.1 && q.0 >= r.x && q.0 <= r.right() };
-    let ends = paths.iter().enumerate().filter(|&(j, l)| j != i && l.len() >= 2).flat_map(|(_, l)| [l[0], l[l.len() - 1]]);
-    !ends.into_iter().any(same_side)
+    beside(paths, i, body, p).next().is_none()
 }
 
 /// Whether `p`, on a side of `body`, lies at the middle of that side.
@@ -134,8 +141,16 @@ fn centred(body: &Body, p: Point) -> bool {
 /// overlaps, crossings or close runs, one bend fewer, and no two lines come to
 /// leave one point together.
 pub(super) fn prefer_l(problem: &Problem, paths: Vec<Vec<Point>>, fixed: &[bool]) -> Vec<Vec<Point>> {
-    // Each change takes a bend or two off one line, so a few passes settle it.
-    (0..paths.len()).fold(paths, |paths, i| (0..4).fold(paths, |paths, _| prefer_l_once(problem, paths, fixed, i)))
+    let mut lines = Lines::new(paths);
+    for i in 0..fixed.len() {
+        // Each change takes a bend or two off the line, so a few passes settle it.
+        for _ in 0..4 {
+            if !prefer_l_once(problem, &mut lines, fixed, i) {
+                break;
+            }
+        }
+    }
+    lines.into_paths()
 }
 
 /// The side whose outward direction runs from `a` to `b`.
@@ -173,85 +188,103 @@ fn tail_shapes(path: &[Point], from: &Terminal, body: &Body, arrive: f64) -> Vec
     l_shapes(tail, &start, body, arrive).into_iter().map(|shape| simplify(head.iter().copied().chain(shape).collect())).collect()
 }
 
-/// One L over Z step for line `i`, at either end, or the paths unchanged.
-fn prefer_l_once(problem: &Problem, paths: Vec<Vec<Point>>, fixed: &[bool], i: usize) -> Vec<Vec<Point>> {
-    {
-        let path = &paths[i];
-        let connection = &problem.connections[i];
-        let (from, to) = (&connection.from, &connection.to);
-        if fixed[i] || path.len() < 4 || (from.body.is_none() && to.body.is_none()) {
-            return paths;
-        }
-        let before = intrusions_of(connection, path, [from.body.as_ref(), to.body.as_ref()]);
-        let crossed = crossings_of(connection, path);
-        let current = standing(&paths, i, path);
-        let merged = metrics::merged_ends(&paths);
-        // Move the end at `to`, or reverse the line and move the end at `from`.
-        let reversed: Vec<Point> = path.iter().rev().copied().collect();
-        let moved_to = to.body.map(|b| (tail_shapes(path, from, &b, to.reach().max(ARRIVAL)), b, [from.body, Some(b)], false));
-        let moved_from = from.body.map(|b| {
-            (
-                tail_shapes(&reversed, to, &b, from.reach().max(ARRIVAL)).into_iter().map(|l| l.into_iter().rev().collect()).collect(),
-                b,
-                [Some(b), to.body],
-                true,
-            )
-        });
-        let options = moved_to.into_iter().chain(moved_from).flat_map(
-            |(shapes, body, bodies, at_start): (Vec<Vec<Point>>, Body, [Option<Body>; 2], bool)| {
-                shapes.into_iter().filter_map(move |shape| {
-                    let moved_end = if at_start { shape[0] } else { shape[shape.len() - 1] };
-                    let (hits, strips) = intrusions_of(connection, &shape, [bodies[0].as_ref(), bodies[1].as_ref()]);
-                    let middle = body.rect.center();
-                    let off_centre = (moved_end.0 - middle.0).abs() + (moved_end.1 - middle.1).abs();
-                    let across = crossings_of(connection, &shape);
-                    (hits <= before.0 && strips <= before.1 && (!at_start || (across.0 <= crossed.0 && across.1 <= crossed.1)))
-                        .then_some((shape, body, moved_end, off_centre))
-                })
-            },
-        );
-        let accepted = options.filter_map(|(shape, body, moved_end, off_centre)| {
-            if !spaced(&paths, i, &body, moved_end) || (alone(&paths, i, &body, moved_end) && !centred(&body, moved_end)) {
-                return None;
-            }
-            let standing_now = standing(&paths, i, &shape);
-            let mut next = paths.clone();
-            next[i] = shape;
-            let better =
-                standing_now.0 <= current.0 && standing_now.1 <= current.1 && standing_now.2 <= current.2 && standing_now.3 < current.3;
-            if !(better && metrics::merged_ends(&next) <= merged) {
-                return None;
-            }
-            // The end left behind returns to its middle, or the L is not worth it.
-            let next = if problem.centred { recentre(problem, next, fixed, path) } else { next };
-            (!problem.centred || !stranded(problem, &next, path)).then_some((standing_now, off_centre, next))
-        });
-        let best = accepted.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        best.map_or(paths.clone(), |(_, _, next)| next)
+/// How many lines leave a point together with `path` as line `i`.
+fn merged(paths: &[Vec<Point>], i: usize, path: &[Point]) -> usize {
+    metrics::merged_with(path, &paths[..i]) + metrics::merged_with(path, &paths[i + 1..])
+}
+
+/// A path for one L over Z step, and how the line would stand with it.
+struct Shape {
+    path: Vec<Point>,
+    standing: Clashes,
+    /// How far its moved end lies from the middle of the box there.
+    off_centre: f64,
+}
+
+/// One L over Z step for line `i`, at either end. Returns whether it changed.
+fn prefer_l_once(problem: &Problem, lines: &mut Lines, fixed: &[bool], i: usize) -> bool {
+    let path = lines.paths()[i].clone();
+    let connection = &problem.connections[i];
+    let (from, to) = (&connection.from, &connection.to);
+    if fixed[i] || path.len() < 4 || (from.body.is_none() && to.body.is_none()) {
+        return false;
     }
+    // Move the end at `to`, or reverse the line and move the end at `from`.
+    let mut shapes = Vec::new();
+    if let Some(body) = &to.body {
+        let options = tail_shapes(&path, from, body, to.reach().max(ARRIVAL));
+        shapes.extend(better_shapes(connection, lines, i, body, false, options));
+    }
+    if let Some(body) = &from.body {
+        let reversed: Vec<Point> = path.iter().rev().copied().collect();
+        let options = tail_shapes(&reversed, to, body, from.reach().max(ARRIVAL)).into_iter().map(|l| l.into_iter().rev().collect());
+        shapes.extend(better_shapes(connection, lines, i, body, true, options.collect()));
+    }
+    shapes.sort_by(|a, b| a.standing.cmp(&b.standing).then(a.off_centre.total_cmp(&b.off_centre)));
+    for shape in shapes {
+        lines.set(i, shape.path);
+        if !problem.centred {
+            return true;
+        }
+        // The end left behind returns to its middle, or the L is not worth it.
+        let recentred = recentre(problem, lines, fixed, &path);
+        if !stranded(problem, lines.paths(), &path) {
+            return true;
+        }
+        recentred.into_iter().rev().for_each(|(j, path)| lines.set(j, path));
+        lines.set(i, path.clone());
+    }
+    false
+}
+
+/// Those of `options` for line `i`, with its end at `from` moved if `at_start`
+/// and at `to` if not, that stand better than the line does and are as clear.
+/// `body` is the box at the moved end.
+fn better_shapes(connection: &Connection, lines: &Lines, i: usize, body: &Body, at_start: bool, options: Vec<Vec<Point>>) -> Vec<Shape> {
+    let paths = lines.paths();
+    let path = &paths[i];
+    let before = intrusions_of(connection, path);
+    let crossed = crossed_by(connection, path);
+    let current = lines.standing(i);
+    let merged_now = merged(paths, i, path);
+    let middle = body.rect.center();
+    let shape = |path: Vec<Point>| {
+        let end = if at_start { path[0] } else { path[path.len() - 1] };
+        if !spaced(paths, i, body, end) || (alone(paths, i, body, end) && !centred(body, end)) {
+            return None;
+        }
+        let holds = |s: &Clashes| s.no_worse(&current) && s.bends < current.bends;
+        let standing = lines.standing_while(i, &path, &Traced::new(&path), holds)?;
+        let now = crossed_by(connection, &path);
+        let same_way_out = !at_start || (now.sides <= crossed.sides && now.ends <= crossed.ends);
+        let clear = intrusions_of(connection, &path).no_more(&before) && same_way_out;
+        let off_centre = (end.0 - middle.0).abs() + (end.1 - middle.1).abs();
+        (clear && merged(paths, i, &path) <= merged_now).then_some(Shape { path, standing, off_centre })
+    };
+    options.into_iter().filter_map(shape).collect()
 }
 
 /// After a line's end moved off a side, the one end left on that side moves to
 /// its middle when its box is known, its line stays as clear and stands no
 /// worse (Drawing principles, Lines: meet the middle). `old` is the moved
-/// line as it was.
-fn recentre(problem: &Problem, paths: Vec<Vec<Point>>, fixed: &[bool], old: &[Point]) -> Vec<Vec<Point>> {
+/// line as it was. Returns the lines it changed as they were before, in the
+/// order it changed them.
+fn recentre(problem: &Problem, lines: &mut Lines, fixed: &[bool], old: &[Point]) -> Vec<(usize, Vec<Point>)> {
     let left = [old[0], old[old.len() - 1]];
-    (0..paths.len()).fold(paths, |paths, j| {
-        let connection = &problem.connections[j];
+    let mut changed = Vec::new();
+    for (j, connection) in problem.connections.iter().enumerate() {
+        let paths = lines.paths();
         let path = &paths[j];
         if fixed[j] || path.len() < 3 {
-            return paths;
+            continue;
         }
         let ends = [(0, &connection.from), (path.len() - 1, &connection.to)];
         let found = ends.into_iter().find_map(|(k, t)| {
             let body = t.body?;
             let p = path[k];
-            let shares =
-                left.iter().any(|&q| q != p && side_of(&body.rect, q).is_some() && side_of(&body.rect, q) == side_of(&body.rect, p));
-            (shares && alone(&paths, j, &body, p) && !centred(&body, p)).then_some((k, body, p))
+            (leaves(&left, &body, p) && alone(paths, j, &body, p) && !centred(&body, p)).then_some((k, body, p))
         });
-        let Some((k, body, p)) = found else { return paths };
+        let Some((k, body, p)) = found else { continue };
         let (cx, cy) = body.rect.center();
         let vertical_side = p.0 == body.rect.x || p.0 == body.rect.right();
         let near = if k == 0 { 1 } else { path.len() - 2 };
@@ -265,28 +298,28 @@ fn recentre(problem: &Problem, paths: Vec<Vec<Point>>, fixed: &[bool], old: &[Po
         }
         let next_path = simplify(next_path);
         let orthogonal = is_orthogonal(&next_path) && next_path.len() >= 2;
-        let before = intrusions_of(connection, path, [connection.from.body.as_ref(), connection.to.body.as_ref()]);
-        let after = intrusions_of(connection, &next_path, [connection.from.body.as_ref(), connection.to.body.as_ref()]);
         let run = |l: &[Point], at_start: bool| if at_start { manhattan(l[0], l[1]) } else { manhattan(l[l.len() - 2], l[l.len() - 1]) };
         let (own, other) = if k == 0 { (&connection.from, &connection.to) } else { (&connection.to, &connection.from) };
         let keeps_stem = next_path.len() >= 2 && run(&next_path, k == 0) >= own.reach() && run(&next_path, k != 0) >= other.reach();
         if !orthogonal
             || !keeps_stem
-            || after.0 > before.0
-            || after.1 > before.1
-            || !spaced(&paths, j, &body, next_path[if k == 0 { 0 } else { next_path.len() - 1 }])
+            || !intrusions_of(connection, &next_path).no_more(&intrusions_of(connection, path))
+            || !spaced(paths, j, &body, next_path[if k == 0 { 0 } else { next_path.len() - 1 }])
         {
-            return paths;
+            continue;
         }
-        let (was, now) = (standing(&paths, j, path), standing(&paths, j, &next_path));
-        if now.0 <= was.0 && now.1 <= was.1 && now.2 <= was.2 && now.3 <= was.3 {
-            let mut next = paths;
-            next[j] = next_path;
-            next
-        } else {
-            paths
+        if lines.standing_as(j, &next_path, &Traced::new(&next_path)).no_worse(&lines.standing(j)) {
+            changed.push((j, path.clone()));
+            lines.set(j, next_path);
         }
-    })
+    }
+    changed
+}
+
+/// Whether one of the points in `left` is on the side of `body` that holds
+/// `p`, at another place.
+fn leaves(left: &[Point], body: &Body, p: Point) -> bool {
+    left.iter().any(|&q| q != p && side_of(&body.rect, q).is_some() && side_of(&body.rect, q) == side_of(&body.rect, p))
 }
 
 /// Whether an end that shared a side with an end of `old`, now moved away, is
@@ -298,12 +331,7 @@ fn stranded(problem: &Problem, paths: &[Vec<Point>], old: &[Point]) -> bool {
         let connection = &problem.connections[j];
         path.len() >= 2
             && [(path[0], &connection.from), (path[path.len() - 1], &connection.to)].into_iter().any(|(p, t)| {
-                t.body.is_some_and(|body| {
-                    let shared = left
-                        .iter()
-                        .any(|&q| q != p && side_of(&body.rect, q).is_some() && side_of(&body.rect, q) == side_of(&body.rect, p));
-                    shared && !left.contains(&p) && alone(paths, j, &body, p) && !centred(&body, p)
-                })
+                t.body.is_some_and(|body| leaves(&left, &body, p) && !left.contains(&p) && alone(paths, j, &body, p) && !centred(&body, p))
             })
     })
 }

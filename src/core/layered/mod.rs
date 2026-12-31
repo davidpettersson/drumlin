@@ -17,13 +17,12 @@
 //! The stages live in submodules: `rank` (lifting, ranking and dummies),
 //! `simplex` (network simplex ranking), `order` (crossing reduction), `across`
 //! (cross-axis placement and columns), `notes`, and `along` (main-axis
-//! placement and composition). This module
-//! holds the graph and result types, the data the stages share, and `arrange`,
-//! which runs them for one container.
+//! placement and composition). This module holds the graph and result types,
+//! the data the stages share, and `arrange`, which runs them for one container.
 //!
 //! `Graph::strategy` picks the method of a stage where more than one exists
-//! (today only ranking has a choice: longest path or network simplex). It knows no engine names: callers map
-//! their own names to a `Strategy`.
+//! (today only ranking has a choice: longest path or network simplex). It knows
+//! no engine names: callers map their own names to a `Strategy`.
 
 mod across;
 mod agree;
@@ -41,7 +40,8 @@ pub use agree::Agreement;
 use across::{align_pendants, columns, hold_columns, place_across, straighten_chains};
 use along::{compose, label_spots, place_along, place_along_labelled};
 use notes::{place_notes, with_notes, without_notes};
-use order::{order_label_sides, reduce_crossings};
+use order::order_label_sides;
+pub use order::Orders;
 use rank::{insert_dummies, lift, ranks};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -247,13 +247,14 @@ pub struct Layout {
     pub labels: Vec<Option<LabelSpot>>,
 }
 
-/// Lays out the graph with its root at the origin.
-pub fn layout(graph: &Graph) -> Layout {
+/// Lays out the graph with its root at the origin. `orders` holds what earlier
+/// layouts of the same diagram found out about the order within ranks.
+pub fn layout(graph: &Graph, orders: &mut Orders) -> Layout {
     let mut agreement = Agreement::new(graph.nodes.iter().map(|node| node.parent).collect());
     let constraints = graph.constraints.iter().copied().filter(|&c| agreement.takes(c)).collect();
     let graph = &Graph { constraints, ..graph.clone() };
     let children = child_lists(graph);
-    let tree = arrange(graph, &children, 0);
+    let tree = arrange(graph, &children, 0, orders);
     let mut placed = flatten(&tree, (0.0, 0.0));
     placed.sort_by_key(|&(node, _)| node);
     let spots = flatten_labels(&tree, (0.0, 0.0));
@@ -302,11 +303,11 @@ fn along_flow(direction: Direction, size: Size) -> (f64, f64) {
     to_flow(direction, (size.w, size.h))
 }
 
-fn arrange(graph: &Graph, children: &[Vec<usize>], node: usize) -> Arranged {
+fn arrange(graph: &Graph, children: &[Vec<usize>], node: usize, orders: &mut Orders) -> Arranged {
     if children[node].is_empty() {
         return Arranged { node, size: graph.nodes[node].size, at: (0.0, 0.0), children: Vec::new(), labels: Vec::new() };
     }
-    let arranged: Vec<Arranged> = children[node].iter().map(|&child| arrange(graph, children, child)).collect();
+    let arranged: Vec<Arranged> = children[node].iter().map(|&child| arrange(graph, children, child, orders)).collect();
     let local = lift(graph, node, &children[node], &arranged);
     // Labelled containers get a rank between every two ranks of items, for the labels.
     let stretch = if local.edges.iter().any(|edge| edge.label.is_some()) { 2 } else { 1 };
@@ -314,8 +315,7 @@ fn arrange(graph: &Graph, children: &[Vec<usize>], node: usize) -> Arranged {
     let item_rank: Vec<usize> =
         (0..local.count).map(|x| local.notes.iter().find(|&&(n, _)| n == x).map_or(ranked[x], |&(_, anchor)| ranked[anchor])).collect();
     let layers = without_notes(insert_dummies(&local, &item_rank), &local);
-    let order = reduce_crossings(&layers, &local);
-    let order = order_label_sides(order, &layers);
+    let order = order_label_sides(orders.of(&layers, &local), &layers);
     let partners = columns(&local, &layers, &item_rank, stretch, &order);
     let placed = place_across(&local, &layers, &order, &partners);
     let placed = hold_columns(&local, &layers, &order, &partners, placed);
@@ -367,9 +367,14 @@ struct Layers {
     total: usize,
     gap_need: Vec<f64>,
     labels: Vec<LabelDummy>,
-    /// Each long edge as its lower-ranked end, its dummies in rank order, and
-    /// its higher-ranked end.
-    chains: Vec<(usize, Vec<usize>, usize)>,
+    chains: Vec<Chain>,
+}
+
+/// A long edge: its ends by rank, and the dummies between them in rank order.
+struct Chain {
+    lo: usize,
+    dummies: Vec<usize>,
+    hi: usize,
 }
 
 /// The dummy that holds a label's place in its rank. Its cross position is the

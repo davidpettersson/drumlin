@@ -86,7 +86,9 @@ Weighted median sweeps reorder each rank, alternating down and up, and a transpo
 neighbours while that removes crossings. The sweeps run twice, from the input order and from a
 depth-first order, so a tree starts without crossings, and the best ordering seen wins. Hints and
 notes are applied inside every sweep, so the ordering is scored as it will be drawn. The hints are
-walked again until all of them hold (`hold_across`), so their order in the source does not matter. See
+walked again until all of them hold (`hold_across`), so their order in the source does not matter. The
+order does not depend on sizes or columns, so the layouts a kind compares share it (`Orders`) and the
+sweeps run once for each container. See
 [Order ranks to avoid crossings](../principles/flow.md#order-ranks-to-avoid-crossings).
 
 ### Placement
@@ -273,11 +275,19 @@ A choice or junction sends the branch whose target lies straight ahead out of it
 [Draw lines orthogonally](../principles/lines.md#draw-lines-orthogonally) and
 [Avoid crossings](../principles/lines.md#avoid-crossings).
 
+Nearly all the time a drawing takes goes into routing, because layouts are compared by routing them: a
+dense diagram is routed a hundred times. The router therefore remembers its last 32 problems, and the last
+8 searches of each line (`router/memory.rs`). A search is taken from memory only when the part of the grid
+it looked at has the same coordinates, walls and other lines as before, so the result is the one a new
+search would find. The test `path_searches_stay_within_budget` bounds how many searches three golden
+drawings take.
+
 ### Nudging
 
 Each segment then moves along its own axis to where its line overlaps, crosses, crowds and bends
 least, in that order, and never through a box, a reserved label or a container boundary. Two lines
-tangled in one channel move together. Jogs fold away where a straighter path is clear, and an end
+tangled in one channel move together. In later rounds a line is tried again only if it or a line near it
+has moved (`Lines::still_settled`). Jogs fold away where a straighter path is clear, and an end
 may slide along its side, between its neighbours, to straighten its line. Finally, the middle runs
 of Z-shaped lines that share a channel spread evenly across it, and a lone one sits in the middle
 of its gap. Last, where two lines that share an end part a few pixels apart, the line that runs on
@@ -476,12 +486,12 @@ styles existed byte for byte; the golden test keeps a few such files under `test
 `pens` stylesheet is scoped under `.drumlin.pens`, more specific than `plain`'s `.drumlin`, and sets every
 property `plain` sets, so drawings in both styles can share one page.
 
-`lettering` is the one style that reaches layout. Each kind's `render` wraps layout and rendering in
-`core::text::with_face`, which sets the face of the drawing for the thread; every text measure
-(`text::width`, `small_width`, `name_width`, `wrap`) asks the face, so box sizes, label boxes, note
-wrapping and the title width come from the lettering's advance widths without passing the style to each
-measure. Outside that scope, and in `pens` and `plain`, the face is Helvetica and the measures are the
-ones drumlin always had. `core::svg::text` then draws a run as `core::lettering::run`: a group with
+`lettering` is the one style that reaches layout. A style gives a `Face` (`Style::face`), and every text
+measure is a method of it (`width`, `small_width`, `name_width`, `wrap`), so box sizes, label boxes, note
+wrapping and the title width come from the lettering's advance widths. Layout takes the face from the
+diagram's style and passes it on; nothing about it is kept outside the drawing. In `pens` and `plain` the
+face is Helvetica and the measures are the ones drumlin always had.
+`core::svg::text` then draws a run as `core::lettering::run`: a group with
 `role="img"` and the text as `aria-label`, holding one `<use>` per letter of a glyph defined once per
 size in the drawing's `<defs>` (ids `dl-` plus the hand and the code point, so drawings on one page that
 share a glyph share an identical definition). Names and the title are in spaced capitals, keywords and

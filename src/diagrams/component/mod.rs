@@ -13,9 +13,11 @@ mod routing;
 mod scene;
 
 use crate::core::layered::Layout;
+use crate::core::router::Router;
 use crate::core::style::Style;
-use crate::core::text::with_face;
 use crate::diagrams::engine::LayoutEngine;
+#[cfg(test)]
+use crate::diagrams::quality::Setup;
 use crate::document::{self, Rendered};
 #[cfg(test)]
 use crate::syntax::Res;
@@ -27,18 +29,26 @@ pub use parse::parse;
 pub use scene::{figure, label_scene, lines, size};
 
 /// Parses, lays out, grows boxes and routes: the drawing that the quality
-/// measures start from, measured in the face of the caller's scope
-/// (`text::with_face`). A `chosen` engine wins over the source's.
+/// measures start from.
 #[cfg(test)]
-fn drawing(source: &str, chosen: Option<LayoutEngine>) -> Res<(Diagram, Layout, routing::Routes)> {
+fn drawing(source: &str, setup: Setup) -> Res<(Diagram, Layout, routing::Routes)> {
     let parsed = parse(source)?;
-    Ok(laid_out(Diagram { engine: chosen.unwrap_or(parsed.engine), ..parsed }))
+    let diagram = Diagram { engine: setup.engine.unwrap_or(parsed.engine), style: setup.style, ..parsed };
+    Ok(laid_out(diagram, &Router::default()))
 }
 
-/// Lays out a parsed diagram: what `render` draws, inside its style's face.
-fn laid_out(diagram: Diagram) -> (Diagram, Layout, routing::Routes) {
-    let geometry = routing::grown(&diagram, routing::arranged(&diagram));
-    let routes = routing::route(&diagram, &geometry);
+/// How many path searches the drawing takes.
+#[cfg(test)]
+pub fn searches(source: &str) -> Res<usize> {
+    let router = Router::default();
+    laid_out(parse(source)?, &router);
+    Ok(router.searches())
+}
+
+/// Lays out a parsed diagram: what `render` draws.
+fn laid_out(diagram: Diagram, router: &Router) -> (Diagram, Layout, routing::Routes) {
+    let geometry = routing::grown(&diagram, router, routing::arranged(&diagram, router));
+    let routes = routing::route(&diagram, router, &geometry);
     (diagram, geometry, routes)
 }
 
@@ -46,16 +56,15 @@ fn laid_out(diagram: Diagram) -> (Diagram, Layout, routing::Routes) {
 pub fn render(diagram: &Diagram, chosen: Option<LayoutEngine>, style: Option<Style>) -> Rendered {
     let (engine, style) = (chosen.unwrap_or(diagram.engine), style.unwrap_or(diagram.style));
     let diagram = Diagram { engine, style, ..diagram.clone() };
-    with_face(style.face(), || {
-        let (diagram, geometry, routes) = laid_out(diagram);
-        document::drawn(render::render(&diagram, &geometry, &routes), "connector", &routes.failed).after(&diagram.warnings)
-    })
+    let (diagram, geometry, routes) = laid_out(diagram, &Router::default());
+    document::drawn(render::render(&diagram, &geometry, &routes), "connector", &routes.failed).after(&diagram.warnings)
 }
 
 #[cfg(test)]
 mod tests {
     use super::glyph::{glyph_run, glyph_segment};
     use super::model::EdgeKind;
+    use super::Setup;
 
     use crate::core::geometry::Side::{self, Bottom, Left, Right, Top};
 
@@ -93,7 +102,7 @@ mod tests {
             format!("diagram component\ndirection down\npackage \"{name}\" as P {{\n{inside}\n}}\n{lines}")
         });
         for source in sources {
-            let (d, g, r) = super::drawing(&source, None).unwrap();
+            let (d, g, r) = super::drawing(&source, Setup::default()).unwrap();
             let package = d.nodes.iter().position(|n| n.name == name).unwrap();
             let body = g.rects[package];
             let tab = crate::core::geometry::Rect { w: super::layout::tab_width(&d, package), h: super::layout::PACKAGE_TAB, ..body };
@@ -123,7 +132,7 @@ mod tests {
         let agents = "diagram component\ndirection right\ncomponent Agent { provides IModel }\ncomponent \"drumlin check\" as check {\n  requires IModel\n  provides IDiagnostics\n}\ncomponent \"drumlin render\" as render { requires IDiagnostics }\ncomponent Reviewer\nrender --> Reviewer : SVG\n";
         let debugger = "diagram component\ndirection right\ncomponent UI { requires IDebug }\ncomponent Engine {\n  provides IDebug\n  requires ISymbols\n  requires ITarget\n}\ncomponent DWARF { provides ISymbols }\ncomponent ptrace { provides ITarget }\n";
         for (source, count) in [(agents, 2), (debugger, 3)] {
-            let (d, _, r) = super::drawing(source, None).unwrap();
+            let (d, _, r) = super::drawing(source, Setup::default()).unwrap();
             let wired: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].kind == EdgeKind::Wired).collect();
             assert_eq!(wired.len(), count);
             for &e in &wired {
@@ -154,7 +163,7 @@ mod tests {
             (server, vec!["Editor", "lsp", "Dispatcher", "Incremental Parser", "Symbol Index"]),
             (kernel, vec!["System Call Interface", "VFS", "Block Layer", "Device Drivers"]),
         ] {
-            let (d, _, r) = super::drawing(&source, None).unwrap();
+            let (d, _, r) = super::drawing(&source, Setup::default()).unwrap();
             let named = |e: &super::model::End| match *e {
                 super::model::End::Node(n) => d.nodes[n].name.clone(),
                 super::model::End::Port(p) => d.ports[p].name.clone(),
@@ -175,7 +184,7 @@ mod tests {
     #[test]
     fn lines_keep_their_room_beside_a_container() {
         let source = "diagram component\ndirection right\ncomponent Producers { requires ILog }\ncomponent \"Partitioned Log\" as log {\n  provides ILog\n  provides ISubscribe\n}\ncomponent Job as job {\n  port source requires ISubscribe\n  component Windowing\n  component Aggregator\n  component Sink\n  source --> Windowing\n  Windowing --> Aggregator\n  Aggregator --> Sink\n}\ncomponent State as state\njob ..> state : checkpoints\n";
-        let (d, g, r) = super::drawing(source, None).unwrap();
+        let (d, g, r) = super::drawing(source, Setup::default()).unwrap();
         let job = d.nodes.iter().position(|n| n.name == "Job").unwrap();
         let e = d.edges.iter().position(|edge| edge.label.as_deref() == Some("ISubscribe")).unwrap();
         let box_ = g.rects[job];
@@ -204,7 +213,7 @@ mod tests {
             "gallery-services-01",
             "gallery-services-04",
         ] {
-            let (d, g, r) = super::drawing(&golden(name), None).unwrap();
+            let (d, g, r) = super::drawing(&golden(name), Setup::default()).unwrap();
             let leaves: Vec<crate::core::geometry::Rect> =
                 (1..d.nodes.len()).filter(|&n| d.nodes[n].children.is_empty()).map(|n| g.rects[n]).collect();
             let back = crate::core::ends::doubled_back(&leaves, &r.edges);
@@ -232,7 +241,7 @@ mod tests {
                 }
             }
         }
-        let (d, _, r) = super::drawing(&golden("example-simple"), None).unwrap();
+        let (d, _, r) = super::drawing(&golden("example-simple"), Setup::default()).unwrap();
         let invoke = d.edges.iter().position(|e| e.label.as_deref() == Some("invoke")).unwrap();
         let path = &r.edges[invoke];
         let (first, last) = (path[1].0 - path[0].0, path[path.len() - 2].0 - path[path.len() - 1].0);
@@ -251,7 +260,7 @@ mod tests {
             )
             .unwrap()
         };
-        let (d, _, r) = super::drawing(&golden("example-orders"), None).unwrap();
+        let (d, _, r) = super::drawing(&golden("example-orders"), Setup::default()).unwrap();
         let named = |e: &super::model::End| match *e {
             super::model::End::Node(n) => d.nodes[n].name.clone(),
             super::model::End::Port(p) => d.ports[p].name.clone(),
@@ -276,7 +285,7 @@ mod tests {
     #[test]
     fn ends_keep_off_corners_and_apart() {
         let source = "diagram component\ncomponent Runtime { provides ITimer, IThreads, IFiles }\ncomponent App { requires ITimer, IThreads, IFiles }\n";
-        let (d, g, r) = super::drawing(source, None).unwrap();
+        let (d, g, r) = super::drawing(source, Setup::default()).unwrap();
         for n in 1..d.nodes.len() {
             let rect = g.rects[n];
             let mut at: Vec<f64> =
@@ -301,7 +310,7 @@ mod tests {
         let golden =
             std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component/gallery-systems-02.uml"))
                 .unwrap();
-        let (d, _, r) = super::drawing(&golden, None).unwrap();
+        let (d, _, r) = super::drawing(&golden, Setup::default()).unwrap();
         let probe = d.edges.iter().position(|e| e.label.as_deref() == Some("probe")).unwrap();
         assert_eq!(r.edges[probe].len(), 2, "probe jogs: {:?}", r.edges[probe]);
     }

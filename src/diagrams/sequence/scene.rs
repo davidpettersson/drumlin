@@ -14,16 +14,16 @@ use crate::core::glyphs::note_wrapped;
 use crate::core::metrics::{ink, tip_box, Scene, Solid};
 use crate::core::style::Style;
 use crate::core::svg::{Anchor, Mark, TextStyle};
-use crate::core::text::{keyword_width, name_width, small_width, FONT, SMALL};
+use crate::core::text::{Face, FONT, SMALL};
 
 /// The ink of a text block, drawn as `render` does.
-fn ink_of(block: &TextBlock) -> Rect {
-    let (size, measure): (f64, fn(&str) -> f64) = match block.style {
-        TextStyle::Keyword => (FONT, keyword_width),
-        TextStyle::Name | TextStyle::NameItalic => (FONT, name_width),
-        _ => (SMALL, small_width),
+fn ink_of(block: &TextBlock, face: Face) -> Rect {
+    let (size, measure): (f64, fn(Face, &str) -> f64) = match block.style {
+        TextStyle::Keyword => (FONT, Face::keyword_width),
+        TextStyle::Name | TextStyle::NameItalic => (FONT, Face::name_width),
+        _ => (SMALL, Face::small_width),
     };
-    let w = block.lines.iter().map(|line| measure(line)).fold(0.0, f64::max);
+    let w = block.lines.iter().map(|line| measure(face, line)).fold(0.0, f64::max);
     let left = match block.anchor {
         Anchor::Start => block.x,
         Anchor::Middle => block.x - w / 2.0,
@@ -42,8 +42,8 @@ fn outline(r: Rect) -> Vec<Vec<Point>> {
 }
 
 /// Head text: names in a box are contained text; an actor's name stands free.
-fn head_text(line: &Lifeline) -> (Vec<(Rect, Rect)>, Vec<Rect>, Solid) {
-    let texts = std::iter::once(&line.name).chain(&line.keyword).map(ink_of);
+fn head_text(line: &Lifeline, face: Face) -> (Vec<(Rect, Rect)>, Vec<Rect>, Solid) {
+    let texts = std::iter::once(&line.name).chain(&line.keyword).map(|block| ink_of(block, face));
     match line.figure {
         None => (texts.map(|t| (t, line.head)).collect(), Vec::new(), solid(line.head)),
         Some(figure) => (Vec::new(), texts.collect(), solid(figure)),
@@ -51,20 +51,20 @@ fn head_text(line: &Lifeline) -> (Vec<(Rect, Rect)>, Vec<Rect>, Solid) {
 }
 
 /// The ink of the text that `note_wrapped` draws, in the note's sheet.
-fn note_text(note: &DrawnNote) -> (Rect, Rect) {
-    let lines: Vec<Rect> = note_wrapped(note.rect, &note.text, note.wrap, Style::default()).iter().filter_map(Mark::ink).collect();
+fn note_text(note: &DrawnNote, style: Style) -> (Rect, Rect) {
+    let lines: Vec<Rect> = note_wrapped(note.rect, &note.text, note.wrap, style).iter().filter_map(Mark::ink).collect();
     let (first, last) = (lines[0], lines[lines.len() - 1]);
     let w = lines.iter().map(|line| line.w).fold(0.0, f64::max);
     (Rect { w, h: last.bottom() - first.y, ..first }, note.rect)
 }
 
-fn ref_text(r: &DrawnRef) -> (Rect, Rect) {
+fn ref_text(r: &DrawnRef, face: Face) -> (Rect, Rect) {
     let room = Rect { x: r.tab.right(), w: r.rect.right() - r.tab.right(), ..r.rect };
-    (ink_of(&r.text), room)
+    (ink_of(&r.text, face), room)
 }
 
-fn tab_text(frame: &DrawnFrame) -> (Rect, Rect) {
-    (ink_of(&frame.operator), Rect { w: frame.tab.w - TAB_SLANT, ..frame.tab })
+fn tab_text(frame: &DrawnFrame, face: Face) -> (Rect, Rect) {
+    (ink_of(&frame.operator, face), Rect { w: frame.tab.w - TAB_SLANT, ..frame.tab })
 }
 
 /// Arrowheads and boundary dots.
@@ -98,8 +98,10 @@ fn row_gaps(g: &Layout) -> Vec<f64> {
     rows.windows(2).filter(|w| !events.iter().any(|&y| y > w[0] + 0.5 && y < w[1] - 0.5)).map(|w| w[1] - w[0]).collect()
 }
 
-pub fn scene(g: &Layout) -> Scene {
-    let heads: Vec<_> = g.lifelines.iter().map(head_text).collect();
+/// `style` is the one the drawing was laid out in.
+pub fn scene(g: &Layout, style: Style) -> Scene {
+    let face = style.face();
+    let heads: Vec<_> = g.lifelines.iter().map(|line| head_text(line, face)).collect();
     let solids: Vec<Solid> = heads
         .iter()
         .map(|h| h.2)
@@ -107,15 +109,15 @@ pub fn scene(g: &Layout) -> Scene {
         .chain(g.refs.iter().map(|r| solid(r.rect)))
         .chain(g.frames.iter().map(|f| solid(f.tab)))
         .collect();
-    let message_labels = g.arrows.iter().filter_map(|a| a.label.as_ref()).map(|l| ink_of(&l.text));
-    let guards = g.frames.iter().flat_map(|f| &f.guards).map(|guard| ink_of(&guard.text));
+    let message_labels = g.arrows.iter().filter_map(|a| a.label.as_ref()).map(|l| ink_of(&l.text, face));
+    let guards = g.frames.iter().flat_map(|f| &f.guards).map(|guard| ink_of(&guard.text, face));
     let labels = message_labels.chain(guards).chain(heads.iter().flat_map(|h| h.1.clone())).collect();
     let texts = heads
         .iter()
         .flat_map(|h| h.0.clone())
-        .chain(g.notes.iter().map(note_text))
-        .chain(g.refs.iter().map(ref_text))
-        .chain(g.frames.iter().map(tab_text))
+        .chain(g.notes.iter().map(|note| note_text(note, style)))
+        .chain(g.refs.iter().map(|r| ref_text(r, face)))
+        .chain(g.frames.iter().map(|frame| tab_text(frame, face)))
         .collect();
     let borders = g
         .frames

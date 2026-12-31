@@ -5,6 +5,11 @@
 
 use super::*;
 
+/// A layout that no other one shares its orders with.
+fn layout(graph: &Graph) -> Layout {
+    super::layout(graph, &mut Orders::default())
+}
+
 fn leaf(parent: usize) -> Node {
     Node { parent: Some(parent), size: Size { w: 96.0, h: 48.0 }, ..Node::default() }
 }
@@ -26,6 +31,23 @@ fn assert_no_sibling_overlap(g: &Graph, layout: &Layout) {
         for (b, nb) in g.nodes.iter().enumerate().skip(a + 1) {
             if na.parent.is_some() && na.parent == nb.parent {
                 assert!(!layout.rects[a].intersects(&layout.rects[b]), "nodes {a} and {b} overlap");
+            }
+        }
+    }
+}
+
+#[test]
+fn layouts_that_share_their_orders_are_the_layouts_alone() {
+    let mut nodes = root_with(8);
+    let edges = [(1, 5), (2, 4), (3, 4), (1, 6), (2, 7), (3, 8), (4, 7), (5, 8), (6, 7)].map(|(a, b)| edge(a, b)).to_vec();
+    let mut orders = Orders::default();
+    for wide in [96.0, 160.0] {
+        nodes[4].size.w = wide;
+        for columns in [true, false] {
+            for constraints in [vec![], vec![Constraint::AcrossBefore(3, 1)]] {
+                let g = graph(nodes.clone(), edges.clone(), constraints);
+                let g = Graph { spacing: Spacing { columns, ..g.spacing }, ..g };
+                assert_eq!(super::layout(&g, &mut orders), layout(&g), "columns {columns}, {:?}", g.constraints);
             }
         }
     }

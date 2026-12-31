@@ -12,12 +12,12 @@ use crate::core::ends::HEAD_ROOM;
 use crate::core::geometry::{self, along_side, note_link, to_flow, Direction, Point, Rect, Side};
 use crate::core::glyphs::ARROWHEAD;
 use crate::core::grow::{self, Room};
-use crate::core::layered::LabelSpot;
+use crate::core::layered::{LabelSpot, Orders};
 use crate::core::metrics::Standing;
 use crate::core::router::{
-    self, boundary_strips, facing, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal,
+    self, boundary_strips, facing, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Router, Slot, Strips,
+    Terminal,
 };
-use crate::core::text::small_width;
 use crate::diagrams::boxes::{Frame, CLEAR};
 
 /// The clear gap a line keeps beside a composite state.
@@ -266,10 +266,11 @@ fn own_obstacles(loops: &[Rect], labels: &[LabelSpot]) -> Vec<Rect> {
 
 /// The text block of a composite state, which lines must not cross.
 fn header_text(d: &Diagram, g: &Geometry, n: usize) -> Rect {
+    let face = d.style.face();
     let r = g.rects[n];
     let node = &d.nodes[n];
-    let name = small_width(&node.name) * 1.3 + 16.0;
-    let wide = node.activities.iter().map(|l| small_width(l) + 24.0).fold(name, f64::max);
+    let name = face.small_width(&node.name) * 1.3 + 16.0;
+    let wide = node.activities.iter().map(|l| face.small_width(l) + 24.0).fold(name, f64::max);
     // A name beside an entry point keeps its room on its own side of it.
     let x = match super::layout::name_place(d, &g.rects, n) {
         (at, crate::core::svg::Anchor::Start) => at - 8.0,
@@ -392,17 +393,18 @@ fn loop_box(points: &[Point]) -> Rect {
 /// round a state beside it. When columns route worse with every
 /// label reserved, both layouts are drawn with their labels settled
 /// (`hybrid::settle`), which may straighten what the reserved labels tangled.
-pub fn arranged(d: &Diagram) -> Geometry {
-    let columned = super::layout::layout(d, true);
+pub fn arranged(d: &Diagram, router: &Router) -> Geometry {
+    let mut orders = Orders::default();
+    let columned = super::layout::layout(d, true, &mut orders);
     if !d.edges.iter().any(|e| e.from != e.to) {
         return columned;
     }
-    let plain = super::layout::layout(d, false);
-    let reserved = |g: &Geometry| route(d, g).standing().flaws();
+    let plain = super::layout::layout(d, false, &mut orders);
+    let reserved = |g: &Geometry| route(d, router, g).standing().flaws();
     if reserved(&columned) <= reserved(&plain) {
         return columned;
     }
-    let settled = |g: &Geometry| super::hybrid::settle(d, g.clone()).routes.standing().flaws();
+    let settled = |g: &Geometry| super::hybrid::settle(d, router, g.clone()).routes.standing().flaws();
     if settled(&plain) < settled(&columned) {
         plain
     } else {
@@ -426,7 +428,7 @@ fn frame(d: &Diagram) -> Frame {
 /// the middle of its side. Lines that already run between two middles hold
 /// (`core::align`). Kept only when it routes with no more failures, crossings,
 /// overlaps or bends.
-pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
+pub fn points_lined_up(d: &Diagram, router: &Router, g: Geometry) -> Geometry {
     let across = |r: &Rect| if d.direction == Direction::Down { r.center().0 } else { r.center().1 };
     let point = |n: usize| Reach { node: n, lo: across(&g.rects[n]), hi: across(&g.rects[n]) };
     let inside = |outer: usize, n: usize| std::iter::successors(d.nodes[n].parent, |&p| d.nodes[p].parent).any(|p| p == outer);
@@ -490,7 +492,7 @@ pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
         return g;
     }
     let moved = Geometry { loops: self_loops(d, &rects), rects, labels: g.labels.clone() };
-    if route(d, &moved).standing().no_worse(&route(d, &g).standing()) {
+    if route(d, router, &moved).standing().no_worse(&route(d, router, &g).standing()) {
         moved
     } else {
         g
@@ -500,7 +502,7 @@ pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
 /// Grows end states where that lets a transition run straight (`core::grow`).
 /// Only simple states without self-transitions grow, and never into a reserved
 /// label or a loop.
-pub fn grown(d: &Diagram, g: Geometry) -> Geometry {
+pub fn grown(d: &Diagram, router: &Router, g: Geometry) -> Geometry {
     let looped = |n: usize| d.edges.iter().any(|edge| edge.from == n && edge.to == n);
     let reserved = g.labels.iter().flatten().map(|spot| spot.rect);
     let loops = g.loops.iter().flat_map(|l| [loop_box(&l.points), l.label]);
@@ -511,11 +513,11 @@ pub fn grown(d: &Diagram, g: Geometry) -> Geometry {
         ..frame(d).room(&g.rects, growable, d.edges.iter().map(|edge| (edge.from, edge.to)).collect())
     };
     let geometry = |rects: Vec<Rect>| Geometry { loops: self_loops(d, &rects), rects, labels: g.labels.clone() };
-    let rects = grow::grow(g.rects.clone(), &room, |rects| route(d, &geometry(rects.to_vec())).edges);
+    let rects = grow::grow(g.rects.clone(), &room, |rects| route(d, router, &geometry(rects.to_vec())).edges);
     geometry(rects)
 }
 
-pub fn route(d: &Diagram, g: &Geometry) -> Routes {
+pub fn route(d: &Diagram, router: &Router, g: &Geometry) -> Routes {
     let spokes: Vec<Vec<(usize, Side)>> = (0..d.nodes.len())
         .map(|n| if matches!(d.nodes[n].kind, Kind::Choice | Kind::Junction) { spoke_sides(d, g, n) } else { Vec::new() })
         .collect();
@@ -551,7 +553,7 @@ pub fn route(d: &Diagram, g: &Geometry) -> Routes {
         connections: pieces.iter().map(|&(e, f, t)| connection(d, g, &shared, e, f, t)).collect(),
         centred: false,
     };
-    let solution = router::route(&problem);
+    let solution = router.route(&problem);
     // Note links are routed, so other lines keep clear of them, but drawn
     // straight (`geometry::note_link`).
     let edges = (0..d.edges.len())

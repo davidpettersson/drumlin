@@ -7,18 +7,18 @@
 //! engine or the source's.
 
 use super::{drawing, hybrid, model, render, routing};
-use crate::diagrams::engine::LayoutEngine;
+use crate::diagrams::quality::Setup;
 use crate::syntax::Res;
 
 /// The routed lines, for layout quality measurements.
-pub fn lines(source: &str, chosen: Option<LayoutEngine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
-    let (_, drawn) = drawing(source, chosen)?;
+pub fn lines(source: &str, setup: Setup) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
+    let (_, drawn) = drawing(source, setup)?;
     Ok(drawn.routes.edges)
 }
 
 /// The size measures: the routed lines' length and the drawn document's frame.
-pub fn size(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Size> {
-    let (d, drawn) = drawing(source, chosen)?;
+pub fn size(source: &str, setup: Setup) -> Res<crate::core::metrics::Size> {
+    let (d, drawn) = drawing(source, setup)?;
     let frame =
         crate::core::svg::frame(&render::render(&d, &drawn.geometry, &drawn.routes, &drawn.placed)).expect("a document has a frame");
     Ok(crate::core::metrics::size(&drawn.routes.edges, frame))
@@ -26,16 +26,16 @@ pub fn size(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metr
 
 /// The drawing as a scene for the label measure: each transition label belongs
 /// to its line, and a self-transition's label to its loop.
-pub fn label_scene(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Scene> {
-    let (diagram, drawn) = drawing(source, chosen)?;
+pub fn label_scene(source: &str, setup: Setup) -> Res<crate::core::metrics::Scene> {
+    let (diagram, drawn) = drawing(source, setup)?;
     Ok(hybrid::scene(&diagram, &drawn))
 }
 
 /// The drawing as a figure for the end measures (`core::ends`). Note links and
 /// self-transitions are left out. Regions take no ends, so they get an empty box.
-pub fn figure(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::ends::Figure> {
+pub fn figure(source: &str, setup: Setup) -> Res<crate::core::ends::Figure> {
     use model::{Kind, Line};
-    let (d, drawn) = drawing(source, chosen)?;
+    let (d, drawn) = drawing(source, setup)?;
     let kept: Vec<usize> =
         (0..d.edges.len()).filter(|&e| d.edges[e].line == Line::Transition && d.edges[e].from != d.edges[e].to).collect();
     let rect = |n: usize| match d.nodes[n].kind {

@@ -7,8 +7,8 @@
 use super::model::*;
 use crate::core::geometry::{snap_up, Direction};
 use crate::core::glyphs::note_size;
-use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Size, Spacing};
-use crate::core::text::{name_width, small_width};
+use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Orders, Size, Spacing};
+use crate::core::text::Face;
 use crate::diagrams::boxes;
 
 const PADDING: f64 = 24.0;
@@ -22,13 +22,13 @@ const TAB_HEIGHT_KEYWORD: f64 = 40.0;
 const LEAF_TAB: (f64, f64) = (40.0, 16.0);
 
 /// The width and height of a package's tab.
-pub fn tab_size(node: &Node) -> (f64, f64) {
+pub fn tab_size(face: Face, node: &Node) -> (f64, f64) {
     if node.children.is_empty() {
         return LEAF_TAB;
     }
-    let name = name_width(&node.name);
+    let name = face.name_width(&node.name);
     match keywords(node) {
-        Some(k) => (name.max(small_width(&k)) + 24.0, TAB_HEIGHT_KEYWORD),
+        Some(k) => (name.max(face.small_width(&k)) + 24.0, TAB_HEIGHT_KEYWORD),
         None => (name + 24.0, TAB_HEIGHT),
     }
 }
@@ -47,21 +47,21 @@ fn slot_room(d: &Diagram, n: usize) -> Size {
         plain + usize::from(relations().any(|edge| edge.from == n && edge.line == Line::Containment))
     };
     let span = |count: usize| if count == 0 { 0.0 } else { (count - 1) as f64 * SLOT + 2.0 * SLOT_INSET };
-    let tab = if node.kind == Kind::Package { tab_size(node) } else { (0.0, 0.0) };
+    let tab = if node.kind == Kind::Package { tab_size(d.style.face(), node) } else { (0.0, 0.0) };
     match d.direction {
         Direction::Down => Size { w: span(outgoing).max(span(incoming) + tab.0), h: 0.0 },
         Direction::Right => Size { w: 0.0, h: span(outgoing).max(span(incoming)) + tab.1 },
     }
 }
 
-fn leaf_size(node: &Node) -> Size {
+fn leaf_size(face: Face, node: &Node) -> Size {
     if node.kind == Kind::Note {
-        let (w, h) = note_size(&node.name);
+        let (w, h) = note_size(face, &node.name);
         return Size { w, h };
     }
     let keyword = keywords(node);
-    let keyword_width = keyword.as_ref().map_or(0.0, |k| small_width(k));
-    let text = name_width(&node.name).max(keyword_width);
+    let keyword_width = keyword.as_ref().map_or(0.0, |k| face.small_width(k));
+    let text = face.name_width(&node.name).max(keyword_width);
     let lines = if keyword.is_some() { 56.0 } else { 40.0 };
     match node.kind {
         Kind::Package => Size { w: snap_up((text + 40.0).max(112.0), 16.0), h: snap_up(lines + LEAF_TAB.1 + 8.0, 16.0) },
@@ -76,7 +76,7 @@ fn inward_room(d: &Diagram, n: usize) -> f64 {
         .edges
         .iter()
         .filter(|edge| d.nests(edge) && (edge.from == n || edge.to == n))
-        .map(|edge| edge.label.as_ref().map_or(16.0, |l| small_width(l) + 16.0));
+        .map(|edge| edge.label.as_ref().map_or(16.0, |l| d.style.face().small_width(l) + 16.0));
     match d.direction {
         Direction::Right => snap_up(labels.fold(0.0, f64::max), 8.0),
         Direction::Down => {
@@ -91,7 +91,7 @@ fn inward_room(d: &Diagram, n: usize) -> f64 {
 
 pub fn insets(d: &Diagram, n: usize) -> Insets {
     let node = &d.nodes[n];
-    let top = if node.kind == Kind::Package { tab_size(node).1 + PADDING } else { 0.0 };
+    let top = if node.kind == Kind::Package { tab_size(d.style.face(), node).1 + PADDING } else { 0.0 };
     let pad = if node.kind == Kind::Root { 0.0 } else { PADDING };
     let far = inward_room(d, n);
     match d.direction {
@@ -101,15 +101,16 @@ pub fn insets(d: &Diagram, n: usize) -> Insets {
 }
 
 fn node_spec(d: &Diagram, n: usize) -> layered::Node {
+    let face = d.style.face();
     let node = &d.nodes[n];
-    let base = if node.children.is_empty() { leaf_size(node) } else { Size { w: tab_size(node).0 + 32.0, h: 0.0 } };
+    let base = if node.children.is_empty() { leaf_size(face, node) } else { Size { w: tab_size(face, node).0 + 32.0, h: 0.0 } };
     let room = slot_room(d, n);
     let size = Size { w: snap_up(base.w.max(room.w), 16.0), h: snap_up(base.h.max(room.h), 16.0) };
     layered::Node { parent: node.parent, size, insets: insets(d, n), margin: layered::Margin::default() }
 }
 
 fn edge_spec(d: &Diagram, edge: &Edge) -> layered::Edge {
-    let label = edge.label.as_ref().map_or(0.0, |l| small_width(l) + 32.0);
+    let label = edge.label.as_ref().map_or(0.0, |l| d.style.face().small_width(l) + 32.0);
     let gap = match d.direction {
         Direction::Right => Gap::Fixed(label),
         Direction::Down => Gap::Fixed(0.0),
@@ -167,5 +168,5 @@ fn graph(d: &Diagram) -> Graph {
 
 /// The layout with chains in columns, and the layout without.
 pub fn layouts(d: &Diagram) -> [Layout; 2] {
-    boxes::layouts(&graph(d))
+    boxes::layouts(&graph(d), &mut Orders::default())
 }

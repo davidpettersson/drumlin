@@ -22,8 +22,9 @@ use crate::core::geometry::{Direction, Point, Rect};
 use crate::core::metrics::{
     self, bends, crossings_between, mark_touches, measure, merged_ends, path_touches, read_labels, rect_to_line, rects_meet, Scene, FAR,
 };
+use crate::core::router::Router;
 use crate::core::svg::{Anchor, Mark};
-use crate::core::text::{small_width, SMALL};
+use crate::core::text::{Face, SMALL};
 
 /// Rounds of routing with labels freed, each pinning the labels that failed.
 const ROUNDS: usize = 4;
@@ -57,8 +58,8 @@ pub struct Drawn {
 }
 
 /// The ink box of a label as `render::label_marks` draws it.
-pub fn ink(label: &PlacedLabel) -> Rect {
-    let w = label.lines.iter().map(|l| small_width(l)).fold(0.0, f64::max);
+pub fn ink(face: Face, label: &PlacedLabel) -> Rect {
+    let w = label.lines.iter().map(|l| face.small_width(l)).fold(0.0, f64::max);
     let r = label.rect;
     let left = match label.anchor {
         Anchor::Start => r.x,
@@ -110,7 +111,7 @@ fn scene_with(d: &Diagram, g: &Geometry, r: &Routes, labels: &[PlacedLabel]) -> 
         free: connection_points(d, g).into_iter().filter(|m: &Mark| m.ink().is_some()).collect(),
     });
     scene.borders.extend(dividers(d, g));
-    let owned = labels.iter().map(|l| (ink(l), Some(loop_line(l.edge).unwrap_or(l.edge))));
+    let owned = labels.iter().map(|l| (ink(d.style.face(), l), Some(loop_line(l.edge).unwrap_or(l.edge))));
     let (inks, owners): (Vec<Rect>, Vec<Option<usize>>) = owned.chain(scene.labels.iter().map(|&r| (r, None))).unzip();
     Scene { labels: inks, owners, ..scene }
 }
@@ -149,8 +150,9 @@ fn clear(s: &Scene, ink: &Rect) -> bool {
 /// The best place for edge `e`'s label beside its line, or `None` when every
 /// place touches ink, sits far from the line or as near another line.
 fn place_one(d: &Diagram, g: &Geometry, s: &Scene, e: usize) -> Option<PlacedLabel> {
-    let lines = super::layout::label_lines(&d.edges[e]);
-    let size = super::layout::label_size(&lines);
+    let face = d.style.face();
+    let lines = super::layout::label_lines(face, &d.edges[e]);
+    let size = super::layout::label_size(face, &lines);
     let own = &s.lines[e];
     let flow_down = d.direction == Direction::Down;
     let bounds = g.rects[0];
@@ -171,7 +173,7 @@ fn place_one(d: &Diagram, g: &Geometry, s: &Scene, e: usize) -> Option<PlacedLab
         let c = (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
         let (rect, anchor) = beside(c, size.w, size.h, vertical, second);
         let label = PlacedLabel { edge: e, lines: lines.clone(), rect, anchor };
-        let box_ = ink(&label);
+        let box_ = ink(face, &label);
         let near = rect_to_line(&box_, own);
         let other = (0..s.lines.len()).filter(|&j| j != e).map(|j| rect_to_line(&box_, &s.lines[j])).fold(f64::INFINITY, f64::min);
         // The rest of its own line keeps its distance too, so the label does
@@ -212,7 +214,7 @@ fn place(d: &Diagram, g: &Geometry, r: &Routes, freed: &[usize]) -> (Vec<PlacedL
     let (_, placed, homeless) = freed.iter().fold((start, Vec::new(), Vec::new()), |(mut s, mut placed, mut homeless), &e| {
         match place_one(d, g, &s, e) {
             Some(label) => {
-                s.labels.push(ink(&label));
+                s.labels.push(ink(d.style.face(), &label));
                 placed.push(label);
             }
             None => homeless.push(e),
@@ -265,8 +267,8 @@ pub fn jogging(d: &Diagram, g: &Geometry, routes: &Routes) -> Vec<usize> {
 
 /// Routes the diagram, freeing the labels of jogging lines where that is
 /// better (see the module comment).
-pub fn settle(d: &Diagram, g: Geometry) -> Drawn {
-    let routes = route(d, &g);
+pub fn settle(d: &Diagram, router: &Router, g: Geometry) -> Drawn {
+    let routes = route(d, router, &g);
     let jogging = jogging(d, &g, &routes);
     let base = Drawn { geometry: g, routes, placed: Vec::new() };
     let mut freed = jogging;
@@ -275,7 +277,7 @@ pub fn settle(d: &Diagram, g: Geometry) -> Drawn {
             break;
         }
         let geometry = without(&base.geometry, &freed);
-        let routes = route(d, &geometry);
+        let routes = route(d, router, &geometry);
         let (placed, homeless) = place(d, &geometry, &routes, &freed);
         let base_paths = &base.routes.edges;
         let no_gain =

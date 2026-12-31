@@ -6,7 +6,7 @@
 use super::layout::*;
 use super::model::Diagram;
 use crate::core::geometry::{Point, Rect};
-use crate::core::glyphs::{arrowhead, note_wrapped};
+use crate::core::glyphs::{arrowhead, diamond, note_wrapped, x_mark};
 use crate::core::style::{Extra, Role, Style};
 use crate::core::svg::{bound, circle, document, n, path, rect, Mark};
 
@@ -50,25 +50,12 @@ fn draw_node(node: &Node, style: Style) -> Vec<Mark> {
         NodeKind::Stop => vec![circle((cx, cy), outer, shape), circle((cx, cy), outer - 3.5, solid)],
         NodeKind::End => {
             let d = outer * std::f64::consts::FRAC_1_SQRT_2;
-            let cross = format!(
-                "M{} {} L{} {} M{} {} L{} {}",
-                n(cx - d),
-                n(cy - d),
-                n(cx + d),
-                n(cy + d),
-                n(cx - d),
-                n(cy + d),
-                n(cx + d),
-                n(cy - d)
-            );
-            vec![circle((cx, cy), outer, shape), path(&cross, line)]
+            vec![circle((cx, cy), outer, shape), x_mark((cx, cy), d, line)]
         }
-        NodeKind::Decision | NodeKind::Merge => {
-            vec![path(&outline(&[(cx, r.y), (r.right(), cy), (cx, r.bottom()), (r.x, cy)]), shape)]
-        }
+        NodeKind::Decision | NodeKind::Merge => vec![diamond(r, shape)],
         NodeKind::Bar => vec![rect(r, &class(style, Role::Solid))],
     };
-    [vec![edge], body, node.name.marks()].concat()
+    [vec![edge], body, node.name.marks(style.face())].concat()
 }
 
 fn draw_edge(e: &Edge, style: Style) -> Vec<Mark> {
@@ -83,7 +70,7 @@ pub(super) fn draw_note(note: &NoteBox, style: Style) -> Vec<Mark> {
 /// head drawn with the same pen.
 fn draw_band(band: &Band, style: Style) -> Vec<Mark> {
     let frames = vec![rect(band.rect, &class(style, Role::Container)), rect(band.head, &class(style, Role::Container))];
-    [frames, band.name.marks()].concat()
+    [frames, band.name.marks(style.face())].concat()
 }
 
 /// Lane bands first, then lines under nodes so a node's outline stays whole.
@@ -98,6 +85,6 @@ pub fn render(d: &Diagram, g: &Layout) -> String {
         .collect();
     let nodes: Vec<Mark> = g.nodes.iter().flat_map(|node| draw_node(node, style)).collect();
     let notes: Vec<Mark> = g.notes.iter().flat_map(|note| draw_note(note, style)).collect();
-    let labels: Vec<Mark> = g.labels.iter().flat_map(|label| label.text.marks()).collect();
+    let labels: Vec<Mark> = g.labels.iter().flat_map(|label| label.text.marks(d.style.face())).collect();
     document(style, &[bands, edges, links, nodes, notes, labels].concat(), d.title.as_deref(), &[Extra::Solid])
 }

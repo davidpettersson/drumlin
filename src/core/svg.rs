@@ -8,7 +8,7 @@
 use super::geometry::{Point, Rect};
 use super::lettering::{self, Hand};
 use super::style::{Extra, Style};
-use super::text::{escape, face, keyword_width, width, Face, Weight, FONT, SMALL, TITLE};
+use super::text::{escape, Face, Weight, FONT, SMALL, TITLE};
 
 const MARGIN: f64 = 24.0;
 
@@ -118,15 +118,16 @@ pub fn circle(c: Point, r: f64, class: &str) -> Mark {
     }
 }
 
-pub fn text(x: f64, y: f64, s: &str, style: TextStyle, anchor: Anchor) -> Mark {
+/// A line of text, measured and drawn in `face`.
+pub fn text(face: Face, x: f64, y: f64, s: &str, style: TextStyle, anchor: Anchor) -> Mark {
     let (size, weight) = style.metrics();
-    let w = if style == TextStyle::Keyword { keyword_width(s) } else { width(s, size, weight) };
+    let w = if style == TextStyle::Keyword { face.keyword_width(s) } else { face.width(s, size, weight) };
     let left = match anchor {
         Anchor::Start => x,
         Anchor::Middle => x - w / 2.0,
         Anchor::End => x - w,
     };
-    if face() == Face::Lettering {
+    if face == Face::Lettering {
         return lettered(left, y, w, s, style);
     }
     Mark {
@@ -158,10 +159,10 @@ pub struct TextBlock {
 }
 
 impl TextBlock {
-    /// One mark for each line.
-    pub fn marks(&self) -> Vec<Mark> {
+    /// One mark for each line, in `face`.
+    pub fn marks(&self, face: Face) -> Vec<Mark> {
         let baseline = |i: usize| self.first + i as f64 * self.leading;
-        self.lines.iter().enumerate().map(|(i, line)| text(self.x, baseline(i), line, self.style, self.anchor)).collect()
+        self.lines.iter().enumerate().map(|(i, line)| text(face, self.x, baseline(i), line, self.style, self.anchor)).collect()
     }
 }
 
@@ -212,6 +213,7 @@ pub fn frame(document: &str) -> Option<(f64, f64)> {
 /// Assembles a standalone SVG document in `style`. `extras` names the classes
 /// beyond the shared ones that the marks use.
 pub fn document(style: Style, marks: &[Mark], title: Option<&str>, extras: &[Extra]) -> String {
+    let face = style.face();
     let points = || marks.iter().flat_map(|mark| mark.extents.iter().copied());
     // A drawing with nothing in it is just its margins, around the origin.
     let first = points().next().unwrap_or_default();
@@ -222,7 +224,7 @@ pub fn document(style: Style, marks: &[Mark], title: Option<&str>, extras: &[Ext
         None => (min.1 - MARGIN, String::new(), max.0),
         Some(title) => {
             let top = min.1 - MARGIN - 32.0;
-            let svg = match face() {
+            let svg = match face {
                 Face::Lettering => {
                     lettering::run(left + MARGIN, top + MARGIN + 12.0, title, Hand::Title, false, false).trim_end().to_string()
                 }
@@ -230,14 +232,14 @@ pub fn document(style: Style, marks: &[Mark], title: Option<&str>, extras: &[Ext
                     format!("<text x=\"{}\" y=\"{}\" class=\"title\">{}</text>", n(left + MARGIN), n(top + MARGIN + 12.0), escape(title))
                 }
             };
-            let needed = width(title, TITLE, Weight::Bold) + left + 2.0 * MARGIN;
+            let needed = face.width(title, TITLE, Weight::Bold) + left + 2.0 * MARGIN;
             (top, svg, max.0.max(needed - MARGIN))
         }
     };
     let (x, y, w, h) = (n(left), n(top), n(right + MARGIN - left), n(max.1 + MARGIN - top));
     let (root, sheet) = (style.root(), stylesheet(style, extras));
     let body: String = marks.iter().map(|mark| mark.svg.as_str()).collect();
-    let defs = match face() {
+    let defs = match face {
         Face::Lettering => lettering::defs(&format!("{title_svg}{body}")),
         Face::Helvetica => String::new(),
     };

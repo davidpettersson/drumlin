@@ -195,6 +195,15 @@ mod tests {
     }
 
     #[test]
+    fn a_line_without_a_clear_route_gives_a_warning() {
+        let rendered = drawn("<svg/>".to_string(), "connector", &[0, 3]);
+        let said: Vec<String> = rendered.warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(said, [0, 3].map(|line| format!("warning: no clear route for connector {line}; drawing it directly")));
+        assert!(rendered.warnings.iter().all(|w| (w.severity, w.code.as_str(), w.start) == (Severity::Warning, "no-clear-route", None)));
+        assert!(drawn(rendered.svg, "connector", &[]).warnings.is_empty());
+    }
+
+    #[test]
     fn an_error_gives_the_word_at_fault_and_the_likely_one() {
         let error = Document::parse("component Server\ncomponent B\nSevrer --> B").unwrap_err();
         assert_eq!((error.severity, error.code.as_str()), (Severity::Error, "unknown-name"));

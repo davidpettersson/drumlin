@@ -7,8 +7,7 @@
 use super::model::*;
 use crate::core::geometry::{snap_up, Direction, Side};
 use crate::core::glyphs::note_size;
-use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Margin, Size, Spacing};
-use crate::core::text::{name_width, small_width};
+use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Margin, Orders, Size, Spacing};
 use crate::diagrams::boxes;
 
 pub const PACKAGE_TAB: f64 = 24.0;
@@ -42,7 +41,7 @@ const KEYWORD_ROW: f64 = 16.0;
 
 pub fn stub_port_label(d: &Diagram, stub: &Stub) -> f64 {
     match stub.at {
-        End::Port(p) => small_width(&d.ports[p].name) + 8.0,
+        End::Port(p) => d.style.face().small_width(&d.ports[p].name) + 8.0,
         End::Node(_) => 0.0,
     }
 }
@@ -50,7 +49,7 @@ pub fn stub_port_label(d: &Diagram, stub: &Stub) -> f64 {
 /// Space a stub needs beyond the boundary of its node.
 fn stub_reach(d: &Diagram, stub: &Stub) -> f64 {
     let name = stub_port_label(d, stub);
-    let label = small_width(&stub.interface);
+    let label = d.style.face().small_width(&stub.interface);
     match d.direction {
         Direction::Right => STUB + name + (label / 2.0).max(8.0) + 8.0,
         Direction::Down => STUB + name + 16.0,
@@ -72,7 +71,7 @@ fn owner_of(d: &Diagram, stub: &Stub) -> usize {
 /// Space a node needs on (start, end) of the main axis for stubs and ports.
 fn margin(d: &Diagram, n: usize) -> Margin {
     let stubs = d.stubs.iter().filter(|stub| owner_of(d, stub) == n).map(|stub| (stub_side(d, stub), stub_reach(d, stub)));
-    let ports = d.nodes[n].ports.iter().map(|&p| (d.port_side(p), small_width(&d.ports[p].name) + 16.0));
+    let ports = d.nodes[n].ports.iter().map(|&p| (d.port_side(p), d.style.face().small_width(&d.ports[p].name) + 16.0));
     let demands: Vec<(Side, f64)> = stubs.chain(ports).collect();
     let on = |side: Side| demands.iter().filter(|demand| demand.0 == side).map(|demand| demand.1).fold(0.0, f64::max);
     Margin { before: on(d.start_side()), after: on(d.end_side()) }
@@ -107,7 +106,7 @@ fn expected_side(d: &Diagram, n: usize, edge: &Edge) -> Option<Side> {
 /// three connectors on one side make the box taller rather than meet it at
 /// its corners.
 fn side_needs(d: &Diagram, n: usize, side: Side, roomy: bool) -> f64 {
-    let room = |label: &str| if side.is_vertical_edge() { SLOT } else { small_width(label) + 16.0 };
+    let room = |label: &str| if side.is_vertical_edge() { SLOT } else { d.style.face().small_width(label) + 16.0 };
     let stubs: Vec<f64> =
         d.stubs.iter().filter(|stub| stub.at == End::Node(n) && stub_side(d, stub) == side).map(|stub| room(&stub.interface)).collect();
     let ports: Vec<f64> = d.nodes[n].ports.iter().filter(|&&p| d.port_side(p) == side).map(|&p| room(&d.ports[p].name)).collect();
@@ -122,7 +121,7 @@ fn side_needs(d: &Diagram, n: usize, side: Side, roomy: bool) -> f64 {
 
 /// The width of a package's name tab.
 pub fn tab_width(d: &Diagram, n: usize) -> f64 {
-    name_width(&d.nodes[n].name) + 24.0
+    d.style.face().name_width(&d.nodes[n].name) + 24.0
 }
 
 /// The width that gives what attaches to the top of a package its room beside
@@ -139,13 +138,14 @@ fn beside_tab(d: &Diagram, n: usize) -> f64 {
 }
 
 fn leaf_size(d: &Diagram, n: usize, roomy: bool) -> Size {
+    let face = d.style.face();
     let node = &d.nodes[n];
     if node.kind == Kind::Note {
-        let (w, h) = note_size(&node.name);
+        let (w, h) = note_size(face, &node.name);
         return Size { w, h };
     }
-    let name = name_width(&node.name);
-    let stereo = node.stereotype.as_ref().map_or(0.0, |s| small_width(&format!("\u{ab}{s}\u{bb}")));
+    let name = face.name_width(&node.name);
+    let stereo = node.stereotype.as_ref().map_or(0.0, |s| face.small_width(&format!("\u{ab}{s}\u{bb}")));
     let base = if node.stereotype.is_some() { 64.0 } else { 56.0 };
     let tab = if node.kind == Kind::Package { PACKAGE_TAB } else { 0.0 };
     let w = (name.max(stereo) + 2.0 * 28.0)
@@ -158,10 +158,11 @@ fn leaf_size(d: &Diagram, n: usize, roomy: bool) -> Size {
 }
 
 fn container_minimum(d: &Diagram, n: usize, roomy: bool) -> Size {
+    let face = d.style.face();
     let node = &d.nodes[n];
-    let keyword = node.stereotype.as_ref().map_or(0.0, |s| small_width(&format!("\u{ab}{s}\u{bb}")));
+    let keyword = node.stereotype.as_ref().map_or(0.0, |s| face.small_width(&format!("\u{ab}{s}\u{bb}")));
     Size {
-        w: (name_width(&node.name).max(keyword) + 64.0).max(beside_tab(d, n)),
+        w: (face.name_width(&node.name).max(keyword) + 64.0).max(beside_tab(d, n)),
         h: side_needs(d, n, Side::Left, roomy).max(side_needs(d, n, Side::Right, roomy)),
     }
 }
@@ -209,13 +210,13 @@ fn node_spec(d: &Diagram, n: usize, roomy: bool) -> layered::Node {
 /// Room a port's name takes on a connector's run.
 fn port_name_room(d: &Diagram, end: End) -> f64 {
     match end {
-        End::Port(p) => small_width(&d.ports[p].name) + 8.0,
+        End::Port(p) => d.style.face().small_width(&d.ports[p].name) + 8.0,
         End::Node(_) => 0.0,
     }
 }
 
 fn edge_spec(d: &Diagram, edge: &Edge) -> layered::Edge {
-    let label = edge.label.as_ref().map_or(0.0, |l| small_width(l) + 32.0);
+    let label = edge.label.as_ref().map_or(0.0, |l| d.style.face().small_width(l) + 32.0);
     let names = port_name_room(d, edge.from) + port_name_room(d, edge.to);
     let gap = match (edge.kind, d.direction) {
         (EdgeKind::Assembly, Direction::Right) => Gap::Staggered(label + 40.0),
@@ -244,8 +245,8 @@ fn graph(d: &Diagram, roomy: bool) -> Graph {
 
 /// The layout with chains in columns, and the layout without. With `roomy`,
 /// a side also makes room for the connector ends the flow will put on it.
-pub fn layouts(d: &Diagram, roomy: bool) -> [Layout; 2] {
-    boxes::layouts(&graph(d, roomy))
+pub fn layouts(d: &Diagram, roomy: bool, orders: &mut Orders) -> [Layout; 2] {
+    boxes::layouts(&graph(d, roomy), orders)
 }
 
 /// Whether making room for connector ends changes any box's size.

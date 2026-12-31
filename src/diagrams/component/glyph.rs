@@ -8,7 +8,6 @@
 use super::model::*;
 use crate::core::geometry::{Direction, Point, Rect, Side};
 use crate::core::svg::Anchor;
-use crate::core::text::small_width;
 
 /// Plain line an interface glyph keeps on each side, up to the box edge or the
 /// bend where its segment ends, so the glyph reads as a thing of its own between
@@ -88,7 +87,7 @@ pub fn glyph_segment(points: &[Point], direction: Direction) -> usize {
 /// A port name's text position, anchor and occupied box.
 pub fn port_label(d: &Diagram, port: &PortGeom) -> (f64, f64, Anchor, Rect) {
     let (x, y) = port.center;
-    let w = small_width(&d.ports[port.port].name);
+    let w = d.style.face().small_width(&d.ports[port.port].name);
     match port.side {
         Side::Left => (x - 10.0, y - 9.0, Anchor::End, Rect { x: x - 10.0 - w, y: y - 20.0, w, h: 14.0 }),
         Side::Right => (x + 10.0, y - 9.0, Anchor::Start, Rect { x: x + 10.0, y: y - 20.0, w, h: 14.0 }),

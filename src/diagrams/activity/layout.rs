@@ -15,7 +15,7 @@ use super::place::{place_seq, Origins};
 use crate::core::geometry::{snap, snap_up, Point, Rect, GRID};
 pub(super) use crate::core::svg::TextBlock;
 use crate::core::svg::{Anchor, TextStyle};
-use crate::core::text::name_width;
+use crate::core::text::Face;
 
 const LANE_PAD: f64 = 24.0;
 const LANE_HEAD: f64 = 32.0;
@@ -125,14 +125,14 @@ impl Layout {
 
 /// Lane columns, `height` high: each is as wide as its reach, or its name, with
 /// content centred.
-fn lane_columns(lanes: &[String], reach: &Reach, height: f64) -> (Vec<Band>, Origins) {
+fn lane_columns(face: Face, lanes: &[String], reach: &Reach, height: f64) -> (Vec<Band>, Origins) {
     let mut bands = Vec::new();
     let mut origins = Origins::new();
     let mut x = 0.0;
     for (lane, name) in lanes.iter().enumerate() {
         let extent = reach.at(lane);
         let content = extent.left + extent.right;
-        let name_w = snap_up(name_width(name) + 24.0, 2.0 * GRID);
+        let name_w = snap_up(face.name_width(name) + 24.0, 2.0 * GRID);
         let w = snap_up((content + 2.0 * LANE_PAD).max(LANE_MIN).max(name_w), 2.0 * GRID);
         bands.push(Band::new(Rect { x, y: 0.0, w, h: height }, name));
         origins.insert(lane, x + snap((w - content) / 2.0) + extent.left);
@@ -142,12 +142,13 @@ fn lane_columns(lanes: &[String], reach: &Reach, height: f64) -> (Vec<Band>, Ori
 }
 
 pub fn layout(d: &Diagram) -> Layout {
-    let seq = size_seq(&d.flow, 1);
+    let face = d.style.face();
+    let seq = size_seq(face, &d.flow, 1);
     let (bands, origins, top) = if d.lanes.is_empty() {
         (Vec::new(), Origins::from([(0, seq.reach.at(0).left)]), 0.0)
     } else {
         let top = LANE_HEAD + LANE_PAD;
-        let (bands, origins) = lane_columns(&d.lanes, &seq.reach, top + seq.height + LANE_PAD);
+        let (bands, origins) = lane_columns(face, &d.lanes, &seq.reach, top + seq.height + LANE_PAD);
         (bands, origins, top)
     };
     let placed = place_seq(&seq, &origins, top, false).map(|placed| placed.drawn).unwrap_or_default();

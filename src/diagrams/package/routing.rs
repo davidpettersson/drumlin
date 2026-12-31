@@ -15,7 +15,7 @@ use crate::core::grow;
 use crate::core::layered::Layout;
 use crate::core::metrics::Standing;
 use crate::core::router::{
-    self, boundary_strips, facing, lone, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal,
+    self, boundary_strips, facing, lone, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Router, Slot, Strips, Terminal,
 };
 use crate::diagrams::boxes::{self, Frame};
 
@@ -43,7 +43,7 @@ struct Slots {
 fn body_top(d: &Diagram, g: &Layout, n: usize) -> f64 {
     let r = g.rects[n];
     if d.is_package(n) {
-        r.y + tab_size(&d.nodes[n]).1
+        r.y + tab_size(d.style.face(), &d.nodes[n]).1
     } else {
         r.y
     }
@@ -57,7 +57,7 @@ fn tab_takes_ends(d: &Diagram, n: usize) -> bool {
 
 /// The x where a package's tab ends and its body's top begins.
 fn tab_right(d: &Diagram, g: &Layout, n: usize) -> f64 {
-    g.rects[n].x + tab_size(&d.nodes[n]).0
+    g.rects[n].x + tab_size(d.style.face(), &d.nodes[n]).0
 }
 
 /// The point of a slot on its box. A package's top side is below its tab,
@@ -129,10 +129,11 @@ fn off_tab_step(d: &Diagram, g: &Layout, slots: Vec<Slot>) -> Vec<Slot> {
 /// The start of a child's top side when it sits right under its parent's tab,
 /// so connectors arriving from above clear the tab.
 fn under_tab(d: &Diagram, g: &Layout, node: usize, hi: f64) -> Option<f64> {
+    let face = d.style.face();
     let parent = d.nodes[node].parent.filter(|&p| d.is_package(p))?;
     let (p, r) = (g.rects[parent], g.rects[node]);
-    let tab_right = p.x + tab_size(&d.nodes[parent]).0;
-    let near = r.y - (p.y + tab_size(&d.nodes[parent]).1) <= 32.0;
+    let tab_right = p.x + tab_size(face, &d.nodes[parent]).0;
+    let near = r.y - (p.y + tab_size(face, &d.nodes[parent]).1) <= 32.0;
     let start = (r.x + INSET).max(tab_right + INSET);
     (near && start <= hi && r.x < tab_right + INSET).then_some(start)
 }
@@ -144,7 +145,7 @@ fn body_bounds(d: &Diagram, g: &Layout) -> Vec<Rect> {
         .map(|n| {
             let r = g.rects[n];
             if d.is_package(n) {
-                let (w, h) = tab_size(&d.nodes[n]);
+                let (w, h) = tab_size(d.style.face(), &d.nodes[n]);
                 let left = if tab_takes_ends(d, n) { 0.0 } else { w };
                 Rect { x: r.x + left, y: r.y + h, w: r.w - left, h: r.h - h }
             } else {
@@ -336,7 +337,7 @@ fn tree_strips(trees: &[Tree]) -> Strips {
 
 /// A node's outline. A package keeps its tab free as a separate box.
 fn node_obstacles(d: &Diagram, g: &Layout, n: usize) -> Vec<Rect> {
-    boxes::outline(g.rects[n], d.is_package(n).then(|| tab_size(&d.nodes[n])))
+    boxes::outline(g.rects[n], d.is_package(n).then(|| tab_size(d.style.face(), &d.nodes[n])))
 }
 
 fn connection(d: &Diagram, g: &Layout, table: &Slots, slides: &[(f64, f64)], avoid: &Strips, e: usize) -> Connection {
@@ -402,7 +403,7 @@ fn frame(d: &Diagram) -> Frame {
 /// Moves boxes across the flow so that lone relations meet the middles of
 /// their sides on one line and parents sit centred over their children
 /// (`core::align`). Only lone relations pull: both ends alone on their sides.
-pub fn aligned(d: &Diagram, g: Layout) -> Layout {
+pub fn aligned(d: &Diagram, router: &Router, g: Layout) -> Layout {
     let table = settled(d, &g);
     let across = |side: Side| side.is_vertical_edge() == (d.direction == Direction::Right);
     let kept: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].line != Line::NoteLink && !d.nests(&d.edges[e])).collect();
@@ -416,7 +417,7 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
     let links: Vec<(usize, usize)> = kept.iter().map(|&e| (d.edges[e].from, d.edges[e].to)).collect();
     let room = Align { families: align::families(d.direction, &g.rects, &links, &lone), pulls, ..frame(d).align() };
     let standing = |l: &Layout| {
-        let r = route(d, l);
+        let r = route(d, router, l);
         Standing::of(&r.edges, &r.failed)
     };
     let [led, fan] = [boxes::moved(&g, &room), boxes::moved(&g, &boxes::fans(&room, &g.rects, &links))];
@@ -432,12 +433,12 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
 /// failures outweigh more crossings); otherwise the layout without. Long lines
 /// back past a column can need more room than the column leaves, and a column
 /// that straightens nothing is not worth moving boxes that were placed well.
-pub fn arranged(d: &Diagram) -> Layout {
+pub fn arranged(d: &Diagram, router: &Router) -> Layout {
     let score = |l: &Layout| {
-        let r = route(d, l);
+        let r = route(d, router, l);
         Standing::of(&r.edges, &r.failed)
     };
-    let [columned, plain] = super::layout::layouts(d).map(|l| aligned(d, l));
+    let [columned, plain] = super::layout::layouts(d).map(|l| aligned(d, router, l));
     let (c, p) = (score(&columned), score(&plain));
     if c.flaws() <= p.flaws() && c.bends < p.bends {
         columned
@@ -448,14 +449,15 @@ pub fn arranged(d: &Diagram) -> Layout {
 
 /// Grows end boxes where that lets a relation run straight (`core::grow`).
 /// Notes keep their size.
-pub fn grown(d: &Diagram, g: Layout) -> Layout {
+pub fn grown(d: &Diagram, router: &Router, g: Layout) -> Layout {
     let growable = (0..d.nodes.len()).map(|n| n != 0 && d.nodes[n].children.is_empty() && d.nodes[n].kind != Kind::Note).collect();
     let room = frame(d).room(&g.rects, growable, d.edges.iter().map(|edge| (edge.from, edge.to)).collect());
-    let rects = grow::grow(g.rects.clone(), &room, |rects| route(d, &Layout { rects: rects.to_vec(), labels: g.labels.clone() }).edges);
+    let rects =
+        grow::grow(g.rects.clone(), &room, |rects| route(d, router, &Layout { rects: rects.to_vec(), labels: g.labels.clone() }).edges);
     Layout { rects, ..g }
 }
 
-pub fn route(d: &Diagram, g: &Layout) -> Routes {
+pub fn route(d: &Diagram, router: &Router, g: &Layout) -> Routes {
     let table = settled(d, g);
     let trees: Vec<Tree> = owners(d).into_iter().filter_map(|owner| tree(d, g, &table, owner)).collect();
     let in_tree = |e: usize| trees.iter().any(|t| t.edges.contains(&e));
@@ -482,7 +484,7 @@ pub fn route(d: &Diagram, g: &Layout) -> Routes {
         connections: free.iter().map(|&e| connection(d, g, &table, &slides, &avoid, e)).collect(),
         centred: true,
     };
-    let solution = router::route(&problem);
+    let solution = router.route(&problem);
     let routed = free.iter().copied().zip(solution.paths);
     let from_trees = trees.iter().flat_map(|t| t.edges.iter().copied().zip(t.paths.iter().cloned()));
     let mut edges = vec![Vec::new(); d.edges.len()];

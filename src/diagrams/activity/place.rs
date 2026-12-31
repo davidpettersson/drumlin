@@ -366,7 +366,7 @@ fn place_while(l: &While, origins: &Origins, axis: f64, y: f64, stacked: bool) -
     let in_loop = edge(vec![(axis, merge_top + 2.0 * HALF), (axis, decision_top)]);
     let mut drawn = Layout {
         nodes: vec![diamond(NodeKind::Merge, axis, merge_top), diamond(NodeKind::Decision, axis, decision_top)],
-        labels: vec![beside_vertical(&l.guard, axis, decision_bottom), at_right_corner(&Guard::new("else"), axis, cd)],
+        labels: vec![beside_vertical(&l.guard, axis, decision_bottom), at_right_corner(&l.otherwise, axis, cd)],
         edges: vec![back, test, in_loop],
         ..place_risen(&l.risen, axis, merge_top, true)
     };
@@ -389,7 +389,7 @@ fn place_repeat(l: &Repeat, origins: &Origins, axis: f64, y: f64, stacked: bool)
     let up = connect(&body.exit, &Port { x: axis, y: decision_top, band: decision_top, span: None });
     let mut drawn = Layout {
         nodes: vec![diamond(NodeKind::Merge, axis, merge_top), diamond(NodeKind::Decision, axis, decision_top)],
-        labels: vec![beside_vertical(&l.guard, axis, decision_bottom), at_left_corner(&Guard::new("else"), axis, cd)],
+        labels: vec![beside_vertical(&l.guard, axis, decision_bottom), at_left_corner(&l.otherwise, axis, cd)],
         edges: vec![back, down, up],
         ..place_risen(&l.risen, axis, merge_top, true)
     };

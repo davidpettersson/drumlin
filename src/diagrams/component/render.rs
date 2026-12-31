@@ -13,7 +13,7 @@ use crate::core::labels::Placer;
 use crate::core::layered::Layout;
 use crate::core::style::{Role, Style};
 use crate::core::svg::{bound, circle, document, draw_with, n, path, rect, text, Anchor, Mark, TextStyle};
-use crate::core::text::{name_width, small_width};
+use crate::core::text::Face;
 
 fn guillemets(stereotype: &str) -> String {
     format!("\u{ab}{stereotype}\u{bb}")
@@ -28,22 +28,22 @@ fn component_icon(right: f64, top: f64, style: Style) -> Vec<Mark> {
         .collect()
 }
 
-fn component_labels(node: &Node, r: Rect) -> Vec<Mark> {
+fn component_labels(face: Face, node: &Node, r: Rect) -> Vec<Mark> {
     let stereo = node.stereotype.as_deref().map(guillemets);
     let middle = r.x + r.w / 2.0;
     if !node.children.is_empty() {
         // 9.2.4: name and keywords are centred, keywords above the name.
         let name_y = r.y + if stereo.is_some() { 40.0 } else { 24.0 };
-        let stereo_mark = stereo.iter().map(|s| text(middle, r.y + 22.0, s, TextStyle::Stereotype, Anchor::Middle));
-        return stereo_mark.chain([text(middle, name_y, &node.name, TextStyle::Name, Anchor::Middle)]).collect();
+        let stereo_mark = stereo.iter().map(|s| text(face, middle, r.y + 22.0, s, TextStyle::Stereotype, Anchor::Middle));
+        return stereo_mark.chain([text(face, middle, name_y, &node.name, TextStyle::Name, Anchor::Middle)]).collect();
     }
     let baseline = r.y + r.h / 2.0 + 4.5;
     match stereo {
         Some(s) => vec![
-            text(middle, baseline - 9.0, &s, TextStyle::Stereotype, Anchor::Middle),
-            text(middle, baseline + 8.0, &node.name, TextStyle::Name, Anchor::Middle),
+            text(face, middle, baseline - 9.0, &s, TextStyle::Stereotype, Anchor::Middle),
+            text(face, middle, baseline + 8.0, &node.name, TextStyle::Name, Anchor::Middle),
         ],
-        None => vec![text(middle, baseline, &node.name, TextStyle::Name, Anchor::Middle)],
+        None => vec![text(face, middle, baseline, &node.name, TextStyle::Name, Anchor::Middle)],
     }
 }
 
@@ -57,17 +57,18 @@ fn outline(node: &Node) -> Role {
 }
 
 fn node_shape(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
+    let face = style.face();
     match node.kind {
         Kind::Root => Vec::new(),
         Kind::Package => {
-            let tab = name_width(&node.name) + 24.0;
-            let label = text(r.x + 12.0, r.y + 16.5, &node.name, TextStyle::Name, Anchor::Start);
+            let tab = face.name_width(&node.name) + 24.0;
+            let label = text(face, r.x + 12.0, r.y + 16.5, &node.name, TextStyle::Name, Anchor::Start);
             folder(r, tab, PACKAGE_TAB, style.class(outline(node))).into_iter().chain([label]).collect()
         }
         Kind::Note => note(r, &node.name, style),
         Kind::Component => {
             let body = rect(r, &format!("class=\"{}\"", style.class(outline(node))));
-            [vec![body], component_icon(r.right(), r.y, style), component_labels(node, r)].concat()
+            [vec![body], component_icon(r.right(), r.y, style), component_labels(face, node, r)].concat()
         }
     }
 }
@@ -79,6 +80,7 @@ fn draw_node(d: &Diagram, g: &Layout, i: usize) -> Vec<Mark> {
 }
 
 fn draw_stub(placer: Placer, d: &Diagram, geometry: &StubGeom) -> (Placer, Vec<Mark>) {
+    let face = d.style.face();
     let stub = &d.stubs[geometry.stub];
     let (dx, dy) = geometry.side.out();
     let length = STUB + stub_port_label(d, stub);
@@ -90,22 +92,22 @@ fn draw_stub(placer: Placer, d: &Diagram, geometry: &StubGeom) -> (Placer, Vec<M
         super::model::Role::Provided => vec![circle((tip.0 + dx * 6.0, tip.1 + dy * 6.0), 6.0, style.class(Role::Box))],
         super::model::Role::Required => socket((tip.0 + dx * 8.0, tip.1 + dy * 8.0), (dx, dy), style.class(Role::Line)),
     };
-    let w = small_width(&stub.interface);
+    let w = face.small_width(&stub.interface);
     let middle = (tip.0 + dx * 6.0, tip.1 + dy * 6.0);
     let (label, occupied) = if geometry.side.is_vertical_edge() {
         (
-            text(middle.0, middle.1 - 12.0, &stub.interface, TextStyle::Small, Anchor::Middle),
+            text(face, middle.0, middle.1 - 12.0, &stub.interface, TextStyle::Small, Anchor::Middle),
             Rect { x: middle.0 - w / 2.0, y: middle.1 - 24.0, w, h: 14.0 },
         )
     } else if geometry.name_beyond {
         let baseline = if dy < 0.0 { middle.1 - 12.0 } else { middle.1 + 20.0 };
         (
-            text(middle.0, baseline, &stub.interface, TextStyle::Small, Anchor::Middle),
+            text(face, middle.0, baseline, &stub.interface, TextStyle::Small, Anchor::Middle),
             Rect { x: middle.0 - w / 2.0, y: baseline - 12.0, w, h: 14.0 },
         )
     } else {
         (
-            text(middle.0 + 12.0, middle.1 + 4.0, &stub.interface, TextStyle::Small, Anchor::Start),
+            text(face, middle.0 + 12.0, middle.1 + 4.0, &stub.interface, TextStyle::Small, Anchor::Start),
             Rect { x: middle.0 + 10.0, y: middle.1 - 7.0, w, h: 14.0 },
         )
     };
@@ -114,11 +116,12 @@ fn draw_stub(placer: Placer, d: &Diagram, geometry: &StubGeom) -> (Placer, Vec<M
 }
 
 fn draw_assembly(placer: Placer, points: &[Point], label: &str, direction: Direction, style: Style) -> (Placer, Vec<Mark>) {
+    let face = style.face();
     let i = glyph_segment(points, direction);
     let (a, b) = (points[i], points[i + 1]);
     let l = segment_length(a, b);
     let (dx, dy) = ((b.0 - a.0) / l.max(0.001), (b.1 - a.1) / l.max(0.001));
-    let w = small_width(label);
+    let w = face.small_width(label);
     let horizontal = a.1 == b.1;
     let label_box = |c: Point| {
         if horizontal {
@@ -150,7 +153,7 @@ fn draw_assembly(placer: Placer, points: &[Point], label: &str, direction: Direc
     let marks = [
         vec![path(&style.line(&first), style.class(Role::Line)), path(&style.line(&second), style.class(Role::Line))],
         socket(c, (dx, dy), style.class(Role::Line)),
-        vec![circle(c, ball_r, style.class(Role::Box)), text(x, y, label, TextStyle::Small, anchor)],
+        vec![circle(c, ball_r, style.class(Role::Box)), text(face, x, y, label, TextStyle::Small, anchor)],
     ]
     .concat();
     (placer.occupy(label_box(c)).occupy(glyph_box(c)).name(label_box(c)), marks)
@@ -159,6 +162,7 @@ fn draw_assembly(placer: Placer, points: &[Point], label: &str, direction: Direc
 /// A dependency from a socket to a lollipop drawn apart on one segment, for ends
 /// that may not use ball-and-socket (10.4.4, Figure 11.46).
 fn draw_wired(placer: Placer, points: &[Point], label: &str, direction: Direction, style: Style) -> (Placer, Vec<Mark>) {
+    let face = style.face();
     let i = glyph_segment(points, direction);
     let (a, b) = (points[i], points[i + 1]);
     let l = segment_length(a, b);
@@ -166,7 +170,7 @@ fn draw_wired(placer: Placer, points: &[Point], label: &str, direction: Directio
     // On a short segment the dependency shortens before the stubs do.
     let (socket_r, ball_r) = (SOCKET_R, BALL_R);
     let half = ((l - 2.0 * CLEARANCE - socket_r - ball_r) / 2.0).clamp(12.0, WIRE_HALF);
-    let w = small_width(label);
+    let w = face.small_width(label);
     let horizontal = a.1 == b.1;
     // A run may have another connector beside it, so a name can take either
     // side (above first on a horizontal run), and on a vertical run step along
@@ -212,7 +216,7 @@ fn draw_wired(placer: Placer, points: &[Point], label: &str, direction: Directio
             arrowhead(&arrow, style.class(Role::DashedHead)),
         ],
         socket(socket_at, (dx, dy), style.class(Role::Line)),
-        vec![circle(ball_at, ball_r, style.class(Role::Box)), text(x, y, label, TextStyle::Small, anchor)],
+        vec![circle(ball_at, ball_r, style.class(Role::Box)), text(face, x, y, label, TextStyle::Small, anchor)],
     ]
     .concat();
     (placer.occupy(label_box(c, far, step)).occupy(glyph_box(c)).name(label_box(c, far, step)), marks)
@@ -249,17 +253,17 @@ fn draw_port(d: &Diagram, port: &PortGeom) -> Vec<Mark> {
     let (tx, ty, anchor, _) = port_label(d, port);
     vec![
         rect(Rect { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }, &format!("class=\"{}\"", d.style.class(Role::Box))),
-        text(tx, ty, &d.ports[port.port].name, TextStyle::Small, anchor),
+        text(d.style.face(), tx, ty, &d.ports[port.port].name, TextStyle::Small, anchor),
     ]
 }
 
-fn draw_edge_label(placer: Placer, edge: &Edge, points: &[Point]) -> (Placer, Vec<Mark>) {
+fn draw_edge_label(face: Face, placer: Placer, edge: &Edge, points: &[Point]) -> (Placer, Vec<Mark>) {
     let label = match (edge.kind, points.len() < 2, &edge.label) {
         (EdgeKind::Assembly | EdgeKind::Wired, _, _) | (_, true, _) | (_, _, None) => return (placer, Vec::new()),
         (_, false, Some(label)) => label,
     };
-    let (placer, at) = placer.place(points, small_width(label) + 4.0);
-    (placer, vec![text(at.x, at.y, label, TextStyle::SmallHalo, at.anchor)])
+    let (placer, at) = placer.place(points, face.small_width(label) + 4.0);
+    (placer, vec![text(face, at.x, at.y, label, TextStyle::SmallHalo, at.anchor)])
 }
 
 /// Everything fixed before movable labels: leaf boxes, lines, container
@@ -271,7 +275,7 @@ fn fixed_occupancy(d: &Diagram, g: &Layout, r: &Routes) -> Placer {
     // A package's name tab is drawn like a box, so labels keep off it too.
     let tabs = (1..d.nodes.len()).filter(|&n| d.nodes[n].kind == Kind::Package).map(|n| Rect {
         h: PACKAGE_TAB,
-        w: name_width(&d.nodes[n].name) + 24.0,
+        w: d.style.face().name_width(&d.nodes[n].name) + 24.0,
         ..g.rects[n]
     });
     let placer = Placer::default().occupy_all(leaves).occupy_all(port_names).occupy_all(tabs);
@@ -308,7 +312,8 @@ pub fn parts(d: &Diagram, g: &Layout, r: &Routes) -> Parts {
     let (placer, stubs) = draw_with(placer, &r.stubs, |placer, stub| draw_stub(placer, d, stub));
     let (placer, edges) = draw_each(placer, d.edges.iter().zip(&r.edges), |placer, (edge, points)| draw_edge(placer, d, edge, points));
     let ports: Vec<Mark> = r.ports.iter().flat_map(|port| draw_port(d, port)).collect();
-    let (_, labels) = draw_each(placer, d.edges.iter().zip(&r.edges), |placer, (edge, points)| draw_edge_label(placer, edge, points));
+    let (_, labels) =
+        draw_each(placer, d.edges.iter().zip(&r.edges), |placer, (edge, points)| draw_edge_label(d.style.face(), placer, edge, points));
     Parts { nodes, stubs, edges, ports, labels }
 }
 

@@ -12,7 +12,7 @@ use super::layout::{NodeKind, GUARD_LINE, NAME_LINE};
 use super::model::*;
 use crate::core::geometry::{snap_up, GRID};
 use crate::core::glyphs::{note_size_wrapped, NOTE_WRAP};
-use crate::core::text::{name_width, small_width, wrap, FONT, SMALL};
+use crate::core::text::{Face, FONT, SMALL};
 use std::collections::BTreeMap;
 
 pub(super) const GAP: f64 = 32.0;
@@ -84,8 +84,8 @@ pub(super) struct Size {
 }
 
 /// The size of a note with this text.
-fn note_size(text: &str, wrap: f64) -> Size {
-    let (w, h) = note_size_wrapped(text, wrap);
+fn note_size(face: Face, text: &str, wrap: f64) -> Size {
+    let (w, h) = note_size_wrapped(face, text, wrap);
     Size { w, h }
 }
 
@@ -97,9 +97,9 @@ pub(super) struct Guard {
 }
 
 impl Guard {
-    pub fn new(text: &str) -> Guard {
-        let lines = wrap(&format!("[{text}]"), SMALL, GUARD_WRAP);
-        let w = lines.iter().map(|line| small_width(line)).fold(0.0, f64::max).ceil();
+    pub fn new(face: Face, text: &str) -> Guard {
+        let lines = face.wrap(&format!("[{text}]"), SMALL, GUARD_WRAP);
+        let w = lines.iter().map(|line| face.small_width(line)).fold(0.0, f64::max).ceil();
         let h = lines.len() as f64 * GUARD_LINE + 2.0;
         Guard { lines, w, h }
     }
@@ -241,6 +241,8 @@ pub(super) struct Column {
 #[derive(Clone, Debug)]
 pub(super) struct While {
     pub guard: Guard,
+    /// The guard on the other way out of the decision.
+    pub otherwise: Guard,
     pub body: Seq,
     pub risen: Risen,
     pub head_gap: f64,
@@ -254,6 +256,8 @@ pub(super) struct While {
 #[derive(Clone, Debug)]
 pub(super) struct Repeat {
     pub guard: Guard,
+    /// The guard on the other way out of the decision.
+    pub otherwise: Guard,
     pub body: Seq,
     pub risen: Risen,
     pub tail_gap: f64,
@@ -271,9 +275,9 @@ pub(super) fn half(w: f64) -> f64 {
 pub(super) type Outside = i8;
 
 /// A box around its text, `extra` wider for the point or notch of a signal.
-fn text_box(kind: NodeKind, text: &str, extra: f64) -> Leaf {
-    let lines = wrap(text, FONT, TEXT_WRAP);
-    let widest = lines.iter().map(|line| name_width(line)).fold(0.0, f64::max);
+fn text_box(face: Face, kind: NodeKind, text: &str, extra: f64) -> Leaf {
+    let lines = face.wrap(text, FONT, TEXT_WRAP);
+    let widest = lines.iter().map(|line| face.name_width(line)).fold(0.0, f64::max);
     let h = snap_up(lines.len() as f64 * NAME_LINE + 16.0, 16.0);
     let w = snap_up(widest + 32.0 + extra, 16.0).max(80.0);
     Leaf { kind, lines, size: Size { w, h }, note: None }
@@ -283,9 +287,9 @@ fn dot(kind: NodeKind) -> Leaf {
     Leaf { kind, lines: Vec::new(), size: Size { w: 16.0, h: 16.0 }, note: None }
 }
 
-fn size_leaf(stmt: &Stmt, leaf: Leaf, outside: Outside) -> Sized {
+fn size_leaf(face: Face, stmt: &Stmt, leaf: Leaf, outside: Outside) -> Sized {
     let Size { w, h } = leaf.size;
-    let note = stmt.note.as_ref().map(|text| SideNote { text: text.clone(), size: note_size(text, NOTE_WRAP), left: outside < 0 });
+    let note = stmt.note.as_ref().map(|text| SideNote { text: text.clone(), size: note_size(face, text, NOTE_WRAP), left: outside < 0 });
     let mut reach = Reach::default();
     reach.widen(stmt.lane, half(w), half(w));
     if let Some(note) = &note {
@@ -298,8 +302,8 @@ fn size_leaf(stmt: &Stmt, leaf: Leaf, outside: Outside) -> Sized {
     Sized { shape, lane: stmt.lane, exit_lane: Some(stmt.lane), reach, height, exit_guard_h: 0.0 }
 }
 
-pub(super) fn size_seq(flow: &[Stmt], outside: Outside) -> Seq {
-    let blocks: Vec<Sized> = flow.iter().map(|stmt| size_stmt(stmt, outside)).collect();
+pub(super) fn size_seq(face: Face, flow: &[Stmt], outside: Outside) -> Seq {
+    let blocks: Vec<Sized> = flow.iter().map(|stmt| size_stmt(face, stmt, outside)).collect();
     let gaps: Vec<f64> = blocks
         .windows(2)
         .map(|pair| {
@@ -318,12 +322,12 @@ pub(super) fn size_seq(flow: &[Stmt], outside: Outside) -> Seq {
 
 impl Risen {
     /// The statement's note and the decision's subject, above the opening node.
-    fn of(stmt: &Stmt, subject: Option<&str>) -> Risen {
-        let note = |text: String, wrap: f64, left: bool| RisenNote { size: note_size(&text, wrap), text, wrap, left };
+    fn of(face: Face, stmt: &Stmt, subject: Option<&str>) -> Risen {
+        let note = |text: String, wrap: f64, left: bool| RisenNote { size: note_size(face, &text, wrap), text, wrap, left };
         let keyword_note = subject.map(|s| {
             // Exactly the keyword's width, so it takes a line to itself.
-            let longest = s.split_whitespace().map(small_width).fold(0.0, f64::max);
-            let wrap_at = small_width("\u{ab}decisionInput\u{bb}").max(longest) + 1.0;
+            let longest = s.split_whitespace().map(|word| face.small_width(word)).fold(0.0, f64::max);
+            let wrap_at = face.small_width("\u{ab}decisionInput\u{bb}").max(longest) + 1.0;
             note(format!("\u{ab}decisionInput\u{bb} {s}"), wrap_at, false)
         });
         let user_note = stmt.note.as_ref().map(|text| note(text.clone(), NOTE_WRAP, subject.is_some()));
@@ -371,12 +375,12 @@ struct Branch<'a> {
     body: &'a [Stmt],
 }
 
-fn size_split(stmt: &Stmt, is_fork: bool, branches: &[Branch], subject: Option<&str>, outside: Outside) -> Sized {
+fn size_split(face: Face, stmt: &Stmt, is_fork: bool, branches: &[Branch], subject: Option<&str>, outside: Outside) -> Sized {
     let home = stmt.lane;
     let facts: Vec<ArmFacts> = branches.iter().map(|branch| ArmFacts::of(branch.body)).collect();
-    let guards: Vec<Option<Guard>> = branches.iter().map(|branch| branch.guard.map(Guard::new)).collect();
+    let guards: Vec<Option<Guard>> = branches.iter().map(|branch| branch.guard.map(|guard| Guard::new(face, guard))).collect();
     let plan = Plan::of(&facts, home, is_fork);
-    let seqs: Vec<Seq> = branches.iter().zip(plan.note_sides(outside)).map(|(branch, side)| size_seq(branch.body, side)).collect();
+    let seqs: Vec<Seq> = branches.iter().zip(plan.note_sides(outside)).map(|(branch, side)| size_seq(face, branch.body, side)).collect();
     let per_arm = || seqs.iter().zip(&guards).zip(&plan.tails);
     let reaches: Vec<Reach> = per_arm().map(|((seq, guard), &tail)| arm_reach(seq, guard.as_ref(), home, tail)).collect();
     let minimums: Vec<f64> =
@@ -385,7 +389,7 @@ fn size_split(stmt: &Stmt, is_fork: bool, branches: &[Branch], subject: Option<&
     let tops = tops(&reaches, &seqs);
     let band = seqs.iter().zip(&tops).map(|(seq, top)| top + seq.height).fold(0.0, f64::max);
 
-    let risen = Risen::of(stmt, subject);
+    let risen = Risen::of(face, stmt, subject);
     let opener_half = if is_fork { GRID } else { HALF };
     let around = Extent { left: opener_half, right: opener_half }.max(risen.extent()).max(corner_room(&guards, &plan));
     let mut reach = Reach::default();
@@ -446,12 +450,13 @@ fn exit_column(reach: &Reach, home: usize, clear: f64) -> Column {
     Column { lane, distance: if lane == home { right.max(clear) + LOOP_GAP } else { right + LOOP_GAP } }
 }
 
-fn size_while(stmt: &Stmt, guard: &str, body: &[Stmt], outside: Outside) -> Sized {
+fn size_while(face: Face, stmt: &Stmt, guard: &str, body: &[Stmt], outside: Outside) -> Sized {
     let home = stmt.lane;
-    let body = size_seq(body, outside);
-    let guard = Guard::new(guard);
-    let else_room = snap_up(Guard::new("else").w + 16.0, GRID);
-    let risen = Risen::of(stmt, None);
+    let body = size_seq(face, body, outside);
+    let guard = Guard::new(face, guard);
+    let otherwise = Guard::new(face, "else");
+    let else_room = snap_up(otherwise.w + 16.0, GRID);
+    let risen = Risen::of(face, stmt, None);
     let back = back_column(&body.reach, home, HALF);
     let exit = exit_column(&body.reach, home, HALF + else_room.max(snap_up(guard.w + 16.0, GRID)));
     let tail_gap = if body.exit_guard_h() > 0.0 { snap_up(body.exit_guard_h() + 8.0, GRID) } else { 16.0 };
@@ -463,16 +468,17 @@ fn size_while(stmt: &Stmt, guard: &str, body: &[Stmt], outside: Outside) -> Size
     reach.widen(exit.lane, 0.0, exit.distance);
     reach.widen(home, HALF, (HALF + else_room).max(snap_up(guard.w + 8.0, GRID)));
     reach.widen(home, risen.extent().left, risen.extent().right);
-    let shape = Shape::While(Box::new(While { guard, body, risen, head_gap, tail_gap, back, exit }));
+    let shape = Shape::While(Box::new(While { guard, otherwise, body, risen, head_gap, tail_gap, back, exit }));
     Sized { shape, lane: home, exit_lane: Some(home), reach, height, exit_guard_h: 0.0 }
 }
 
-fn size_repeat(stmt: &Stmt, body: &[Stmt], guard: &str, outside: Outside) -> Sized {
+fn size_repeat(face: Face, stmt: &Stmt, body: &[Stmt], guard: &str, outside: Outside) -> Sized {
     let home = stmt.lane;
-    let body = size_seq(body, outside);
-    let guard = Guard::new(guard);
-    let else_room = snap_up(Guard::new("else").w + 16.0, GRID);
-    let risen = Risen::of(stmt, None);
+    let body = size_seq(face, body, outside);
+    let guard = Guard::new(face, guard);
+    let otherwise = Guard::new(face, "else");
+    let else_room = snap_up(otherwise.w + 16.0, GRID);
+    let risen = Risen::of(face, stmt, None);
     let back = back_column(&body.reach, home, HALF + else_room);
     let tail_gap = body.tail_gap(home);
     let height = risen.height + 2.0 * HALF + GAP + body.height + tail_gap + 2.0 * HALF;
@@ -481,29 +487,29 @@ fn size_repeat(stmt: &Stmt, body: &[Stmt], guard: &str, outside: Outside) -> Siz
     reach.widen(home, HALF + else_room, HALF.max(snap_up(guard.w + 8.0, GRID)));
     reach.widen(home, risen.extent().left, risen.extent().right);
     let exit_guard_h = guard.h;
-    let shape = Shape::Repeat(Box::new(Repeat { guard, body, risen, tail_gap, back }));
+    let shape = Shape::Repeat(Box::new(Repeat { guard, otherwise, body, risen, tail_gap, back }));
     Sized { shape, lane: home, exit_lane: Some(home), reach, height, exit_guard_h }
 }
 
-fn size_stmt(stmt: &Stmt, outside: Outside) -> Sized {
+fn size_stmt(face: Face, stmt: &Stmt, outside: Outside) -> Sized {
     let leaf = match &stmt.kind {
         Kind::Start => dot(NodeKind::Start),
         Kind::Stop => dot(NodeKind::Stop),
         Kind::End => dot(NodeKind::End),
-        Kind::Action(text) => text_box(NodeKind::Action, text, 0.0),
-        Kind::Object(text) => text_box(NodeKind::Object, text, 0.0),
-        Kind::Send(text) => text_box(NodeKind::Send, text, 16.0),
-        Kind::Accept(text) => text_box(NodeKind::Accept, text, 16.0),
+        Kind::Action(text) => text_box(face, NodeKind::Action, text, 0.0),
+        Kind::Object(text) => text_box(face, NodeKind::Object, text, 0.0),
+        Kind::Send(text) => text_box(face, NodeKind::Send, text, 16.0),
+        Kind::Accept(text) => text_box(face, NodeKind::Accept, text, 16.0),
         Kind::Decision { subject, arms } => {
             let branches: Vec<Branch> = arms.iter().map(|arm| Branch { guard: Some(&arm.guard), body: &arm.body }).collect();
-            return size_split(stmt, false, &branches, subject.as_deref(), outside);
+            return size_split(face, stmt, false, &branches, subject.as_deref(), outside);
         }
         Kind::Fork(bodies) => {
             let branches: Vec<Branch> = bodies.iter().map(|body| Branch { guard: None, body }).collect();
-            return size_split(stmt, true, &branches, None, outside);
+            return size_split(face, stmt, true, &branches, None, outside);
         }
-        Kind::While { guard, body } => return size_while(stmt, guard, body, outside),
-        Kind::Repeat { body, guard } => return size_repeat(stmt, body, guard, outside),
+        Kind::While { guard, body } => return size_while(face, stmt, guard, body, outside),
+        Kind::Repeat { body, guard } => return size_repeat(face, stmt, body, guard, outside),
     };
-    size_leaf(stmt, leaf, outside)
+    size_leaf(face, stmt, leaf, outside)
 }

@@ -9,6 +9,7 @@ use super::model::*;
 use super::steps::{deepest, lifeline, ArrowStep, OperandSteps, Step};
 use crate::core::geometry::{snap_up, Side, GRID};
 use crate::core::glyphs::note_size;
+use crate::core::text::Face;
 
 /// The least length of a boundary stub.
 const STUB: f64 = 64.0;
@@ -29,10 +30,10 @@ pub(super) struct Columns {
 }
 
 /// Places the lifelines, under heads as wide as `heads`.
-pub(super) fn columns(steps: &[Step], heads: &[f64]) -> Columns {
+pub(super) fn columns(face: Face, steps: &[Step], heads: &[f64]) -> Columns {
     let reach: Vec<Reach> = deepest(steps, heads.len()).into_iter().map(reach_of).collect();
     let scan = ColumnScan { reach: &reach, heads, participants: heads.len(), frames: 0 };
-    let gaps: Vec<Gap> = steps.iter().flat_map(|s| step_gaps(&scan, s)).collect();
+    let gaps: Vec<Gap> = steps.iter().flat_map(|s| step_gaps(face, &scan, s)).collect();
     Columns { xs: solve(heads, &gaps), reach }
 }
 
@@ -78,13 +79,13 @@ fn left_of(scan: &ColumnScan, l: usize, need: f64) -> Option<Gap> {
     (l > 0).then(|| Gap { i: l - 1, j: l, gap: need + frame_margin(scan) + scan.reach[l - 1].right + scan.reach[l].left })
 }
 
-fn arrow_gaps(scan: &ColumnScan, a: &ArrowStep) -> Vec<Gap> {
+fn arrow_gaps(face: Face, scan: &ColumnScan, a: &ArrowStep) -> Vec<Gap> {
     let label = a.message.label.as_deref().unwrap_or("");
-    let own = |max| widest(&wrapped(label, max));
+    let own = |max| widest(face, &wrapped(face, label, max));
     let m = &a.message;
     match (m.from, m.to) {
         (End::Boundary(side), End::Life(l)) | (End::Life(l), End::Boundary(side)) => {
-            let need = stub_length(label) + 16.0;
+            let need = stub_length(face, label) + 16.0;
             match side {
                 Side::Left => left_of(scan, l, need).into_iter().collect(),
                 _ => right_of(scan, l, need).into_iter().collect(),
@@ -111,8 +112,8 @@ fn arrow_gaps(scan: &ColumnScan, a: &ArrowStep) -> Vec<Gap> {
     }
 }
 
-pub(super) fn stub_length(label: &str) -> f64 {
-    let own = widest(&wrapped(label, LABEL_WRAP));
+pub(super) fn stub_length(face: Face, label: &str) -> f64 {
+    let own = widest(face, &wrapped(face, label, LABEL_WRAP));
     snap_up((own + STUB_ENDS).max(STUB), GRID)
 }
 
@@ -131,12 +132,12 @@ fn step_columns(step: &Step) -> Vec<usize> {
     }
 }
 
-fn step_gaps(scan: &ColumnScan, step: &Step) -> Vec<Gap> {
+fn step_gaps(face: Face, scan: &ColumnScan, step: &Step) -> Vec<Gap> {
     match step {
-        Step::Arrow(a) => arrow_gaps(scan, a),
+        Step::Arrow(a) => arrow_gaps(face, scan, a),
         Step::Close(..) | Step::Destroy(_) => Vec::new(),
         Step::Note(place, _, text) => {
-            let (w, _) = note_size(text);
+            let (w, _) = note_size(face, text);
             match place {
                 NotePlace::LeftOf(l) => left_of(scan, *l, w + 16.0).into_iter().collect(),
                 NotePlace::RightOf(l) => right_of(scan, *l, w + 16.0).into_iter().collect(),
@@ -154,31 +155,41 @@ fn step_gaps(scan: &ColumnScan, step: &Step) -> Vec<Gap> {
             }
         }
         Step::Ref(lo, hi, text) => {
-            let need = widest(&wrapped(text, LABEL_WRAP)) + 2.0 * tab_width("ref", REF_TAB_HEIGHT) + 16.0;
+            let need = widest(face, &wrapped(face, text, LABEL_WRAP)) + 2.0 * tab_width(face, "ref", REF_TAB_HEIGHT) + 16.0;
             if lo == hi {
                 [left_of(scan, *lo, need / 2.0 + 8.0), right_of(scan, *lo, need / 2.0 + 8.0)].into_iter().flatten().collect()
             } else {
                 vec![Gap { i: *lo, j: *hi, gap: need }]
             }
         }
-        Step::Frame(operator, bounds, operands) => frame_gaps(scan, step, *operator, bounds, operands),
+        Step::Frame(operator, bounds, operands) => frame_gaps(face, scan, step, *operator, bounds, operands),
     }
 }
 
 /// Room for the tab and the longest guard, then the nested contents' own needs.
-fn frame_gaps(scan: &ColumnScan, frame: &Step, operator: Operator, bounds: &Option<String>, operands: &[OperandSteps]) -> Vec<Gap> {
+fn frame_gaps(
+    face: Face,
+    scan: &ColumnScan,
+    frame: &Step,
+    operator: Operator,
+    bounds: &Option<String>,
+    operands: &[OperandSteps],
+) -> Vec<Gap> {
     let columns = step_columns(frame);
     let (lo, hi) = (columns.iter().copied().min().unwrap_or(0), columns.iter().copied().max().unwrap_or(0));
-    let tab = tab_width(&operator_text(operator, bounds), TAB_HEIGHT);
-    let guard =
-        operands.iter().filter_map(|o| o.guard.as_deref()).map(|g| widest(&wrapped(&format!("[{g}]"), LABEL_WRAP))).fold(0.0, f64::max);
+    let tab = tab_width(face, &operator_text(operator, bounds), TAB_HEIGHT);
+    let guard = operands
+        .iter()
+        .filter_map(|o| o.guard.as_deref())
+        .map(|g| widest(face, &wrapped(face, &format!("[{g}]"), LABEL_WRAP)))
+        .fold(0.0, f64::max);
     let need = tab + 8.0 + guard + 20.0;
     let own = if lo == hi { right_of(scan, lo, need - FRAME_INSET).into_iter().collect() } else { vec![Gap { i: lo, j: hi, gap: need }] };
     let height = nesting(frame) as f64 + 1.0;
     let inset = height * FRAME_INSET + 8.0;
     let edges = [left_of(scan, lo, inset), right_of(scan, hi, inset)].into_iter().flatten();
     let nested = ColumnScan { reach: scan.reach, heads: scan.heads, participants: scan.participants, frames: scan.frames + 1 };
-    let inner: Vec<Gap> = operands.iter().flat_map(|o| &o.steps).flat_map(|s| step_gaps(&nested, s)).collect();
+    let inner: Vec<Gap> = operands.iter().flat_map(|o| &o.steps).flat_map(|s| step_gaps(face, &nested, s)).collect();
     own.into_iter().chain(edges).chain(inner).collect()
 }
 

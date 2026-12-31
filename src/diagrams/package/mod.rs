@@ -12,9 +12,11 @@ mod routing;
 mod scene;
 
 use crate::core::layered::Layout;
+use crate::core::router::Router;
 use crate::core::style::Style;
-use crate::core::text::with_face;
 use crate::diagrams::engine::LayoutEngine;
+#[cfg(test)]
+use crate::diagrams::quality::Setup;
 use crate::document::{self, Rendered};
 #[cfg(test)]
 use crate::syntax::Res;
@@ -26,18 +28,26 @@ pub use parse::parse;
 pub use scene::{figure, label_scene, lines, size};
 
 /// Parses, lays out, grows boxes and routes: the drawing that the quality
-/// measures start from, measured in the face of the caller's scope
-/// (`text::with_face`). A `chosen` engine wins over the source's.
+/// measures start from.
 #[cfg(test)]
-fn drawing(source: &str, chosen: Option<LayoutEngine>) -> Res<(Diagram, Layout, routing::Routes)> {
+fn drawing(source: &str, setup: Setup) -> Res<(Diagram, Layout, routing::Routes)> {
     let parsed = parse(source)?;
-    Ok(laid_out(Diagram { engine: chosen.unwrap_or(parsed.engine), ..parsed }))
+    let diagram = Diagram { engine: setup.engine.unwrap_or(parsed.engine), style: setup.style, ..parsed };
+    Ok(laid_out(diagram, &Router::default()))
 }
 
-/// Lays out a parsed diagram: what `render` draws, inside its style's face.
-fn laid_out(diagram: Diagram) -> (Diagram, Layout, routing::Routes) {
-    let geometry = routing::grown(&diagram, routing::arranged(&diagram));
-    let routes = routing::route(&diagram, &geometry);
+/// How many path searches the drawing takes.
+#[cfg(test)]
+pub fn searches(source: &str) -> Res<usize> {
+    let router = Router::default();
+    laid_out(parse(source)?, &router);
+    Ok(router.searches())
+}
+
+/// Lays out a parsed diagram: what `render` draws.
+fn laid_out(diagram: Diagram, router: &Router) -> (Diagram, Layout, routing::Routes) {
+    let geometry = routing::grown(&diagram, router, routing::arranged(&diagram, router));
+    let routes = routing::route(&diagram, router, &geometry);
     (diagram, geometry, routes)
 }
 
@@ -45,8 +55,6 @@ fn laid_out(diagram: Diagram) -> (Diagram, Layout, routing::Routes) {
 pub fn render(diagram: &Diagram, chosen: Option<LayoutEngine>, style: Option<Style>) -> Rendered {
     let (engine, style) = (chosen.unwrap_or(diagram.engine), style.unwrap_or(diagram.style));
     let diagram = Diagram { engine, style, ..diagram.clone() };
-    with_face(style.face(), || {
-        let (diagram, geometry, routes) = laid_out(diagram);
-        document::drawn(render::render(&diagram, &geometry, &routes), "connector", &routes.failed).after(&diagram.warnings)
-    })
+    let (diagram, geometry, routes) = laid_out(diagram, &Router::default());
+    document::drawn(render::render(&diagram, &geometry, &routes), "connector", &routes.failed).after(&diagram.warnings)
 }

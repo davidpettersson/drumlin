@@ -8,7 +8,7 @@
 use crate::core::align::{self, Align};
 use crate::core::geometry::{Direction, Rect};
 use crate::core::grow::{content, Room};
-use crate::core::layered::{self, Constraint, Graph, Insets, Layout, Spacing};
+use crate::core::layered::{self, Constraint, Graph, Insets, Layout, Orders, Spacing};
 use crate::core::metrics::Standing;
 
 /// The clear gap a line keeps from a box's outline.
@@ -34,9 +34,9 @@ pub(super) fn hint_constraint(hint: &Hint) -> Constraint {
 }
 
 /// The layout of `g` with chains in columns, and the layout without.
-pub(super) fn layouts(g: &Graph) -> [Layout; 2] {
+pub(super) fn layouts(g: &Graph, orders: &mut Orders) -> [Layout; 2] {
     let plain = Graph { spacing: Spacing { columns: false, ..g.spacing }, ..g.clone() };
-    [layered::layout(g), layered::layout(&plain)]
+    [layered::layout(g, orders), layered::layout(&plain, orders)]
 }
 
 /// A box's outline as obstacles, `CLEAR` wide. A box with a tab of size

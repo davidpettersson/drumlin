@@ -4,6 +4,7 @@
 //! Unit tests for the router.
 
 use super::grid::{blocked, route_afresh, simplify};
+use super::memory::Searches;
 use super::nudge::{is_orthogonal, SEPARATION};
 use super::*;
 use crate::core::{ends, metrics};
@@ -43,9 +44,9 @@ fn stairs(movable: bool) -> Problem {
 
 #[test]
 fn a_z_becomes_an_l_when_its_end_may_move() {
-    let fixed = route(&stairs(false));
+    let fixed = Router::default().route(&stairs(false));
     assert_eq!(metrics::bends(&fixed.paths[0]), 2);
-    let free = route(&stairs(true));
+    let free = Router::default().route(&stairs(true));
     assert_eq!(metrics::bends(&free.paths[0]), 1);
     let end = free.paths[0][free.paths[0].len() - 1];
     assert_eq!(end.0, 200.0, "the line meets the left side of the lower box");
@@ -57,7 +58,7 @@ fn a_head_keeps_a_straight_run_longer_than_itself() {
     assert_eq!(t.stem, (128.0, 50.0), "the first grid line at least 18px past the point at 106");
     let mut problem = stairs(false);
     problem.connections[0].to = problem.connections[0].to.reaching(18.0);
-    let path = &route(&problem).paths[0];
+    let path = &Router::default().route(&problem).paths[0];
     let last = path[path.len() - 2];
     assert!(path[path.len() - 1].1 - last.1 >= 18.0, "{path:?}");
 }
@@ -77,13 +78,13 @@ fn merging_lines_meet_at_one_junction() {
         connections: vec![into(&a), into(&b)],
         centred: false,
     };
-    let paths = route(&problem).paths;
+    let paths = Router::default().route(&problem).paths;
     assert!(ends::near_misses(&paths).is_empty(), "{paths:?}");
 }
 
 #[test]
 fn unobstructed_connection_is_straight() {
-    let solution = route(&across(vec![]));
+    let solution = Router::default().route(&across(vec![]));
     assert_eq!(solution.paths[0], vec![(96.0, 104.0), (400.0, 104.0)]);
     assert!(solution.failed.is_empty());
 }
@@ -91,21 +92,51 @@ fn unobstructed_connection_is_straight() {
 #[test]
 fn routing_is_deterministic() {
     let problem = across(vec![rect(200.0, 40.0, 96.0, 128.0)]);
-    assert_eq!(route_afresh(&problem), route_afresh(&problem));
+    assert_eq!(route_afresh(&problem, &mut Searches::default()), route_afresh(&problem, &mut Searches::default()));
 }
 
 #[test]
 fn a_remembered_route_is_the_route_afresh() {
+    let router = Router::default();
     let problem = across(vec![rect(200.0, 40.0, 96.0, 128.0)]);
-    let first = route(&problem);
-    assert_eq!(first, route_afresh(&problem));
-    assert_eq!(route(&problem), first);
+    let first = router.route(&problem);
+    assert_eq!(first, route_afresh(&problem, &mut Searches::default()));
+    assert_eq!(router.route(&problem), first);
+}
+
+/// Six boxes in two columns, each joined to every box of the other column but
+/// the one beside it, with the box `grown` larger than the others.
+fn columns(grown: usize) -> Problem {
+    let boxes: Vec<Rect> =
+        (0..6).map(|n| rect((n / 3) as f64 * 320.0, (n % 3) as f64 * 160.0, if n == grown { 112.0 } else { 96.0 }, 64.0)).collect();
+    let joined = (0..3).flat_map(|a| (3..6).map(move |b| (a, b))).filter(|&(a, b)| b != a + 3);
+    let connections = joined.map(|(a, b)| Connection {
+        from: Terminal::at((boxes[a].right(), boxes[a].y + 8.0 * (b - 1) as f64), Side::Right, 0.0),
+        to: Terminal::at((boxes[b].x, boxes[b].y + 16.0 * (a + 1) as f64), Side::Left, 0.0),
+        obstacles: boxes.iter().map(|r| r.inflate(8.0)).collect(),
+        strips: Strips::default(),
+    });
+    let connections = connections.collect();
+    Problem { walls: boxes.iter().map(|r| r.inflate(8.0)).collect(), bounds: boxes, connections, centred: false }
+}
+
+#[test]
+fn a_remembered_search_is_the_search_afresh() {
+    let (mut kept, mut afresh) = (Searches::default(), 0);
+    // The last problem has no box larger, the ones before each another one.
+    for grown in 0..7 {
+        let problem = columns(grown);
+        let mut fresh = Searches::default();
+        assert_eq!(route_afresh(&problem, &mut kept), route_afresh(&problem, &mut fresh), "box {grown} larger");
+        afresh += fresh.run;
+    }
+    assert!(kept.run < afresh, "{} searches with memory, {afresh} without", kept.run);
 }
 
 #[test]
 fn obstacles_are_avoided() {
     let obstacle = rect(200.0, 40.0, 96.0, 128.0);
-    let solution = route(&across(vec![obstacle]));
+    let solution = Router::default().route(&across(vec![obstacle]));
     assert!(solution.failed.is_empty());
     assert!(is_orthogonal(&solution.paths[0]));
     assert!(!segment_hits(&solution.paths[0], &obstacle));
@@ -116,7 +147,7 @@ fn soft_strips_divert_a_route_when_possible() {
     let mut problem = across(vec![]);
     problem.bounds.push(rect(200.0, 0.0, 96.0, 48.0));
     problem.connections[0].strips.horizontal = vec![rect(150.0, 100.0, 200.0, 8.0)];
-    let path = &route(&problem).paths[0];
+    let path = &Router::default().route(&problem).paths[0];
     assert!(path.len() > 2, "expected a detour: {path:?}");
 }
 
@@ -126,7 +157,7 @@ fn an_enclosed_goal_is_reported_as_failed() {
     let wall = rect(360.0, 40.0, 16.0, 128.0);
     problem.connections[0].obstacles =
         vec![wall, rect(344.0, 40.0, 128.0, 16.0), rect(344.0, 152.0, 128.0, 16.0), rect(464.0, 40.0, 16.0, 128.0)];
-    let solution = route(&problem);
+    let solution = Router::default().route(&problem);
     assert_eq!(solution.failed, vec![0]);
     assert_eq!(solution.paths[0].len(), 2);
 }
@@ -153,7 +184,7 @@ fn nudging_separates_lines_sharing_a_lane() {
         connections: vec![link(&boxes[0], &boxes[2]), link(&boxes[1], &boxes[3])],
         centred: false,
     };
-    let paths = route(&problem).paths;
+    let paths = Router::default().route(&problem).paths;
     assert!(paths.iter().all(|p| is_orthogonal(p)));
     assert_eq!(metrics::measure(&paths).overlaps, 0);
     assert_eq!(metrics::close_runs(&paths[0], &paths[1], SEPARATION), 0);
@@ -170,7 +201,7 @@ fn a_sliding_end_straightens_its_line() {
     };
     let problem =
         Problem { bounds: vec![a, b], walls: vec![a.inflate(8.0), b.inflate(8.0)], connections: vec![connection], centred: false };
-    let path = &route(&problem).paths[0];
+    let path = &Router::default().route(&problem).paths[0];
     assert_eq!(path.len(), 2, "expected a straight line: {path:?}");
     assert!((16.0..=80.0).contains(&path[0].0) && (56.0..=120.0).contains(&path[1].0));
 }

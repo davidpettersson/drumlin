@@ -12,37 +12,38 @@ use crate::core::labels::Placer;
 use crate::core::layered::Layout;
 use crate::core::style::{Role, Style};
 use crate::core::svg::{bound, document, path, rect, text, Anchor, Mark, TextStyle};
-use crate::core::text::{name_width, small_width};
+use crate::core::text::Face;
 
 const ANCHOR_RADIUS: f64 = 6.0;
 
 /// Centres a keyword line and a name in `r`, or just the name.
-fn centred_labels(r: Rect, keyword: Option<String>, name: &str, style: TextStyle) -> Vec<Mark> {
+fn centred_labels(face: Face, r: Rect, keyword: Option<String>, name: &str, style: TextStyle) -> Vec<Mark> {
     let middle = r.x + r.w / 2.0;
     let baseline = r.y + r.h / 2.0 + 4.5;
     match keyword {
         Some(k) => vec![
-            text(middle, baseline - 9.0, &k, TextStyle::Stereotype, Anchor::Middle),
-            text(middle, baseline + 8.0, name, style, Anchor::Middle),
+            text(face, middle, baseline - 9.0, &k, TextStyle::Stereotype, Anchor::Middle),
+            text(face, middle, baseline + 8.0, name, style, Anchor::Middle),
         ],
-        None => vec![text(middle, baseline, name, style, Anchor::Middle)],
+        None => vec![text(face, middle, baseline, name, style, Anchor::Middle)],
     }
 }
 
 fn package_shape(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
-    let (tab_w, tab_h) = tab_size(node);
+    let face = style.face();
+    let (tab_w, tab_h) = tab_size(face, node);
     let role = if node.children.is_empty() { Role::Box } else { Role::Container };
     let outline = folder(r, tab_w, tab_h, style.class(role));
     let keyword = keywords(node);
     let labels = if node.children.is_empty() {
-        centred_labels(Rect { y: r.y + tab_h, h: r.h - tab_h, ..r }, keyword, &node.name, TextStyle::Name)
+        centred_labels(face, Rect { y: r.y + tab_h, h: r.h - tab_h, ..r }, keyword, &node.name, TextStyle::Name)
     } else {
         // With its contents shown, a package carries its name in the tab.
         let (x, y) = (r.x + 12.0, r.y + tab_h - 7.5);
         keyword
             .iter()
-            .map(|k| text(x, y - 17.0, k, TextStyle::Stereotype, Anchor::Start))
-            .chain([text(x, y, &node.name, TextStyle::Name, Anchor::Start)])
+            .map(|k| text(face, x, y - 17.0, k, TextStyle::Stereotype, Anchor::Start))
+            .chain([text(face, x, y, &node.name, TextStyle::Name, Anchor::Start)])
             .collect()
     };
     [outline, labels].concat()
@@ -55,8 +56,11 @@ fn node_shape(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
         Kind::Note => note(r, &node.name, style),
         Kind::Class | Kind::Interface | Kind::Enum => {
             let lettering = if is_abstract(node) { TextStyle::NameItalic } else { TextStyle::Name };
-            [vec![rect(r, &format!("class=\"{}\"", style.class(Role::Box)))], centred_labels(r, keywords(node), &node.name, lettering)]
-                .concat()
+            [
+                vec![rect(r, &format!("class=\"{}\"", style.class(Role::Box)))],
+                centred_labels(style.face(), r, keywords(node), &node.name, lettering),
+            ]
+            .concat()
         }
     }
 }
@@ -102,21 +106,22 @@ fn draw_anchors(d: &Diagram, r: &Routes) -> Vec<Mark> {
     centres.iter().flat_map(|&(x, y)| circled_plus((x as f64 / 100.0, y as f64 / 100.0), ANCHOR_RADIUS, d.style)).collect()
 }
 
-fn draw_edge_label(placer: Placer, edge: &Edge, points: &[Point]) -> (Placer, Vec<Mark>) {
+fn draw_edge_label(face: Face, placer: Placer, edge: &Edge, points: &[Point]) -> (Placer, Vec<Mark>) {
     let Some(label) = edge.label.as_ref().filter(|_| points.len() >= 2) else {
         return (placer, Vec::new());
     };
-    let (placer, at) = placer.place_around(points, small_width(label) + 4.0);
-    (placer, vec![text(at.x, at.y, label, TextStyle::SmallHalo, at.anchor)])
+    let (placer, at) = placer.place_around(points, face.small_width(label) + 4.0);
+    (placer, vec![text(face, at.x, at.y, label, TextStyle::SmallHalo, at.anchor)])
 }
 
 /// Thin strips along a container's outline, its tab and its name.
 fn container_marks(d: &Diagram, g: &Layout, n: usize) -> Vec<Rect> {
+    let face = d.style.face();
     let r = g.rects[n];
-    let (tab_w, tab_h) = tab_size(&d.nodes[n]);
+    let (tab_w, tab_h) = tab_size(face, &d.nodes[n]);
     let top = r.y + tab_h;
     vec![
-        Rect { x: r.x, y: r.y, w: tab_w.max(name_width(&d.nodes[n].name)), h: tab_h },
+        Rect { x: r.x, y: r.y, w: tab_w.max(face.name_width(&d.nodes[n].name)), h: tab_h },
         Rect { x: r.x - 1.0, y: top, w: 2.0, h: r.h - tab_h },
         Rect { x: r.right() - 1.0, y: top, w: 2.0, h: r.h - tab_h },
         Rect { x: r.x, y: top - 1.0, w: r.w, h: 2.0 },
@@ -136,7 +141,7 @@ fn fixed_occupancy(d: &Diagram, g: &Layout, r: &Routes) -> Placer {
 /// Connector labels, one list of marks per edge.
 pub fn edge_labels(d: &Diagram, g: &Layout, r: &Routes) -> Vec<Vec<Mark>> {
     let placer = fixed_occupancy(d, g, r);
-    let step = |placer: Placer, (edge, points): (&Edge, &Vec<Point>)| draw_edge_label(placer, edge, points);
+    let step = |placer: Placer, (edge, points): (&Edge, &Vec<Point>)| draw_edge_label(d.style.face(), placer, edge, points);
     d.edges
         .iter()
         .zip(&r.edges)
