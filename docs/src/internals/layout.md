@@ -328,7 +328,7 @@ The steps from compound layout to placement form a layout engine, which componen
 diagrams can swap. Everything after placement, from alignment to labels, and the drawing itself, is the
 same for every engine, so two engines can be compared on one file and in the quality measures.
 
-- **What an engine is.** An entry in `ENGINES` in `src/diagrams/engine.rs`: a name, one line on what it
+- **What an engine is.** A variant of `LayoutEngine` in `src/diagrams/engine.rs`: a name, one line on what it
   does, and a `core::layered::Strategy`, which picks the method of each layered stage that has a choice.
   Today only ranking has one: `Ranking::LongestPath` (`rank::assign_ranks`) or
   `Ranking::NetworkSimplex` (`simplex::network_simplex`). `core` knows no engine names; the names and
@@ -348,18 +348,18 @@ same for every engine, so two engines can be compared on one file and in the qua
   parallel columns in the one diagram it changed). On the golden files and the book's diagrams longest
   path is already optimal, so both engines draw them the same.
 - **Selection.** The parser stores the engine of a `layout <name>` statement in the diagram
-  (`Diagram::engine`, the default when there is none). `drumlin::render_with` and `check_with` take
-  `Options { layout }`, which the CLI fills from `--layout`; each kind's `drawing` replaces the diagram's
+  (`Diagram::engine`, the default when there is none). `Document::render` takes
+  `RenderOptions { layout }`, which the CLI fills from `--layout`; each kind's `render` replaces the diagram's
   engine with a chosen one, so the option wins. Each kind's layout adapter builds its `Graph` with
-  `strategy: d.engine.strategy`. No global state carries the choice. Sequence and activity diagrams
+  `strategy: d.engine.strategy()`. No global state carries the choice. Sequence and activity diagrams
   reject both. The mdBook preprocessor needs nothing more: a code block picks an engine with the
   statement.
 - **Adding an engine.** Write the stage's method in `core::layered` (a ranking function beside
   `assign_ranks` in `rank.rs`, returning ranks from 0 with each same-rank group sharing one), add a
-  variant to that stage's enum (`Ranking`) and its arm in `rank::ranks`, then add one `Engine` entry to
-  `ENGINES`. A stage that gains its first choice (coordinate placement, for Brandes-Köpf or simplex
+  variant to that stage's enum (`Ranking`) and its arm in `rank::ranks`, then add one variant to
+  `LayoutEngine`. A stage that gains its first choice (coordinate placement, for Brandes-Köpf or simplex
   coordinates) gets a field in `Strategy` and a `match` where `arrange` calls it. An engine that
-  replaces the whole layered layout would make `Engine::strategy` an enum with a variant for it, matched
+  replaces the whole layered layout would make `LayoutEngine::strategy` return an enum with a variant for it, matched
   in each kind's layout adapter (`layouts` for component and package, `settle_regions` for state), and return the
   same `layered::Layout`, so the steps after placement stay unchanged. The default engine must keep the
   golden files byte-identical.

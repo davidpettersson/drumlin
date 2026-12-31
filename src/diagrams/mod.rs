@@ -15,12 +15,3 @@ mod quality;
 pub mod sequence;
 pub mod state;
 pub mod style;
-
-/// Reports each connector, by index, that the router found no clear way for.
-/// It is still drawn, directly, so this is the one `warning:` drumlin prints.
-/// `what` names the connector as the kind calls it.
-fn warn_unrouted(what: &str, failed: &[usize]) {
-    for connector in failed {
-        eprintln!("warning: no clear route for {what} {connector}; drawing it directly");
-    }
-}

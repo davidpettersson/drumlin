@@ -6,24 +6,24 @@
 //! for the end measures, drawn with a `chosen` engine or the source's.
 
 use super::{drawing, layout, model, render};
-use crate::diagrams::engine::Engine;
+use crate::diagrams::engine::LayoutEngine;
 use crate::syntax::Res;
 
 /// The routed lines, for layout quality measurements.
-pub fn lines(source: &str, chosen: Option<Engine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
+pub fn lines(source: &str, chosen: Option<LayoutEngine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
     let (_, _, routes) = drawing(source, chosen)?;
     Ok(routes.edges)
 }
 
 /// The size measures: the routed lines' length and the drawn document's frame.
-pub fn size(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::Size> {
+pub fn size(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Size> {
     let (d, g, r) = drawing(source, chosen)?;
     let frame = crate::core::svg::frame(&render::render(&d, &g, &r)).expect("a document has a frame");
     Ok(crate::core::metrics::size(&r.edges, frame))
 }
 
 /// The drawing as a scene for the label measure.
-pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::Scene> {
+pub fn label_scene(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Scene> {
     use crate::core::geometry::Rect;
     let (d, g, r) = drawing(source, chosen)?;
     let labels = render::edge_labels(&d, &g, &r);
@@ -54,7 +54,7 @@ pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::met
 
 /// The drawing as a figure for the end measures (`core::ends`). Note links are
 /// left out: they are annotations, not connectors.
-pub fn figure(source: &str, chosen: Option<Engine>) -> Res<crate::core::ends::Figure> {
+pub fn figure(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::ends::Figure> {
     use model::{Head, Line};
     let (d, g, r) = drawing(source, chosen)?;
     let kept: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].line != Line::NoteLink).collect();

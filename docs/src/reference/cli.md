@@ -26,7 +26,7 @@ drumlin reads one file per run. Options may come before or after the file name.
 | `--layout <engine>` | The [layout engine](../guide/file-basics.md#layout-engine): `longest-path` (the default) or `network-simplex`. Component, package and state diagrams only. Wins over the file's `layout` statement. |
 | `--style <name>` | The [style](../guide/styles.md): `pens` (the default), `plain` or `lettering`. Every diagram kind. Wins over the file's `style` statement. |
 
-Run `drumlin` with no arguments to print the usage text, with the engines and styles.
+`drumlin --help` prints the usage text, with the engines and styles, and `drumlin --version` the version.
 
 ## Exit status and errors
 

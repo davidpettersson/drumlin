@@ -54,10 +54,10 @@ fn declare(mut draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
     let options = syntax::decl_options(&toks[2..], syntax::DeclOptions::default())?;
     let id = options.alias.unwrap_or_else(|| name.clone());
     if draft.common.names.contains_key(&id) {
-        return err(name_tok.line, name_tok.col, format!("`{id}` is already declared"));
+        return Err(syntax::declared_twice(name_tok, &id));
     }
     if options.opens && kind != Kind::Package {
-        return err(head.line, head.col, "only a package can have a `{ }` body");
+        return err(head, "only a package can have a `{ }` body");
     }
     let parent = draft.common.current();
     let index = draft.nodes.len();
@@ -73,10 +73,10 @@ fn declare(mut draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
 fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
     if name_of(head).is_none() {
-        return err(head.line, head.col, format!("unexpected {}", describe(head)));
+        return err(head, format!("unexpected {}", describe(head)));
     }
     let (Some(middle), Some(right)) = (toks.get(1), toks.get(2)) else {
-        return err(head.line, head.col, format!("incomplete statement starting with {}", describe(head)));
+        return err(head, format!("incomplete statement starting with {}", describe(head)));
     };
     match &middle.t {
         T::Arrow(arrow) => {
@@ -84,8 +84,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
                 Some(Tok { t: T::Label(s), .. }) => Some(s.clone()),
                 Some(tok @ Tok { t: T::Stereo(s), .. }) => {
                     return err(
-                        tok.line,
-                        tok.col,
+                        tok,
                         format!(
                             "put the stereotype in a label: `{} {arrow} {} : <<{s}>>`",
                             name_of(head).unwrap_or_default(),
@@ -93,7 +92,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
                         ),
                     );
                 }
-                Some(tok) => return err(tok.line, tok.col, format!("unexpected {}", describe(tok))),
+                Some(tok) => return err(tok, format!("unexpected {}", describe(tok))),
                 None => None,
             };
             draft.edges.push(RawEdge { from: head.clone(), to: right.clone(), arrow: arrow.clone(), label });
@@ -103,7 +102,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
             draft.common.hints.push(box_grammar::placement(k, head.clone(), right.clone()));
             Ok(draft)
         }
-        _ => err(middle.line, middle.col, format!("expected an arrow or layout hint, found {}", describe(middle))),
+        _ => err(middle, format!("expected an arrow or layout hint, found {}", describe(middle))),
     }
 }
 
@@ -132,7 +131,7 @@ fn resolve_edge(d: &Diagram, names: &Names, raw: RawEdge) -> Res<Edge> {
     let (from, to) = if forward { (first, second) } else { (second, first) };
     let at = (raw.from.line, raw.from.col);
     if from == to {
-        return err(at.0, at.1, "a relation needs two different elements");
+        return err(at, "a relation needs two different elements");
     }
     // UML allows any relation between an element and its enclosing package, but
     // containment drawn with a line would repeat what the nesting already shows.
@@ -140,8 +139,7 @@ fn resolve_edge(d: &Diagram, names: &Names, raw: RawEdge) -> Res<Edge> {
         let (outer, inner) = if d.contains(from, to) { (from, to) } else { (to, from) };
         let (outer, inner) = (&d.nodes[outer].name, &d.nodes[inner].name);
         return err(
-            at.0,
-            at.1,
+            at,
             format!("`{inner}` is drawn inside `{outer}`, so containment needs no line; declare `{inner}` outside the `{outer}` block"),
         );
     }

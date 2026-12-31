@@ -6,7 +6,8 @@
 //! its statements join the surrounding flow, so a flow is checked as one list.
 
 use super::model::*;
-use crate::syntax::{self, describe, err, keyword, name_of, reject_rest, Lexicon, Res, Stmts, Tok, T};
+use crate::diagnostic::{Code, Diagnostic};
+use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Lexicon, Res, Stmts, Tok, T};
 
 const LEXICON: Lexicon = Lexicon { arrows: &[], symbols: "{},;" };
 
@@ -82,11 +83,11 @@ fn named(toks: &[Tok]) -> Res<String> {
     match toks.get(1).and_then(name_of) {
         Some(name) => {
             if let Some(tok) = toks.get(2) {
-                return err(tok.line, tok.col, format!("unexpected {}; quote a name that has several words", describe(tok)));
+                return err(tok, format!("unexpected {}; quote a name that has several words", describe(tok)));
             }
             Ok(name)
         }
-        None => err(head.line, head.col, format!("expected a name after `{word}`")),
+        None => err(head, format!("expected a name after `{word}`")),
     }
 }
 
@@ -96,8 +97,8 @@ fn bare_header(toks: &[Tok]) -> Res<()> {
     let word = keyword(toks);
     match &toks[1..] {
         [Tok { t: T::Sym('{'), .. }] => Ok(()),
-        [] => err(head.line, head.col, format!("expected `{{` after `{word}`")),
-        [tok, ..] => err(tok.line, tok.col, format!("unexpected {} after `{word}`; expected `{{`", describe(tok))),
+        [] => err(head, format!("expected `{{` after `{word}`")),
+        [tok, ..] => err(tok, format!("unexpected {} after `{word}`; expected `{{`", describe(tok))),
     }
 }
 
@@ -106,9 +107,9 @@ fn guarded_header(toks: &[Tok], at: usize, word: &str) -> Res<String> {
     let head = &toks[0];
     match &toks[at..] {
         [guard, Tok { t: T::Sym('{'), .. }] if name_of(guard).is_some() => Ok(guard_text(&name_of(guard).unwrap_or_default())),
-        [Tok { t: T::Sym('{'), .. }] => err(head.line, head.col, format!("`{word}` needs a condition, for example `{word} \"ready\" {{`")),
-        [] | [_] => err(head.line, head.col, format!("expected `{word} \"condition\" {{`")),
-        [_, tok, ..] => err(tok.line, tok.col, format!("unexpected {} in `{word}`", describe(tok))),
+        [Tok { t: T::Sym('{'), .. }] => err(head, format!("`{word}` needs a condition, for example `{word} \"ready\" {{`")),
+        [] | [_] => err(head, format!("expected `{word} \"condition\" {{`")),
+        [_, tok, ..] => err(tok, format!("unexpected {} in `{word}`", describe(tok))),
     }
 }
 
@@ -134,7 +135,7 @@ fn decision<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(C
     let (ctx, body, rest) = block(ctx, rest, Some("if"), nested(scope), Vec::new())?;
     let (ctx, arms, rest) = else_arms(ctx, rest, scope, vec![(Some(guard), body)])?;
     if arms.iter().all(|(_, body)| body.is_empty()) {
-        return err(toks[0].line, toks[0].col, "every branch of this `if` is empty; add a step to one of them");
+        return err(&toks[0], "every branch of this `if` is empty; add a step to one of them");
     }
     Ok((ctx, draft(DraftKind::Decision { subject: None, arms }, toks, scope), rest))
 }
@@ -156,12 +157,12 @@ fn else_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, arms: Vec<DraftArm>) -
     let guard = match &next[1..] {
         [Tok { t: T::Sym('{'), .. }] => "else".to_string(),
         [guard, Tok { t: T::Sym('{'), .. }] if name_of(guard).is_some() => guard_text(&name_of(guard).unwrap_or_default()),
-        [] | [_] => return err(next[0].line, next[0].col, "expected `else {`, `else \"guard\" {` or `else if \"condition\" {`"),
-        [_, tok, ..] => return err(tok.line, tok.col, format!("unexpected {} in `else`", describe(tok))),
+        [] | [_] => return err(&next[0], "expected `else {`, `else \"guard\" {` or `else if \"condition\" {`"),
+        [_, tok, ..] => return err(tok, format!("unexpected {} in `else`", describe(tok))),
     };
     let (ctx, body, after) = block(ctx, after, Some("else"), nested(scope), Vec::new())?;
     if let Some(toks) = upcoming(after, "else") {
-        return err(toks[0].line, toks[0].col, "no branch can follow a final `else`; write `else if` for the earlier one");
+        return err(&toks[0], "no branch can follow a final `else`; write `else if` for the earlier one");
     }
     Ok((ctx, arms.into_iter().chain([(Some(guard), body)]).collect(), after))
 }
@@ -171,21 +172,21 @@ fn switch_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -
     let subject = match &toks[1..] {
         [Tok { t: T::Sym('{'), .. }] => None,
         [subject, Tok { t: T::Sym('{'), .. }] if name_of(subject).is_some() => name_of(subject),
-        [] | [_] => return err(head.line, head.col, "expected `switch \"subject\" {` or `switch {`"),
-        [_, tok, ..] => return err(tok.line, tok.col, format!("unexpected {} in `switch`", describe(tok))),
+        [] | [_] => return err(head, "expected `switch \"subject\" {` or `switch {`"),
+        [_, tok, ..] => return err(tok, format!("unexpected {} in `switch`", describe(tok))),
     };
     let (ctx, arms, rest) = case_arms(ctx, rest, scope, head, Vec::new())?;
     if arms.iter().all(|(_, body)| body.is_empty()) {
-        return err(head.line, head.col, "every `case` of this `switch` is empty; add a step to one of them");
+        return err(head, "every `case` of this `switch` is empty; add a step to one of them");
     }
     Ok((ctx, draft(DraftKind::Decision { subject, arms }, toks, scope), rest))
 }
 
 fn case_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, head: &Tok, arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
     let Some((next, after)) = rest.split_first() else {
-        return err(ctx.line_count, 1, "missing `}` for `switch`");
+        return err((ctx.line_count, 1), "missing `}` for `switch`");
     };
-    let toks = next.as_ref().map_err(String::clone)?;
+    let toks = next.as_ref().map_err(Diagnostic::clone)?;
     match keyword(toks) {
         "case" => {
             let guard = guarded_header(toks, 1, "case")?;
@@ -193,10 +194,10 @@ fn case_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, head: &Tok, arms: Vec<
             case_arms(ctx, after, scope, head, arms.into_iter().chain([(Some(guard), body)]).collect())
         }
         _ if toks[0].t == T::Sym('}') => match arms.len() {
-            0 | 1 => err(head.line, head.col, "a `switch` needs at least two `case` branches; use `if` for one"),
+            0 | 1 => err(head, "a `switch` needs at least two `case` branches; use `if` for one"),
             _ => Ok((ctx, arms, after)),
         },
-        _ => err(toks[0].line, toks[0].col, format!("expected `case` inside `switch`, found {}", describe(&toks[0]))),
+        _ => err(&toks[0], format!("expected `case` inside `switch`, found {}", describe(&toks[0]))),
     }
 }
 
@@ -205,10 +206,10 @@ fn fork_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> 
     let (ctx, first, rest) = block(ctx, rest, Some("fork"), nested(scope), Vec::new())?;
     let (ctx, branches, rest) = and_branches(ctx, rest, scope, vec![(toks[0].clone(), first)])?;
     if branches.len() < 2 {
-        return err(toks[0].line, toks[0].col, "a `fork` needs at least two branches; add `and { ... }`");
+        return err(&toks[0], "a `fork` needs at least two branches; add `and { ... }`");
     }
     if let Some((at, _)) = branches.iter().find(|(_, body)| body.is_empty()) {
-        return err(at.line, at.col, "this `fork` branch is empty; each branch needs a step, or remove the branch");
+        return err(at, "this `fork` branch is empty; each branch needs a step, or remove the branch");
     }
     let bodies = branches.into_iter().map(|(_, body)| body).collect();
     Ok((ctx, draft(DraftKind::Fork(bodies), toks, scope), rest))
@@ -230,10 +231,10 @@ fn and_branches<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, branches: Branches)
 fn check_body(body: &[Draft], toks: &[Tok], word: &str) -> Res<()> {
     let head = &toks[0];
     if body.is_empty() {
-        return err(head.line, head.col, format!("the body of this `{word}` is empty"));
+        return err(head, format!("the body of this `{word}` is empty"));
     }
     if !flow_falls(body) {
-        return err(head.line, head.col, format!("the body of this `{word}` always ends the flow, so it can never loop; use `if`"));
+        return err(head, format!("the body of this `{word}` always ends the flow, so it can never loop; use `if`"));
     }
     Ok(())
 }
@@ -250,11 +251,11 @@ fn repeat_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -
     let (ctx, body, rest) = block(ctx, rest, Some("repeat"), nested(scope), Vec::new())?;
     check_body(&body, toks, "repeat")?;
     let Some(until) = upcoming(rest, "until") else {
-        return err(toks[0].line, toks[0].col, "a `repeat` block needs `until \"condition\"` after its `}`");
+        return err(&toks[0], "a `repeat` block needs `until \"condition\"` after its `}`");
     };
     let guard = match until.get(1).and_then(name_of) {
         Some(text) if until.len() == 2 => guard_text(&text),
-        _ => return err(until[0].line, until[0].col, "expected `until \"condition\"`"),
+        _ => return err(&until[0], "expected `until \"condition\"`"),
     };
     Ok((ctx, draft(DraftKind::Repeat { body, guard }, toks, scope), &rest[1..]))
 }
@@ -262,7 +263,7 @@ fn repeat_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -
 fn lane_statement<'a>(mut ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope, items: Vec<Draft>) -> Res<(Ctx, Vec<Draft>, Stmts<'a>)> {
     let head = &toks[0];
     let (Some(name), Some(Tok { t: T::Sym('{'), .. }), None) = (toks.get(1).and_then(name_of), toks.get(2), toks.get(3)) else {
-        return err(head.line, head.col, "expected `lane \"Name\" {`");
+        return err(head, "expected `lane \"Name\" {`");
     };
     let index = ctx.lanes.iter().position(|lane| *lane == name).unwrap_or_else(|| {
         ctx.lanes.push(name);
@@ -275,38 +276,40 @@ fn lane_statement<'a>(mut ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope,
 fn attach_note(toks: &[Tok], mut items: Vec<Draft>) -> Res<Vec<Draft>> {
     let head = &toks[0];
     let Some(Tok { t: T::Label(text), .. }) = toks.get(1) else {
-        return err(head.line, head.col, "expected `note: text`");
+        return err(head, "expected `note: text`");
     };
     let Some(last) = items.last_mut() else {
-        return err(head.line, head.col, "a note attaches to the step before it, and this flow has no step yet");
+        return err(head, "a note attaches to the step before it, and this flow has no step yet");
     };
     if last.note.is_some() {
-        return err(head.line, head.col, "this step already has a note");
+        return err(head, "this step already has a note");
     }
     last.note = Some(text.clone());
     Ok(items)
 }
 
-fn unreachable_error(toks: &[Tok], items: &[Draft]) -> Option<String> {
+fn unreachable_error(toks: &[Tok], items: &[Draft]) -> Option<Diagnostic> {
     let last = items.last().filter(|last| !draft_falls(last))?;
-    let (line, col) = (toks[0].line, toks[0].col);
     let why = match last.kind {
         DraftKind::Stop | DraftKind::End => format!("the flow already ended with `{}` on line {}", last.word, last.at.0),
         _ => format!("every branch of the `{}` on line {} ends the flow", last.word, last.at.0),
     };
-    Some(format!("{line}:{col}: error: this statement can never run: {why}; remove it, or move it before the end"))
+    let message = format!("this statement can never run: {why}; remove it, or move it before the end");
+    Some(Diagnostic::error(Code::Notation, &toks[0], message))
 }
 
 /// A word that is not a statement. Words that look like the header get a precise hint.
 fn unknown_word<X>(toks: &[Tok], word: &str) -> Res<X> {
     let head = &toks[0];
     if word == "split" {
-        return err(head.line, head.col, "`split` is not available; use `fork` for concurrent flows or `switch` for alternatives");
+        return err(head, "`split` is not available; use `fork` for concurrent flows or `switch` for alternatives");
     }
     if toks[0].t == T::Sym('{') {
-        return err(head.line, head.col, "unexpected `{`");
+        return err(head, "unexpected `{`");
     }
-    err(head.line, head.col, format!("expected a statement, found {}{}", describe(head), syntax::keyword_hint(&KEYWORDS, word)))
+    let near = nearest(KEYWORDS.iter(), word);
+    let message = format!("expected a statement, found {}{}", describe(head), did_you_mean(&near));
+    Err(Diagnostic::error(Code::Syntax, head, message).suggesting(near))
 }
 
 /// The word that a block-closing statement must follow, for one that stands alone.
@@ -358,17 +361,14 @@ fn check_placement(word: &str, toks: &[Tok], items: &[Draft], scope: Scope) -> R
     let head = &toks[0];
     let first = items.is_empty() && scope.top;
     match word {
-        "start" if !first => err(head.line, head.col, "an initial node has no incoming flow, so `start` must be the first statement"),
+        "start" if !first => err(head, "an initial node has no incoming flow, so `start` must be the first statement"),
         "object" if matches!(items.last(), Some(Draft { kind: DraftKind::Start, .. })) => err(
-            head.line,
-            head.col,
+            head,
             "an initial node can only begin a control flow, so `object` cannot follow `start`; put an action or `accept` between them",
         ),
-        "if" | "switch" | "fork" | "while" | "repeat" if first => err(
-            head.line,
-            head.col,
-            format!("this `{word}` needs an incoming flow, so it cannot begin the activity; put `start` before it"),
-        ),
+        "if" | "switch" | "fork" | "while" | "repeat" if first => {
+            err(head, format!("this `{word}` needs an incoming flow, so it cannot begin the activity; put `start` before it"))
+        }
         _ => Ok(()),
     }
 }
@@ -382,7 +382,7 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope, items: V
         return Ok((Ctx { style: crate::diagrams::style::statement(toks)?, ..ctx }, items, rest));
     }
     if crate::diagrams::engine::is_statement(toks) {
-        return crate::diagrams::engine::not_layered("activity", toks[0].line, toks[0].col);
+        return crate::diagrams::engine::not_layered("activity", &toks[0]);
     }
     if word == "note" {
         return Ok((ctx, attach_note(toks, items)?, rest));
@@ -391,10 +391,10 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope, items: V
         return lane_statement(ctx, toks, rest, scope, items);
     }
     if let Some(problem) = orphan_error(&word) {
-        return err(toks[0].line, toks[0].col, problem);
+        return err(&toks[0], problem);
     }
-    if let Some(message) = unreachable_error(toks, &items) {
-        return Err(message);
+    if let Some(error) = unreachable_error(toks, &items) {
+        return Err(error);
     }
     check_placement(&word, toks, &items, scope)?;
     if let Some(kind) = leaf(&word, toks)? {
@@ -421,15 +421,15 @@ fn block<'a>(
     loop {
         let Some((next, after)) = rest.split_first() else {
             return match open {
-                Some(name) => err(ctx.line_count, 1, format!("missing `}}` for `{name}`")),
+                Some(name) => err((ctx.line_count, 1), format!("missing `}}` for `{name}`")),
                 None => Ok((ctx, items, rest)),
             };
         };
-        let toks = next.as_ref().map_err(String::clone)?;
+        let toks = next.as_ref().map_err(Diagnostic::clone)?;
         if toks[0].t == T::Sym('}') {
             return match open {
                 Some(_) => Ok((ctx, items, after)),
-                None => err(toks[0].line, toks[0].col, "unmatched `}`"),
+                None => err(&toks[0], "unmatched `}`"),
             };
         }
         (ctx, items, rest) = statement(ctx, toks, after, scope, items)?;
@@ -456,7 +456,7 @@ fn check_lanes(flow: &[Draft]) -> Res<()> {
     flow.iter().try_for_each(|stmt| {
         let needs_lane = matches!(stmt.kind, DraftKind::Action(_) | DraftKind::Send(_) | DraftKind::Accept(_) | DraftKind::Object(_));
         if needs_lane && stmt.lane.is_none() {
-            return err(stmt.at.0, stmt.at.1, format!("this diagram uses lanes, so this `{}` must be inside a `lane` block", stmt.word));
+            return err(stmt.at, format!("this diagram uses lanes, so this `{}` must be inside a `lane` block", stmt.word));
         }
         children(stmt).into_iter().try_for_each(check_lanes)
     })
@@ -512,8 +512,7 @@ fn check_open_end(flow: &[Draft]) -> Res<()> {
     };
     if dangling {
         return err(
-            last.at.0,
-            last.at.1,
+            last.at,
             format!("the flow continues after this `{}` but nothing follows; add a step, or end it with `stop` or `end`", last.word),
         );
     }
@@ -525,7 +524,7 @@ pub fn parse(source: &str) -> Res<Diagram> {
     let ctx = Ctx { style: Default::default(), title: None, lanes: Vec::new(), line_count: source.lines().count() };
     let (ctx, flow, _) = block(ctx, &stmts, None, Scope { lane: None, top: true }, Vec::new())?;
     if flow.is_empty() {
-        return err(1, 1, "an activity needs at least one step, for example `start`");
+        return err((1, 1), "an activity needs at least one step, for example `start`");
     }
     if !ctx.lanes.is_empty() {
         check_lanes(&flow)?;

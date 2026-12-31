@@ -8,7 +8,8 @@
 
 use super::model::*;
 use crate::core::geometry::Side;
-use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, reject_rest, Lexicon, Res, Stmts, Tok, T};
+use crate::diagnostic::{Code, Diagnostic};
+use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Lexicon, Res, Stmts, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LEXICON: Lexicon = Lexicon { arrows: &["-->", "->>", "->"], symbols: "{},;[]" };
@@ -97,11 +98,11 @@ fn return_tokens(col: usize, text: &str, line: usize) -> Option<Vec<Tok>> {
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;
     }
-    let head = Tok { t: T::Ident("return".into()), line, col: col + lead + 1 };
+    let head = Tok { t: T::Ident("return".into()), line, col: col + lead + 1, end: col + lead + 7 };
     let body = rest.trim().strip_prefix(':').unwrap_or(rest).trim().to_string();
     Some(match body.is_empty() {
         true => vec![head],
-        false => vec![head, Tok { t: T::Label(body), line, col: col + lead + 1 }],
+        false => vec![head, Tok { t: T::Label(body), line, col: col + lead + 1, end: col + text.chars().count() + 1 }],
     })
 }
 
@@ -109,13 +110,17 @@ fn line_statements(text: &str, line: usize) -> Res<Vec<Vec<Tok>>> {
     let chars: Vec<char> = text.chars().collect();
     let tokens = scan(&chars).into_iter().try_fold(Vec::new(), |mut tokens, piece| {
         match piece {
-            Piece::Sym(col, c) => tokens.push(Tok { t: T::Sym(c), line, col: col + 1 }),
+            Piece::Sym(col, c) => tokens.push(Tok { t: T::Sym(c), line, col: col + 1, end: col + 2 }),
             Piece::Text(col, s) => match return_tokens(col, &s, line) {
                 Some(returned) => tokens.extend(returned),
-                None => tokens.extend(syntax::tokenize(&s, line, &LEXICON)?.into_iter().map(|t| Tok { col: t.col + col, ..t })),
+                None => tokens.extend(syntax::tokenize(&s, line, &LEXICON)?.into_iter().map(|t| Tok {
+                    col: t.col + col,
+                    end: t.end + col,
+                    ..t
+                })),
             },
         }
-        Ok::<_, String>(tokens)
+        Ok::<_, Diagnostic>(tokens)
     })?;
     Ok(syntax::split_statements(tokens))
 }
@@ -161,13 +166,16 @@ fn label_text(text: &str) -> String {
 }
 
 fn lookup(ctx: &Ctx, tok: &Tok) -> Res<usize> {
-    let name =
-        name_of(tok).ok_or_else(|| format!("{}:{}: error: expected a participant name, found {}", tok.line, tok.col, describe(tok)))?;
+    let Some(name) = name_of(tok) else {
+        return err(tok, format!("expected a participant name, found {}", describe(tok)));
+    };
     match ctx.names.get(&name) {
         Some(&index) => Ok(index),
         None => {
-            let hint = did_you_mean(ctx.names.keys(), &name);
-            err(tok.line, tok.col, format!("unknown participant `{name}`{hint}; declare it with `participant` before its first use"))
+            let near = nearest(ctx.names.keys(), &name);
+            let hint = did_you_mean(&near);
+            let message = format!("unknown participant `{name}`{hint}; declare it with `participant` before its first use");
+            Err(Diagnostic::error(Code::UnknownName, tok, message).suggesting(near))
         }
     }
 }
@@ -175,14 +183,14 @@ fn lookup(ctx: &Ctx, tok: &Tok) -> Res<usize> {
 fn alive(ctx: &Ctx, tok: &Tok) -> Res<usize> {
     let index = lookup(ctx, tok)?;
     if ctx.destroyed.contains(&index) {
-        return err(tok.line, tok.col, format!("`{}` was already destroyed", ctx.participants[index].name));
+        return err(tok, format!("`{}` was already destroyed", ctx.participants[index].name));
     }
     Ok(index)
 }
 
 fn declare(mut ctx: Ctx, name_tok: &Tok, id: String, participant: Participant) -> Res<(Ctx, usize)> {
     if ctx.names.contains_key(&id) {
-        return err(name_tok.line, name_tok.col, format!("`{id}` is already declared"));
+        return Err(syntax::declared_twice(name_tok, &id));
     }
     let index = ctx.participants.len();
     ctx.participants.push(participant);
@@ -194,11 +202,11 @@ fn declare(mut ctx: Ctx, name_tok: &Tok, id: String, participant: Participant) -
 fn new_participant(ctx: Ctx, toks: &[Tok], figure: Figure) -> Res<(Ctx, usize)> {
     let name_tok = &toks[0];
     let Some(name) = name_of(name_tok) else {
-        return err(name_tok.line, name_tok.col, format!("expected a name, found {}", describe(name_tok)));
+        return err(name_tok, format!("expected a name, found {}", describe(name_tok)));
     };
     let options = syntax::decl_options(&toks[1..], syntax::DeclOptions::default())?;
     if options.opens {
-        return err(name_tok.line, name_tok.col, "a participant has no `{ }` body");
+        return err(name_tok, "a participant has no `{ }` body");
     }
     let id = options.alias.unwrap_or_else(|| name.clone());
     declare(ctx, name_tok, id, Participant { name, stereotype: options.stereotype, figure })
@@ -263,7 +271,7 @@ fn message(ctx: Ctx, toks: &[Tok]) -> Res<(Ctx, Message, bool)> {
     };
     if opens {
         if let Some(problem) = block_opener(sort, to) {
-            return err(at.line, at.col, problem);
+            return err(at, problem);
         }
     }
     Ok((ctx, Message { from, to, sort, label }, opens))
@@ -272,15 +280,14 @@ fn message(ctx: Ctx, toks: &[Tok]) -> Res<(Ctx, Message, bool)> {
 fn not_a_message<X>(toks: &[Tok], head: &Tok) -> Res<X> {
     if let (T::Ident(word), Some(next)) = (&head.t, toks.get(1)) {
         return err(
-            next.line,
-            next.col,
-            format!("expected an arrow after `{word}`, found {}{}", describe(next), syntax::keyword_hint(&KEYWORDS, word)),
+            next,
+            format!("expected an arrow after `{word}`, found {}{}", describe(next), did_you_mean(&nearest(KEYWORDS.iter(), word))),
         );
     }
     if let (T::Ident(word), None) = (&head.t, toks.get(1)) {
-        return err(head.line, head.col, format!("incomplete statement `{word}`{}", syntax::keyword_hint(&KEYWORDS, word)));
+        return err(head, format!("incomplete statement `{word}`{}", did_you_mean(&nearest(KEYWORDS.iter(), word))));
     }
-    err(head.line, head.col, format!("unexpected {}", describe(head)))
+    err(head, format!("unexpected {}", describe(head)))
 }
 
 /// `over a, b` / `left of a` / `right of a`, then the label.
@@ -288,7 +295,7 @@ fn place_and_text(ctx: &Ctx, toks: &[Tok]) -> Res<(NotePlace, String)> {
     let head = &toks[0];
     let (front, text, opens) = trailer(&toks[1..])?;
     let Some(text) = text.filter(|_| !opens) else {
-        return err(head.line, head.col, "expected `note over <participant>: <text>`, or `left of` or `right of`");
+        return err(head, "expected `note over <participant>: <text>`, or `left of` or `right of`");
     };
     let place = match front {
         [Tok { t: T::Ident(k), .. }, list @ ..] if k == "over" => NotePlace::Over(participant_list(ctx, list, head)?),
@@ -298,14 +305,14 @@ fn place_and_text(ctx: &Ctx, toks: &[Tok]) -> Res<(NotePlace, String)> {
         [Tok { t: T::Ident(k), .. }, Tok { t: T::Ident(of), .. }, target] if of == "of" && k == "right" => {
             NotePlace::RightOf(alive(ctx, target)?)
         }
-        _ => return err(head.line, head.col, "expected `note over <participant>: <text>`, or `left of` or `right of`"),
+        _ => return err(head, "expected `note over <participant>: <text>`, or `left of` or `right of`"),
     };
     Ok((place, text))
 }
 
 fn participant_list(ctx: &Ctx, list: &[Tok], head: &Tok) -> Res<Vec<usize>> {
     if list.is_empty() {
-        return err(head.line, head.col, "expected at least one participant after `over`");
+        return err(head, "expected at least one participant after `over`");
     }
     list.iter().filter(|tok| tok.t != T::Sym(',')).map(|tok| alive(ctx, tok)).collect()
 }
@@ -315,7 +322,7 @@ fn reference(ctx: &Ctx, toks: &[Tok]) -> Res<(Vec<usize>, String)> {
     let (front, text, _) = trailer(&toks[1..])?;
     match (front, text) {
         ([Tok { t: T::Ident(k), .. }, list @ ..], Some(text)) if k == "over" => Ok((participant_list(ctx, list, head)?, text)),
-        _ => err(head.line, head.col, "expected `ref over <participant>[, <participant>]: <name>`"),
+        _ => err(head, "expected `ref over <participant>[, <participant>]: <name>`"),
     }
 }
 
@@ -339,8 +346,8 @@ fn operand_header(toks: &[Tok]) -> Res<Option<String>> {
     match &toks[1..] {
         [Tok { t: T::Sym('{'), .. }] => Ok(None),
         [guard, Tok { t: T::Sym('{'), .. }] if name_of(guard).is_some() => Ok(name_of(guard)),
-        [] | [_] => err(head.line, head.col, format!("expected `{{` after `{word}`")),
-        [_, tok, ..] => err(tok.line, tok.col, format!("unexpected {} in `{word}`", describe(tok))),
+        [] | [_] => err(head, format!("expected `{{` after `{word}`")),
+        [_, tok, ..] => err(tok, format!("unexpected {} in `{word}`", describe(tok))),
     }
 }
 
@@ -392,7 +399,7 @@ fn fragment<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmt
         rest = after;
     }
     if operands.iter().all(|o| o.body.is_empty()) {
-        return err(head.line, head.col, format!("the `{word}` fragment is empty"));
+        return err(head, format!("the `{word}` fragment is empty"));
     }
     let (bounds, guard) = split_bounds(operator, operands[0].guard.clone());
     operands[0].guard = guard;
@@ -426,10 +433,10 @@ fn message_name(toks: &[Tok]) -> String {
 fn create<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmts<'a>)> {
     let head = &toks[0];
     if toks.len() < 2 {
-        return err(head.line, head.col, "expected a name after `create`");
+        return err(head, "expected a name after `create`");
     }
     let Some(sender) = ctx.calls.last().map(|call| call.callee) else {
-        return err(head.line, head.col, "`create` outside a block has no sender; write `<sender> -> new <name>`");
+        return err(head, "`create` outside a block has no sender; write `<sender> -> new <name>`");
     };
     let (front, label, opens) = trailer(toks)?;
     let (ctx, created) = new_participant(ctx, &front[1..], Figure::Box)?;
@@ -444,7 +451,7 @@ fn create<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmts<
 fn return_message(ctx: &Ctx, toks: &[Tok]) -> Res<Item> {
     let head = &toks[0];
     let Some(call) = ctx.calls.last() else {
-        return err(head.line, head.col, "`return` belongs inside a message block");
+        return err(head, "`return` belongs inside a message block");
     };
     let label = match toks.get(1) {
         Some(Tok { t: T::Label(text), .. }) => Some(label_text(text)),
@@ -456,7 +463,7 @@ fn return_message(ctx: &Ctx, toks: &[Tok]) -> Res<Item> {
 fn declaration<'a>(ctx: Ctx, toks: &[Tok], figure: Figure, rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
     let head = &toks[0];
     if toks.len() < 2 {
-        return err(head.line, head.col, "expected a name after the keyword");
+        return err(head, "expected a name after the keyword");
     }
     let (ctx, _) = new_participant(ctx, &toks[1..], figure)?;
     Ok((ctx, Vec::new(), rest))
@@ -470,7 +477,7 @@ fn note<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>, Stm
 fn destroy<'a>(mut ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
     let head = &toks[0];
     let Some(target) = toks.get(1) else {
-        return err(head.line, head.col, "expected a participant after `destroy`");
+        return err(head, "expected a participant after `destroy`");
     };
     let index = alive(&ctx, target)?;
     reject_rest(&toks[2..])?;
@@ -488,7 +495,7 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>
         "style" if crate::diagrams::style::is_statement(toks) => {
             Ok((Ctx { style: crate::diagrams::style::statement(toks)?, ..ctx }, Vec::new(), rest))
         }
-        "layout" if crate::diagrams::engine::is_statement(toks) => crate::diagrams::engine::not_layered("sequence", head.line, head.col),
+        "layout" if crate::diagrams::engine::is_statement(toks) => crate::diagrams::engine::not_layered("sequence", head),
         "participant" => declaration(ctx, toks, Figure::Box, rest),
         "actor" => declaration(ctx, toks, Figure::Actor, rest),
         "create" => create(ctx, toks, rest).and_then(single),
@@ -502,9 +509,7 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>
             let (over, text) = reference(&ctx, toks)?;
             Ok((ctx, vec![Item::Ref(over, text)], rest))
         }
-        "else" | "and" => {
-            err(head.line, head.col, format!("`{word}` must follow the `}}` of {}", if word == "else" { "an `alt`" } else { "a `par`" }))
-        }
+        "else" | "and" => err(head, format!("`{word}` must follow the `}}` of {}", if word == "else" { "an `alt`" } else { "a `par`" })),
         _ if operator_of(&word).is_some() => fragment(ctx, toks, rest).and_then(single),
         _ => message_statement(ctx, toks, rest).and_then(single),
     }
@@ -516,15 +521,15 @@ fn block<'a>(mut ctx: Ctx, mut rest: Stmts<'a>, open: Option<&str>) -> Res<(Ctx,
     loop {
         let Some((next, after)) = rest.split_first() else {
             return match open {
-                Some(name) => err(ctx.line_count, 1, format!("missing `}}` for `{name}`")),
+                Some(name) => err((ctx.line_count, 1), format!("missing `}}` for `{name}`")),
                 None => Ok((ctx, items, rest)),
             };
         };
-        let toks = next.as_ref().map_err(String::clone)?;
+        let toks = next.as_ref().map_err(Diagnostic::clone)?;
         if toks[0].t == T::Sym('}') {
             return match open {
                 Some(_) => Ok((ctx, items, after)),
-                None => err(toks[0].line, toks[0].col, "unmatched `}`"),
+                None => err(&toks[0], "unmatched `}`"),
             };
         }
         let (updated, produced, remaining) = statement(ctx, toks, after)?;
@@ -547,7 +552,7 @@ pub fn parse(source: &str) -> Res<Diagram> {
     };
     let (ctx, items, _) = block(ctx, &stmts, None)?;
     if ctx.participants.is_empty() {
-        return err(1, 1, "a sequence diagram needs at least one participant; declare one with `participant <name>`");
+        return err((1, 1), "a sequence diagram needs at least one participant; declare one with `participant <name>`");
     }
     Ok(Diagram { style: ctx.style, title: ctx.title, participants: ctx.participants, items })
 }

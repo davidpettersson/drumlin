@@ -19,7 +19,7 @@
 //! beside the default's; `lettering_text_fits_its_boxes` checks that no text
 //! run in a lettering drawing sticks out of its box or note.
 
-use super::engine::{self, Engine};
+use super::engine::{self, LayoutEngine};
 use crate::core::ends::{count, Counts};
 use crate::core::flow::{flow, passes, Flow};
 use crate::core::geometry::{Point, Rect};
@@ -46,7 +46,7 @@ const BENDS_BUDGET: usize = 191;
 /// share their trunk by design and are not counted.
 const MERGED_BUDGET: usize = 2;
 
-type Lines = fn(&str, Option<Engine>) -> crate::syntax::Res<Vec<Vec<Point>>>;
+type Lines = fn(&str, Option<LayoutEngine>) -> crate::syntax::Res<Vec<Vec<Point>>>;
 
 /// Totals against their budgets: `(measure, total, budget)`.
 type Totals = Vec<(String, usize, usize)>;
@@ -67,9 +67,9 @@ fn assert_within(totals: Totals) {
 
 /// The engine named by `DRUMLIN_ENGINE`, for the `explain_*` and `dump_lines`
 /// tests; unset, each source's own engine.
-fn explained_engine() -> Option<Engine> {
+fn explained_engine() -> Option<LayoutEngine> {
     let name = std::env::var("DRUMLIN_ENGINE").ok()?;
-    Some(engine::named(&name).unwrap_or_else(|| panic!("{}", engine::unknown(&name))))
+    Some(LayoutEngine::named(&name).unwrap_or_else(|| panic!("{}", engine::unknown(&name).0)))
 }
 
 fn sources(kind: &str) -> Vec<PathBuf> {
@@ -81,7 +81,7 @@ fn sources(kind: &str) -> Vec<PathBuf> {
 }
 
 /// One row per golden file: `(kind/name, metrics, merged ends)`.
-fn rows(chosen: Option<Engine>) -> Vec<(String, Metrics, usize)> {
+fn rows(chosen: Option<LayoutEngine>) -> Vec<(String, Metrics, usize)> {
     let kinds: [(&str, Lines); 3] =
         [("component", super::component::lines), ("package", super::package::lines), ("state", super::state::lines)];
     kinds
@@ -98,7 +98,7 @@ fn rows(chosen: Option<Engine>) -> Vec<(String, Metrics, usize)> {
 }
 
 /// Prints the crossings and bends table and returns its totals.
-fn lines_table(chosen: Option<Engine>) -> Totals {
+fn lines_table(chosen: Option<LayoutEngine>) -> Totals {
     let rows = rows(chosen);
     for (name, m, merged) in &rows {
         println!("{name:40} crossings {:3}  overlaps {:3}  bends {:4}  merged {merged}", m.crossings, m.overlaps, m.bends);
@@ -219,7 +219,7 @@ const LABEL_BUDGETS: [(&str, Reading); 3] = [
     ("state", Reading { count: 118, on_lines: 0, on_shapes: 0, on_labels: 0, ambiguous: 1, far: 4, distance: 1008 }),
 ];
 
-type LabelScenes = fn(&str, Option<Engine>) -> crate::syntax::Res<crate::core::metrics::Scene>;
+type LabelScenes = fn(&str, Option<LayoutEngine>) -> crate::syntax::Res<crate::core::metrics::Scene>;
 
 fn label_scenes(kind: &str) -> LabelScenes {
     match kind {
@@ -230,7 +230,7 @@ fn label_scenes(kind: &str) -> LabelScenes {
 }
 
 /// Prints the connector label tables and returns their totals.
-fn labels_table(chosen: Option<Engine>) -> Totals {
+fn labels_table(chosen: Option<LayoutEngine>) -> Totals {
     let mut totals = Totals::new();
     for (kind, budget) in LABEL_BUDGETS {
         let rows: Vec<(String, Reading)> = sources(kind)
@@ -268,7 +268,7 @@ fn connector_labels_stay_within_budget() {
     assert_within(labels_table(None));
 }
 
-type Figures = fn(&str, Option<Engine>) -> crate::syntax::Res<crate::core::ends::Figure>;
+type Figures = fn(&str, Option<LayoutEngine>) -> crate::syntax::Res<crate::core::ends::Figure>;
 
 fn figures(kind: &str) -> Figures {
     match kind {
@@ -293,7 +293,7 @@ const END_BUDGETS: [(&str, Counts); 3] = [
 ];
 
 /// Prints the end measure tables and returns their totals.
-fn ends_table(chosen: Option<Engine>) -> Totals {
+fn ends_table(chosen: Option<LayoutEngine>) -> Totals {
     let mut totals = Totals::new();
     for (kind, budget) in END_BUDGETS {
         let rows: Vec<(String, Counts)> = sources(kind)
@@ -433,7 +433,7 @@ fn bends_of(lines: &[Vec<Point>]) -> usize {
 /// How much the notes of a diagram distort it: boxes they move against the
 /// rest and bends they add to connectors, against the same source without
 /// notes. Notes are added after every other box, so the boxes line up.
-fn note_distortion(kind: &str, source: &str, chosen: Option<Engine>) -> usize {
+fn note_distortion(kind: &str, source: &str, chosen: Option<LayoutEngine>) -> usize {
     let bare = without_notes(source);
     if bare.lines().count() == source.lines().count() {
         return 0;
@@ -445,7 +445,7 @@ fn note_distortion(kind: &str, source: &str, chosen: Option<Engine>) -> usize {
 }
 
 /// Prints the flow measure tables and returns their totals.
-fn flow_table(chosen: Option<Engine>) -> Totals {
+fn flow_table(chosen: Option<LayoutEngine>) -> Totals {
     let mut totals = Totals::new();
     for (kind, budget, distortion_budget) in FLOW_BUDGETS {
         let rows: Vec<(String, Flow, usize)> = sources(kind)
@@ -565,7 +565,7 @@ const SIZE_BUDGETS: [(&str, usize, usize, usize); 5] = [
 /// content column less the figure's 8px padding and 1px border on each side.
 const COLUMN: usize = 732;
 
-type Sizes = fn(&str, Option<Engine>) -> crate::syntax::Res<Size>;
+type Sizes = fn(&str, Option<LayoutEngine>) -> crate::syntax::Res<Size>;
 
 fn sizes(kind: &str) -> Sizes {
     match kind {
@@ -578,7 +578,7 @@ fn sizes(kind: &str) -> Sizes {
 }
 
 /// One row per golden file of `kind`: its name and size.
-fn size_rows(kind: &str, chosen: Option<Engine>) -> Vec<(String, Size)> {
+fn size_rows(kind: &str, chosen: Option<LayoutEngine>) -> Vec<(String, Size)> {
     sources(kind)
         .into_iter()
         .map(|path| {
@@ -592,7 +592,7 @@ fn size_rows(kind: &str, chosen: Option<Engine>) -> Vec<(String, Size)> {
 /// Prints the size tables of `kinds` (the drawings wider than the column, and
 /// per kind the totals and the widest drawing) and returns their totals: line
 /// length, area, and the count of drawings wider than the column.
-fn size_table(kinds: &[(&str, usize, usize, usize)], chosen: Option<Engine>) -> Totals {
+fn size_table(kinds: &[(&str, usize, usize, usize)], chosen: Option<LayoutEngine>) -> Totals {
     let mut totals = Totals::new();
     for &(kind, length_budget, area_budget, wide_budget) in kinds {
         let rows = size_rows(kind, chosen);
@@ -612,7 +612,7 @@ fn size_table(kinds: &[(&str, usize, usize, usize)], chosen: Option<Engine>) -> 
 }
 
 /// The size tables of the kinds with layout engines.
-fn engine_size_table(chosen: Option<Engine>) -> Totals {
+fn engine_size_table(chosen: Option<LayoutEngine>) -> Totals {
     size_table(&SIZE_BUDGETS[..3], chosen)
 }
 
@@ -670,7 +670,7 @@ fn network_simplex_draws_shorter_lines_where_the_engines_differ() {
     let names = ["Web", "Gateway", "Cart", "Pricing", "Orders", "Billing", "Flags"].map(|name| format!("component {name}\n")).concat();
     let flat = format!("diagram component\ndirection down\n{names}Web --> Gateway\nGateway --> Cart\nCart --> Pricing\nPricing --> Orders\nPricing --> Billing\nWeb ..> Flags\nFlags ..> Orders\nFlags ..> Billing");
     let nested = "diagram component \"Nested checkout\"\ndirection down\ncomponent Web\ncomponent Platform {\n  component Gateway\n  component Cart\n  component Pricing\n  component Orders\n  component Billing\n  component \"Feature Flags\" as flags\n  Gateway --> Cart\n  Cart --> Pricing : quote\n  Pricing --> Orders\n  Pricing --> Billing\n  flags ..> Orders\n  flags ..> Billing\n}\ncomponent Audit\nWeb --> Gateway\nGateway ..> flags\nWeb --> Audit\nAudit ..> Orders\nAudit ..> Billing\nnote flags: toggles per tenant\nAudit below Web";
-    let drawn = |source: &str, name: &str| super::component::size(source, engine::named(name)).unwrap();
+    let drawn = |source: &str, name: &str| super::component::size(source, LayoutEngine::named(name)).unwrap();
     for source in [flat.as_str(), nested] {
         let (longest, simplex) = (drawn(source, "longest-path"), drawn(source, "network-simplex"));
         println!("longest-path {longest:?}\nnetwork-simplex {simplex:?}");
@@ -691,21 +691,23 @@ fn network_simplex_draws_shorter_lines_where_the_engines_differ() {
 
 /// The tables measured per layout engine: every measure of component, package
 /// and state drawings. Sequence and activity diagrams have no engines.
-const ENGINE_TABLES: [fn(Option<Engine>) -> Totals; 5] = [lines_table, labels_table, ends_table, flow_table, engine_size_table];
+const ENGINE_TABLES: [fn(Option<LayoutEngine>) -> Totals; 5] = [lines_table, labels_table, ends_table, flow_table, engine_size_table];
 
 /// The engines named by `DRUMLIN_ENGINES`: `all`, or names separated by commas.
-fn compared_engines(names: &str) -> Vec<Engine> {
+fn compared_engines(names: &str) -> Vec<LayoutEngine> {
     match names.trim() {
-        "all" => engine::ENGINES.to_vec(),
-        names => {
-            names.split(',').map(str::trim).map(|name| engine::named(name).unwrap_or_else(|| panic!("{}", engine::unknown(name)))).collect()
-        }
+        "all" => LayoutEngine::ALL.to_vec(),
+        names => names
+            .split(',')
+            .map(str::trim)
+            .map(|name| LayoutEngine::named(name).unwrap_or_else(|| panic!("{}", engine::unknown(name).0)))
+            .collect(),
     }
 }
 
 /// The summary: one row per measure, one column per engine, then the budget.
-fn summary(engines: &[Engine], totals: &[Totals]) -> Vec<String> {
-    let header = engines.iter().fold(format!("{:44}", "measure"), |line, engine| format!("{line} {:>16}", engine.name))
+fn summary(engines: &[LayoutEngine], totals: &[Totals]) -> Vec<String> {
+    let header = engines.iter().fold(format!("{:44}", "measure"), |line, engine| format!("{line} {:>16}", engine.name()))
         + &format!(" {:>8}", "budget");
     let rows = totals[0].iter().enumerate().map(|(i, (name, _, limit))| {
         totals.iter().fold(format!("{name:44}"), |line, t| format!("{line} {:>16}", t[i].1)) + &format!(" {limit:>8}")
@@ -724,7 +726,7 @@ fn compare_engines() {
     let totals: Vec<Totals> = engines
         .iter()
         .map(|&engine| {
-            println!("== layout engine {}: {}", engine.name, engine.about);
+            println!("== layout engine {}: {}", engine.name(), engine.about());
             ENGINE_TABLES.iter().flat_map(|table| table(Some(engine))).collect()
         })
         .collect();
@@ -735,10 +737,10 @@ fn compare_engines() {
 
 #[test]
 fn engine_names_select_engines_for_comparison() {
-    assert_eq!(compared_engines("all"), engine::ENGINES.to_vec());
-    assert_eq!(compared_engines(" longest-path "), vec![engine::DEFAULT]);
+    assert_eq!(compared_engines("all"), LayoutEngine::ALL.to_vec());
+    assert_eq!(compared_engines(" longest-path "), vec![LayoutEngine::default()]);
     let totals = vec![vec![("bends".to_string(), 3, 4)], vec![("bends".to_string(), 5, 4)]];
-    let lines = summary(&[engine::DEFAULT, engine::DEFAULT], &totals);
+    let lines = summary(&[LayoutEngine::default(), LayoutEngine::default()], &totals);
     assert_eq!(lines[1].split_whitespace().collect::<Vec<&str>>(), ["bends", "3", "5", "4"]);
     assert_eq!(over_budget(&totals[1]), ["bends rose to 5 (budget 4)"]);
 }

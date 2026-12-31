@@ -4,7 +4,7 @@
 //! Resolved package diagram model. All references are indices.
 
 use crate::core::geometry::{Direction, Side};
-use crate::diagrams::engine::Engine;
+use crate::diagrams::engine::LayoutEngine;
 
 pub use crate::diagrams::boxes::Hint;
 
@@ -53,14 +53,14 @@ pub struct Edge {
     pub label: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Diagram {
     /// The drawing style: the `style` statement's, or the default.
     pub style: crate::core::style::Style,
     pub title: Option<String>,
     pub direction: Direction,
     /// The layout engine: the `layout` statement's, or the default.
-    pub engine: Engine,
+    pub engine: LayoutEngine,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub hints: Vec<Hint>,

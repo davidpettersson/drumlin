@@ -8,9 +8,12 @@
 //!
 //! `statement` holds the statement helpers every grammar shares.
 
+use crate::diagnostic::{Code, Diagnostic, Position, Span};
+use crate::Kind;
+
 mod statement;
 
-pub use statement::{declared_name, header_title, keyword, keyword_hint, reject_rest, Stmts};
+pub use statement::{declared_name, header_title, keyword, reject_rest, Stmts};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum T {
@@ -27,9 +30,18 @@ pub struct Tok {
     pub t: T,
     pub line: usize,
     pub col: usize,
+    /// The column after its last character.
+    pub end: usize,
 }
 
-pub type Res<X> = Result<X, String>;
+impl From<&Tok> for Span {
+    fn from(tok: &Tok) -> Span {
+        let at = |column: usize| Position { line: tok.line, column };
+        Span { start: at(tok.col), end: Some(at(tok.end)) }
+    }
+}
+
+pub type Res<X> = Result<X, Diagnostic>;
 
 /// What a diagram kind's grammar treats as arrows and single-character symbols.
 /// List longer arrows before their prefixes.
@@ -38,28 +50,32 @@ pub struct Lexicon {
     pub symbols: &'static str,
 }
 
-pub fn err<X>(line: usize, col: usize, message: impl AsRef<str>) -> Res<X> {
-    Err(format!("{line}:{col}: error: {}", message.as_ref()))
+/// A plain syntax error. Other problems name their `Code` with `Diagnostic::error`.
+pub fn err<X>(at: impl Into<Span>, message: impl Into<String>) -> Res<X> {
+    Err(Diagnostic::error(Code::Syntax, at, message))
 }
 
-/// The diagram kinds that have an implementation.
-pub const IMPLEMENTED: [&str; 5] = ["component", "package", "sequence", "state", "activity"];
-
-fn implemented_list() -> String {
-    IMPLEMENTED.map(|kind| format!("`{kind}`")).join(", ")
+/// The kind a header names.
+pub fn kind(header: &Header) -> Res<Kind> {
+    Kind::named(&header.kind).ok_or_else(|| unsupported_kind((header.line, header.col), &header.kind))
 }
 
-pub fn unsupported_kind<X>(line: usize, col: usize, kind: &str) -> Res<X> {
-    err(line, col, format!("diagram kind `{kind}` is not implemented; this prototype supports {}", implemented_list()))
+fn unsupported_kind(at: impl Into<Span>, kind: &str) -> Diagnostic {
+    let kinds = Kind::ALL.map(|kind| format!("`{}`", kind.name())).join(", ");
+    Diagnostic::error(Code::UnknownKind, at, format!("diagram kind `{kind}` is not implemented; this prototype supports {kinds}"))
 }
 
 /// The error for a `diagram <kind>` line that is not the file's first statement.
-pub fn misplaced_kind<X>(line: usize, col: usize, kind: &str) -> Res<X> {
-    if IMPLEMENTED.contains(&kind) {
-        err(line, col, "the `diagram` header must be the first statement")
-    } else {
-        unsupported_kind(line, col, kind)
+pub fn misplaced_kind(at: &Tok, kind: &str) -> Diagnostic {
+    match Kind::named(kind) {
+        Some(_) => Diagnostic::error(Code::UnknownKind, at, "the `diagram` header must be the first statement"),
+        None => unsupported_kind(at, kind),
     }
+}
+
+/// The error for a name that already stands for something else.
+pub fn declared_twice(at: &Tok, name: &str) -> Diagnostic {
+    Diagnostic::error(Code::DuplicateName, at, format!("`{name}` is already declared"))
 }
 
 /// Splits one source line into tokens.
@@ -78,32 +94,32 @@ pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
         } else if c == '"' {
             let start = i + 1;
             let Some(end) = chars[start..].iter().position(|&x| x == '"') else {
-                return err(line, col, "unterminated string");
+                return err((line, col), "unterminated string");
             };
-            out.push(Tok { t: T::Str(chars[start..start + end].iter().collect()), line, col });
             i = start + end + 1;
+            out.push(Tok { t: T::Str(chars[start..start + end].iter().collect()), line, col, end: i + 1 });
         } else if c == ':' {
             let rest: String = chars[i + 1..].iter().collect();
-            out.push(Tok { t: T::Label(rest.trim().to_string()), line, col });
+            out.push(Tok { t: T::Label(rest.trim().to_string()), line, col, end: chars.len() + 1 });
             break;
         } else if c == '<' && next == Some('<') {
             let rest: String = chars[i + 2..].iter().collect();
-            let Some(end) = rest.find(">>") else { return err(line, col, "unterminated `<<`") };
+            let Some(end) = rest.find(">>") else { return err((line, col), "unterminated `<<`") };
             let inner = &rest[..end];
-            out.push(Tok { t: T::Stereo(inner.trim().to_string()), line, col });
             i += 2 + inner.chars().count() + 2;
+            out.push(Tok { t: T::Stereo(inner.trim().to_string()), line, col, end: i + 1 });
         } else if let Some(arrow) = lexicon.arrows.iter().find(|a| chars[i..].starts_with(&a.chars().collect::<Vec<_>>())) {
-            out.push(Tok { t: T::Arrow(arrow.to_string()), line, col });
             i += arrow.len();
+            out.push(Tok { t: T::Arrow(arrow.to_string()), line, col, end: i + 1 });
         } else if c.is_alphanumeric() || c == '_' {
             let end = ident_end(&chars, i);
-            out.push(Tok { t: T::Ident(chars[i..end].iter().collect()), line, col });
+            out.push(Tok { t: T::Ident(chars[i..end].iter().collect()), line, col, end: end + 1 });
             i = end;
         } else if lexicon.symbols.contains(c) {
-            out.push(Tok { t: T::Sym(c), line, col });
             i += 1;
+            out.push(Tok { t: T::Sym(c), line, col, end: i + 1 });
         } else {
-            return err(line, col, format!("unexpected character `{c}`"));
+            return err((line, col), format!("unexpected character `{c}`"));
         }
     }
     Ok(out)
@@ -174,7 +190,7 @@ pub fn header(source: &str) -> Option<Header> {
         .find(|toks| !matches!(toks, Ok(toks) if toks.is_empty()))?
         .ok()
         .and_then(|toks| match toks.as_slice() {
-            [Tok { t: T::Ident(word), line, col }, kind, ..] if word == "diagram" => {
+            [Tok { t: T::Ident(word), line, col, .. }, kind, ..] if word == "diagram" => {
                 name_of(kind).map(|kind| Header { kind, line: *line, col: *col })
             }
             _ => None,
@@ -195,11 +211,11 @@ pub fn decl_options(rest: &[Tok], options: DeclOptions) -> Res<DeclOptions> {
         [] => Ok(options),
         [Tok { t: T::Ident(k), .. }, ..] if k == "as" => match rest.get(1).and_then(name_of) {
             Some(alias) => decl_options(&rest[2..], DeclOptions { alias: Some(alias), ..options }),
-            None => err(rest[0].line, rest[0].col, "expected an alias after `as`"),
+            None => err(&rest[0], "expected an alias after `as`"),
         },
         [Tok { t: T::Stereo(s), .. }, tail @ ..] => decl_options(tail, DeclOptions { stereotype: Some(s.clone()), ..options }),
         [Tok { t: T::Sym('{'), .. }] => Ok(DeclOptions { opens: true, ..options }),
-        [tok, ..] => err(tok.line, tok.col, format!("unexpected {}", describe(tok))),
+        [tok, ..] => err(tok, format!("unexpected {}", describe(tok))),
     }
 }
 
@@ -239,10 +255,20 @@ pub fn distance(a: &str, b: &str) -> usize {
     last[b.len()]
 }
 
-/// The `; did you mean ...?` suffix for an unknown name, or an empty string.
-pub fn did_you_mean<'a>(candidates: impl Iterator<Item = &'a String>, name: &str) -> String {
-    match candidates.min_by_key(|candidate| distance(candidate, name)) {
-        Some(best) if distance(best, name) <= 2 + name.len() / 4 => format!("; did you mean `{best}`?"),
-        _ => String::new(),
-    }
+/// The candidate nearest to an unknown name, if one is near enough to suggest.
+pub fn nearest<S: AsRef<str>>(candidates: impl Iterator<Item = S>, name: &str) -> Option<String> {
+    let best = candidates.min_by_key(|candidate| distance(candidate.as_ref(), name))?;
+    let near = distance(best.as_ref(), name) <= 2 + name.len() / 4;
+    near.then(|| best.as_ref().to_string())
+}
+
+/// The `; did you mean ...?` suffix of a suggestion, or an empty string.
+pub fn did_you_mean(near: &Option<String>) -> String {
+    near.as_ref().map_or(String::new(), |best| format!("; did you mean `{best}`?"))
+}
+
+/// The text of an error, to compare in tests.
+#[cfg(test)]
+pub fn said<X>(result: Res<X>) -> Result<X, String> {
+    result.map_err(|error| error.to_string())
 }

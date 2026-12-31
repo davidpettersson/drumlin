@@ -7,11 +7,12 @@
 //! around the `Common` part.
 
 use super::boxes::Hint;
-use super::engine::{self, Engine};
+use super::engine::{self, LayoutEngine};
 use super::style;
 use crate::core::geometry::Direction;
 use crate::core::style::Style;
-use crate::syntax::{self, did_you_mean, err, name_of, Res, Tok, T};
+use crate::diagnostic::{Code, Diagnostic};
+use crate::syntax::{self, did_you_mean, err, name_of, nearest, Res, Tok, T};
 use std::collections::BTreeMap;
 
 /// Declared names, or aliases, to node indices.
@@ -45,7 +46,7 @@ pub(super) fn align(toks: &[Tok]) -> RawHint {
 pub(super) struct Common {
     pub title: Option<String>,
     pub direction: Direction,
-    pub engine: Engine,
+    pub engine: LayoutEngine,
     pub style: Style,
     pub names: Names,
     /// The open blocks, the root first.
@@ -59,7 +60,7 @@ impl Common {
         Common {
             title: None,
             direction,
-            engine: engine::DEFAULT,
+            engine: LayoutEngine::default(),
             style: Style::default(),
             names: Names::new(),
             stack: vec![0],
@@ -92,7 +93,7 @@ impl Common {
     /// the open block's name.
     pub fn closed(&self, source: &str, name: impl Fn(usize) -> String) -> Res<()> {
         if self.stack.len() > 1 {
-            return err(source.lines().count().max(1), 1, format!("missing `}}` for `{}`", name(self.current())));
+            return err((source.lines().count().max(1), 1), format!("missing `}}` for `{}`", name(self.current())));
         }
         Ok(())
     }
@@ -104,14 +105,14 @@ pub(super) fn direction(toks: &[Tok]) -> Res<Direction> {
     match toks.get(1).and_then(name_of).as_deref() {
         Some("right") => Ok(Direction::Right),
         Some("down") => Ok(Direction::Down),
-        _ => err(head.line, head.col, "expected `direction right` or `direction down`"),
+        _ => err(head, "expected `direction right` or `direction down`"),
     }
 }
 
 /// The block stack after a `}`. The root, at the bottom, is never closed.
 pub(super) fn close_block(mut stack: Vec<usize>, head: &Tok) -> Res<Vec<usize>> {
     if stack.len() == 1 {
-        return err(head.line, head.col, "unmatched `}`");
+        return err(head, "unmatched `}`");
     }
     stack.pop();
     Ok(stack)
@@ -121,18 +122,19 @@ pub(super) fn close_block(mut stack: Vec<usize>, head: &Tok) -> Res<Vec<usize>> 
 pub(super) fn note(toks: &[Tok]) -> Res<(Tok, String)> {
     let head = &toks[0];
     let Some(target) = toks.get(1).cloned() else {
-        return err(head.line, head.col, "expected a note target");
+        return err(head, "expected a note target");
     };
     let Some(Tok { t: T::Label(text), .. }) = toks.get(2) else {
-        return err(head.line, head.col, "expected `note <target>: <text>`");
+        return err(head, "expected `note <target>: <text>`");
     };
     Ok((target, text.clone()))
 }
 
 /// The error for a name that is not declared, at `tok`.
 pub(super) fn unknown<X>(names: &Names, tok: &Tok, name: &str) -> Res<X> {
-    let hint = did_you_mean(names.keys(), name);
-    err(tok.line, tok.col, format!("unknown element `{name}`{hint}"))
+    let near = nearest(names.keys(), name);
+    let message = format!("unknown element `{name}`{}", did_you_mean(&near));
+    Err(Diagnostic::error(Code::UnknownName, tok, message).suggesting(near))
 }
 
 /// The node a name token refers to.
@@ -172,7 +174,7 @@ pub(super) fn resolve_hints(direction: Direction, names: &Names, raw: &[RawHint]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax::{tokenize, Lexicon};
+    use crate::syntax::{said, tokenize, Lexicon};
 
     fn toks(text: &str) -> Vec<Tok> {
         tokenize(text, 1, &Lexicon { arrows: &["-->"], symbols: "{}," }).unwrap()
@@ -188,32 +190,32 @@ mod tests {
 
     #[test]
     fn direction_reads_right_or_down() {
-        assert_eq!(direction(&toks("direction right")), Ok(Direction::Right));
-        assert_eq!(direction(&toks("direction down extra")), Ok(Direction::Down));
+        assert_eq!(said(direction(&toks("direction right"))), Ok(Direction::Right));
+        assert_eq!(said(direction(&toks("direction down extra"))), Ok(Direction::Down));
         let expected = Err("1:1: error: expected `direction right` or `direction down`".to_string());
-        assert_eq!(direction(&toks("direction up")), expected);
-        assert_eq!(direction(&toks("direction")), expected);
+        assert_eq!(said(direction(&toks("direction up"))), expected);
+        assert_eq!(said(direction(&toks("direction"))), expected);
     }
 
     #[test]
     fn closing_the_root_is_unmatched() {
         let brace = &toks("}")[0];
-        assert_eq!(close_block(vec![0, 4], brace), Ok(vec![0]));
-        assert_eq!(close_block(vec![0], brace), Err("1:1: error: unmatched `}`".to_string()));
+        assert_eq!(said(close_block(vec![0, 4], brace)), Ok(vec![0]));
+        assert_eq!(said(close_block(vec![0], brace)), Err("1:1: error: unmatched `}`".to_string()));
     }
 
     #[test]
     fn a_note_needs_a_target_and_text() {
         let (target, text) = note(&toks("note A: hello")).unwrap();
         assert_eq!((name_of(&target), text), (Some("A".to_string()), "hello".to_string()));
-        assert_eq!(note(&toks("note")).map(|n| n.1), Err("1:1: error: expected a note target".to_string()));
-        assert_eq!(note(&toks("note A")).map(|n| n.1), Err("1:1: error: expected `note <target>: <text>`".to_string()));
+        assert_eq!(said(note(&toks("note")).map(|n| n.1)), Err("1:1: error: expected a note target".to_string()));
+        assert_eq!(said(note(&toks("note A")).map(|n| n.1)), Err("1:1: error: expected `note <target>: <text>`".to_string()));
     }
 
     #[test]
     fn an_unknown_name_suggests_a_near_one() {
-        assert_eq!(lookup(&names(), &toks("B")[0]), Ok(2));
-        assert_eq!(lookup(&names(), &toks("Q")[0]), Err("1:1: error: unknown element `Q`; did you mean `A`?".to_string()));
+        assert_eq!(said(lookup(&names(), &toks("B")[0])), Ok(2));
+        assert_eq!(said(lookup(&names(), &toks("Q")[0])), Err("1:1: error: unknown element `Q`; did you mean `A`?".to_string()));
     }
 
     #[test]
@@ -238,7 +240,7 @@ mod tests {
         assert_eq!(pairs(&hints), ["SameRank(1, 2)", "SameRank(2, 3)"]);
         let raw = [align(&toks("align A X")), align(&toks("align Y A"))];
         assert_eq!(
-            resolve_hints(Direction::Down, &names(), &raw).map(|hints| pairs(&hints)),
+            said(resolve_hints(Direction::Down, &names(), &raw).map(|hints| pairs(&hints))),
             Err("1:9: error: unknown element `X`; did you mean `A`?".to_string())
         );
     }

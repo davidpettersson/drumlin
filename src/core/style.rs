@@ -21,7 +21,8 @@ use super::svg::n;
 use super::text::{Face, FONT, SMALL, TITLE};
 
 /// A drawing style.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Style {
     /// Three pen weights, warm black ink, sharp bends.
     #[default]
@@ -31,10 +32,6 @@ pub enum Style {
     /// As `Pens`, with text drawn as single-stroke technical lettering.
     Lettering,
 }
-
-/// Every style, the default first. Adding a style is adding a variant, an
-/// entry here, and its answers in each `Style` method.
-pub const STYLES: &[Style] = &[Style::Pens, Style::Plain, Style::Lettering];
 
 /// The role a stroked mark plays in a drawing. The style chooses its pen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +120,10 @@ const FINE: f64 = 0.75;
 const PENS_DASH: &str = "7 3";
 
 impl Style {
+    /// Every style, the default first. Adding a style is adding a variant, an
+    /// entry here, and its answers in each `Style` method.
+    pub const ALL: [Style; 3] = [Style::Pens, Style::Plain, Style::Lettering];
+
     /// The name in the `style` statement and the `--style` option.
     pub fn name(self) -> &'static str {
         match self {
@@ -143,11 +144,11 @@ impl Style {
 
     /// The style called `name`.
     pub fn named(name: &str) -> Option<Style> {
-        STYLES.iter().copied().find(|style| style.name() == name)
+        Style::ALL.into_iter().find(|style| style.name() == name)
     }
 
     /// The `class` attribute of a mark with this role.
-    pub fn class(self, role: Role) -> &'static str {
+    pub(crate) fn class(self, role: Role) -> &'static str {
         match self {
             Style::Plain => match role {
                 Role::Container | Role::Box | Role::HollowHead | Role::DashedHollowHead | Role::Note | Role::FrameTab | Role::RefFrame => {
@@ -183,7 +184,7 @@ impl Style {
 
     /// Path data for an orthogonal connector through `points`, with sharp
     /// corners in every style.
-    pub fn line(self, points: &[Point]) -> String {
+    pub(crate) fn line(self, points: &[Point]) -> String {
         points.iter().enumerate().map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { " L" }, n(p.0), n(p.1))).collect()
     }
 
@@ -191,7 +192,7 @@ impl Style {
     /// `pens` adds its own name, so its rules reach only its own drawings and
     /// a page may show drawings in both styles: `plain`'s rules are less
     /// specific, and `pens` sets every property they set.
-    pub fn root(self) -> &'static str {
+    pub(crate) fn root(self) -> &'static str {
         match self {
             Style::Plain => "drumlin",
             Style::Pens => "drumlin pens",
@@ -200,7 +201,7 @@ impl Style {
     }
 
     /// The selector every rule is written under.
-    pub fn scope(self) -> &'static str {
+    pub(crate) fn scope(self) -> &'static str {
         match self {
             Style::Plain => ".drumlin",
             Style::Pens => ".drumlin.pens",
@@ -209,7 +210,7 @@ impl Style {
     }
 
     /// The stylesheet: the shared rules, then the `extras` a kind uses.
-    pub fn rules(self, extras: &[Extra]) -> Vec<Rule> {
+    pub(crate) fn rules(self, extras: &[Extra]) -> Vec<Rule> {
         match self {
             Style::Plain => plain_rules(extras),
             Style::Pens => pens_rules(extras, false),
@@ -219,7 +220,7 @@ impl Style {
 
     /// What text is measured and drawn in. Only `lettering` changes it, so
     /// only `lettering` changes where things go.
-    pub fn face(self) -> Face {
+    pub(crate) fn face(self) -> Face {
         match self {
             Style::Pens | Style::Plain => Face::Helvetica,
             Style::Lettering => Face::Lettering,
@@ -307,7 +308,7 @@ mod tests {
 
     #[test]
     fn styles_are_found_by_name_and_the_default_comes_first() {
-        assert_eq!(STYLES[0], Style::default());
+        assert_eq!(Style::ALL[0], Style::default());
         assert_eq!(Style::named("pens"), Some(Style::Pens));
         assert_eq!(Style::named("plain"), Some(Style::Plain));
         assert_eq!(Style::named("lettering"), Some(Style::Lettering));
@@ -317,7 +318,7 @@ mod tests {
     #[test]
     fn every_style_draws_bends_sharp() {
         let points = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0)];
-        for style in STYLES {
+        for style in Style::ALL {
             assert_eq!(style.line(&points), "M0 0 L20 0 L20 20");
         }
     }

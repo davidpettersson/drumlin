@@ -11,6 +11,7 @@
 //! Any diagram that fails to parse fails the whole book build, so a published
 //! example can never be broken.
 
+use drumlin::{Document, RenderOptions};
 use serde_json::Value;
 use std::io::Read;
 use std::process::ExitCode;
@@ -106,20 +107,23 @@ fn transform(content: &str, chapter: &str, errors: &mut Vec<String>, count: &mut
         let shown = format!("```text\n{source}\n```\n\n");
         *count += 1;
         if options.contains(&"error") {
-            match drumlin::check(&source) {
-                Ok(()) => errors.push(format!("chapter `{chapter}`: an error example parsed successfully:\n{source}")),
+            match Document::parse(&source) {
+                Ok(_) => errors.push(format!("chapter `{chapter}`: an error example parsed successfully:\n{source}")),
                 Err(message) => {
                     out.push_str(&format!("{shown}<p class=\"drumlin-output\">drumlin says:</p>\n\n```text\n{message}\n```\n\n"))
                 }
             }
             continue;
         }
-        match drumlin::render(&source) {
-            Ok(svg) => {
+        match Document::parse(&source).and_then(|document| document.render(&RenderOptions::default())) {
+            Ok(drawing) => {
+                for warning in &drawing.warnings {
+                    eprintln!("mdbook-drumlin: chapter `{chapter}`: {warning}");
+                }
                 if !options.contains(&"render-only") {
                     out.push_str(&shown);
                 }
-                out.push_str(&figure(&svg));
+                out.push_str(&figure(&drawing.svg));
             }
             Err(message) => errors.push(format!("chapter `{chapter}`: {message}\n{source}")),
         }
