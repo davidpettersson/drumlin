@@ -553,11 +553,13 @@ fn explain_flow() {
 /// exit point drawings, and Done in Choice, fork, join, move under the straight
 /// spine, so the return lines round the outside run 16 to 48px further.
 /// Component line length lowered then from 38434.
+/// Sequence raised from 27636 and 6941820 by the size of a new fixture:
+/// edge-destroy-in-a-branch (+730, +156411).
 const SIZE_BUDGETS: [(&str, usize, usize, usize); 5] = [
     ("component", 38178, 13499716, 21),
     ("package", 6840, 3251456, 3),
     ("state", 27546, 7234575, 2),
-    ("sequence", 27636, 6941820, 5),
+    ("sequence", 28366, 7098231, 5),
     ("activity", 27985, 6417856, 1),
 ];
 

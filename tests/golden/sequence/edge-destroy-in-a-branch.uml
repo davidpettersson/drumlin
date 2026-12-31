@@ -1,0 +1,21 @@
+diagram sequence "Cancel or finish"
+
+participant Client
+participant Job
+
+alt "cancelled" {
+  Client ->> Job : cancel
+  destroy Job
+} else "running" {
+  Client -> Job : poll() {
+    Job -> Job : step
+  }
+}
+Client -> Job : finish() {
+  alt "late" {
+    Client ->> Job : abort
+    destroy Job
+  } else {
+    Job --> Client : report
+  }
+}

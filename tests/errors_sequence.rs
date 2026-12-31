@@ -219,7 +219,10 @@ note right of u : r";
         }
         let source = damaged.join("\n");
         let result = std::panic::catch_unwind(|| drumlin::render(&source));
-        drawn += usize::from(result.unwrap_or_else(|_| panic!("crashed on:\n{source}")).is_ok());
+        if let Ok(svg) = result.unwrap_or_else(|_| panic!("crashed on:\n{source}")) {
+            drawn += 1;
+            assert!(!svg.contains("height=\"-") && !svg.contains("width=\"-"), "a box turned inside out:\n{source}");
+        }
     }
     assert!(drawn > 100, "only {drawn} of the damaged sources were still diagrams");
 }

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="drumlin pens" viewBox="-64 -56 300.79 520" width="300.79" height="520">
+<style>
+.drumlin.pens text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; fill: #22201c; font-weight: 400; }
+.drumlin.pens .title { font-size: 16px; font-weight: 600; }
+.drumlin.pens .name { font-size: 13px; font-weight: 600; }
+.drumlin.pens .italic { font-style: italic; }
+.drumlin.pens .small { font-size: 11px; }
+.drumlin.pens .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.drumlin.pens .tag { font-size: 10px; letter-spacing: 0.2px; fill: #5c574f; }
+.drumlin.pens .aside { fill: #5c574f; }
+.drumlin.pens .shape { fill: #fff; stroke: #22201c; stroke-width: 1.25; stroke-linejoin: miter; }
+.drumlin.pens .icon { fill: #fff; stroke: #22201c; stroke-width: 0.75; stroke-linejoin: miter; }
+.drumlin.pens .edge { fill: none; stroke: #22201c; stroke-width: 1.25; stroke-linecap: butt; stroke-linejoin: miter; }
+.drumlin.pens .head { stroke-linejoin: miter; stroke-miterlimit: 4; }
+.drumlin.pens .dashed { stroke-dasharray: 7 3; }
+.drumlin.pens .lifeline { fill: none; stroke: #22201c; stroke-width: 0.75; stroke-dasharray: 7 3; }
+.drumlin.pens .frame { fill: none; stroke: #22201c; stroke-width: 0.75; stroke-linejoin: miter; }
+.drumlin.pens .solid { fill: #22201c; stroke: none; }
+.drumlin.pens .heavy { stroke-width: 1.75; }
+.drumlin.pens .fine { stroke-width: 0.75; }
+</style>
+<rect x="-64" y="-56" width="300.79" height="520" fill="#fff"/>
+<text x="-40" y="-20" class="title">Cancel or finish</text>
+<path d="M0 40 L0 440" class="lifeline"/>
+<path d="M136 40 L136 400" class="lifeline"/>
+<rect x="-18" y="56" width="230.79" height="184" class="frame"/>
+<path d="M-18 136 L212.79 136" class="frame dashed"/>
+<rect x="-18" y="288" width="174" height="128" class="frame"/>
+<path d="M-18 368 L156 368" class="frame dashed"/>
+<rect x="136" y="208" width="12" height="12" class="shape"/>
+<rect x="130" y="176" width="12" height="52" class="shape"/>
+<rect x="130" y="272" width="12" height="152" class="shape"/>
+<path d="M-18 56 L30 56 L30 70 L22 78 L-18 78 Z" class="shape fine"/>
+<text x="-10" y="71" class="name" text-anchor="start">alt</text>
+<text x="38" y="70" class="small halo" text-anchor="start">[cancelled]</text>
+<text x="38" y="150" class="small halo" text-anchor="start">[running]</text>
+<path d="M-18 288 L30 288 L30 302 L22 310 L-18 310 Z" class="shape fine"/>
+<text x="-10" y="303" class="name" text-anchor="start">alt</text>
+<text x="38" y="302" class="small halo" text-anchor="start">[late]</text>
+<rect x="-40" y="0" width="80" height="40" class="shape"/>
+<text x="0" y="24" class="name" text-anchor="middle">Client</text>
+<rect x="96" y="0" width="80" height="40" class="shape"/>
+<text x="136" y="24" class="name" text-anchor="middle">Job</text>
+<path d="M0 104 L136 104" class="edge"/>
+<path d="M126 108.5 L136 104 L126 99.5" class="edge head"/>
+<path d="M0 176 L130 176" class="edge"/>
+<path d="M120 180.5 L130 176 L120 171.5 Z" class="solid"/>
+<path d="M142 192 L174 192 L174 208 L148 208" class="edge"/>
+<path d="M158 203.5 L148 208 L158 212.5 Z" class="solid"/>
+<path d="M0 272 L130 272" class="edge"/>
+<path d="M120 276.5 L130 272 L120 267.5 Z" class="solid"/>
+<path d="M0 336 L130 336" class="edge"/>
+<path d="M120 340.5 L130 336 L120 331.5" class="edge head"/>
+<path d="M130 400 L0 400" class="edge dashed fine"/>
+<path d="M10 395.5 L0 400 L10 404.5" class="edge head fine"/>
+<path d="M129 113 L143 127 M129 127 L143 113" class="edge"/>
+<path d="M129 345 L143 359 M129 359 L143 345" class="edge"/>
+<text x="68" y="99" class="small halo" text-anchor="middle">cancel</text>
+<text x="65" y="171" class="small halo" text-anchor="middle">poll()</text>
+<text x="180" y="203.5" class="small halo" text-anchor="start">step</text>
+<text x="65" y="267" class="small halo" text-anchor="middle">finish()</text>
+<text x="65" y="331" class="small halo" text-anchor="middle">abort</text>
+<text x="65" y="395" class="small halo" text-anchor="middle">report</text>
+</svg>

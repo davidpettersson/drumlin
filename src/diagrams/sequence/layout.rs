@@ -719,7 +719,8 @@ fn close_bar(g: &Grid, mut s: Rows, life: usize, close: &Close) -> Rows {
         Close::After(gap) => s.y + gap,
     }
     .max(top + 8.0);
-    let clipped = s.destroyed[life].map_or(bottom, |d| bottom.min(d));
+    // The cross ends the bar, unless the lifeline ran on in another branch.
+    let clipped = s.destroyed[life].filter(|&d| s.last_event[life] <= d).map_or(bottom, |d| bottom.min(d));
     s.y = s.y.max(clipped);
     let bar_x = g.xs[life] + (depth - 1) as f64 * NEST - BAR_HALF;
     s.bars.push(Bar { rect: Rect { x: bar_x, y: top, w: 2.0 * BAR_HALF, h: clipped - top } });
