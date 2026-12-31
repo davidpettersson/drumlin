@@ -704,7 +704,7 @@ fn size_stmt(stmt: &Stmt, outside: Outside) -> Sized {
     }
     match &stmt.kind {
         Kind::Decision { subject, arms } => {
-            let bodies = arms.iter().map(|arm| (arm.guard.as_ref(), arm.body.as_slice())).collect();
+            let bodies = arms.iter().map(|arm| (Some(&arm.guard), arm.body.as_slice())).collect();
             size_split(stmt, false, bodies, subject.as_deref(), outside)
         }
         Kind::Fork(branches) => size_split(stmt, true, branches.iter().map(|b| (None, b.as_slice())).collect(), None, outside),

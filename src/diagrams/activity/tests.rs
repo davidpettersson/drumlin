@@ -252,9 +252,10 @@ fn a_loop_returns_from_the_merge_corner() {
     assert!(!l.edges.iter().any(|e| e.points[0] == (inner.center().0, inner.bottom())), "nothing leaves the inner merge's bottom");
 }
 
-/// Runs `work` in a thread with the stack threads have by default.
+/// Runs `work` in a thread with the stack a main thread has on Windows and in
+/// WebAssembly.
 fn on_a_small_stack(work: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new().stack_size(2 * 1024 * 1024).spawn(work).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).unwrap().join().unwrap();
 }
 
 /// `depth` blocks of each kind that opens one, inside one another.
