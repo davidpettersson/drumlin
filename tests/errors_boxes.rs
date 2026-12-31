@@ -1,0 +1,199 @@
+// Copyright 2026 David Pettersson
+// SPDX-License-Identifier: Apache-2.0
+
+//! Keeps the exact text of the errors in component, package and state diagrams
+//! that `errors.rs` and the unit tests leave out.
+
+/// What `src/syntax` and the statements every kind of box diagram shares report.
+const SYNTAX: [(&str, &str); 25] = [
+    ("component \"A", "1:11: error: unterminated string"),
+    ("component A <<x", "1:13: error: unterminated `<<`"),
+    ("component A @", "1:13: error: unexpected character `@`"),
+    ("component A as", "1:13: error: expected an alias after `as`"),
+    ("component A as {", "1:13: error: expected an alias after `as`"),
+    ("component A B", "1:13: error: unexpected `B`"),
+    ("component", "1:1: error: expected a name after the keyword"),
+    ("component {", "1:11: error: expected a name, found `{`"),
+    ("component A\ndiagram", "2:1: error: expected a diagram kind"),
+    ("component A\ndiagram {", "2:1: error: expected a diagram kind"),
+    ("direction up", "1:1: error: expected `direction right` or `direction down`"),
+    ("direction", "1:1: error: expected `direction right` or `direction down`"),
+    ("note", "1:1: error: expected a note target"),
+    ("component A\nnote A", "2:1: error: expected `note <target>: <text>`"),
+    ("component A\nnote A B", "2:1: error: expected `note <target>: <text>`"),
+    ("diagram state\nstate \"A", "2:7: error: unterminated string"),
+    ("diagram state\nstate A <<x", "2:9: error: unterminated `<<`"),
+    ("diagram state\nstate A @", "2:9: error: unexpected character `@`"),
+    ("diagram state\nstate A as", "2:9: error: expected an alias after `as`"),
+    ("diagram state\nstate A B", "2:9: error: unexpected `B`"),
+    ("diagram state\nstate {", "2:7: error: expected a name, found `{`"),
+    ("diagram state\nstate A\nstate B as A", "3:7: error: `A` is already declared"),
+    ("diagram state\n}", "2:1: error: unmatched `}`"),
+    ("diagram state\nstate A {", "2:1: error: missing `}` for `A`"),
+    ("diagram state\ndirection up", "2:1: error: expected `direction right` or `direction down`"),
+];
+
+const COMPONENT: [(&str, &str); 24] = [
+    ("component A { provides IFoo, <<x>> }", "1:30: error: expected an interface name, found <<x>>"),
+    ("port p", "1:1: error: `port` belongs inside a component"),
+    ("component A { port }", "1:15: error: expected a port name"),
+    ("component A { port { }", "1:15: error: expected a port name"),
+    ("component A { port p provides }", "1:22: error: expected an interface name"),
+    ("component A { port p requires , }", "1:22: error: expected an interface name"),
+    ("component A { port p middle }", "1:22: error: unexpected `middle`"),
+    ("component A { port p <<x>> }", "1:22: error: unexpected <<x>>"),
+    ("component A as x\ncomponent B as x", "2:11: error: `x` is already declared"),
+    ("<<x>> A", "1:1: error: unexpected <<x>>"),
+    ("{", "1:1: error: unexpected `{`"),
+    ("component A }", "1:13: error: unmatched `}`"),
+    ("component A\nA", "2:1: error: incomplete statement starting with `A`"),
+    ("component A\nA -->", "2:1: error: incomplete statement starting with `A`"),
+    ("component A\nA left-of", "2:1: error: incomplete statement starting with `A`"),
+    ("component A\ncomponent B\nA --> B extra", "3:9: error: unexpected `extra`"),
+    ("component A\ncomponent B\nA beside B", "3:3: error: expected an arrow or layout hint, found `beside`"),
+    ("component A { port p }\ncomponent B\nA.q --> B", "3:1: error: `A` has no port `q`"),
+    ("component A\nA --> A", "2:1: error: a connector needs two different components"),
+    ("component A { port p }\nA --> p", "2:1: error: a connector needs two different components"),
+    ("component A\nnote B: x", "2:6: error: unknown element `B`; did you mean `A`?"),
+    ("component A\nalign A B", "2:9: error: unknown element `B`; did you mean `A`?"),
+    ("component A\nA left-of B", "2:11: error: unknown element `B`; did you mean `A`?"),
+    ("component A\nB below A", "2:1: error: unknown element `B`; did you mean `A`?"),
+];
+
+const PACKAGE: [(&str, &str); 19] = [
+    ("diagram package\nclass A\nclass A", "3:7: error: `A` is already declared"),
+    ("diagram package\nclass", "2:1: error: expected a name after the keyword"),
+    ("diagram package\nclass A B", "2:9: error: unexpected `B`"),
+    ("diagram package\ninterface I {\n}", "2:1: error: only a package can have a `{ }` body"),
+    ("diagram package\nenum E {\n}", "2:1: error: only a package can have a `{ }` body"),
+    ("diagram package\nA --> A", "2:1: error: unknown element `A`"),
+    ("diagram package\nclass A\nA --> A", "3:1: error: a relation needs two different elements"),
+    ("diagram package\nclass A\nclass B\nA ..> B <<import>>", "4:9: error: put the stereotype in a label: `A ..> B : <<import>>`"),
+    ("diagram package\nclass A\nclass B\nA ..> B x", "4:9: error: unexpected `x`"),
+    ("diagram package\nclass A\nA", "3:1: error: incomplete statement starting with `A`"),
+    ("diagram package\nclass A\nA --|>", "3:1: error: incomplete statement starting with `A`"),
+    ("diagram package\nclass A\nA beside A", "3:3: error: expected an arrow or layout hint, found `beside`"),
+    ("diagram package\n<<x>> A", "2:1: error: unexpected <<x>>"),
+    ("diagram package\npackage A {", "2:1: error: missing `}` for `A`"),
+    ("diagram package\n}", "2:1: error: unmatched `}`"),
+    ("diagram package\nnote A: x", "2:6: error: unknown element `A`"),
+    ("diagram package\nclass A\nA above B", "3:9: error: unknown element `B`; did you mean `A`?"),
+    (
+        "diagram package\npackage P { class B }\nB --+ P",
+        "3:1: error: `B` is drawn inside `P`, so containment needs no line; declare `B` outside the `P` block",
+    ),
+    ("diagram package\npackage P { class B }\nP <|-- P", "3:1: error: a relation needs two different elements"),
+];
+
+const STATE: [(&str, &str); 57] = [
+    ("diagram state\nentry / x", "2:1: error: internal behaviours and internal transitions belong directly inside a `state` block"),
+    ("diagram state\ngo / x", "2:1: error: internal behaviours and internal transitions belong directly inside a `state` block"),
+    (
+        "diagram state\nstate A {\n  region {\n    entry / x\n  }\n}",
+        "4:5: error: internal behaviours and internal transitions belong directly inside a `state` block",
+    ),
+    ("diagram state\nstate A {\n  go [x / y\n}", "3:3: error: a guard needs a closing `]`"),
+    (
+        "diagram state\nstate A {\n  go [x] y / z\n}",
+        "3:3: error: expected `/` before `y / z`; a label has the form `trigger [guard] / effect`",
+    ),
+    ("diagram state\nregion {", "2:1: error: a `region` belongs directly inside a `state` block"),
+    (
+        "diagram state\nstate A {\n  state B\n  region { }\n}",
+        "4:3: error: `A` already has direct contents, so it cannot also have regions; move them into a `region`",
+    ),
+    ("diagram state\nstate A {\n  region x\n}", "3:3: error: expected `region \"name\" {` or `region {`"),
+    ("diagram state\nstate A {\n  region\n}", "3:3: error: expected `region \"name\" {` or `region {`"),
+    ("diagram state\nstate A {\n  region \"a\" \"b\" {\n  }\n}", "3:3: error: expected `region \"name\" {` or `region {`"),
+    ("diagram state\nstate A {\n  region {", "3:1: error: missing `}` for ``"),
+    ("diagram state\nstate A {\n  region { }\n  state B\n}", "4:9: error: `A` has regions, so this belongs inside a `region` block"),
+    ("diagram state\nstate A {\n  region { }\n  choice c\n}", "4:10: error: `A` has regions, so this belongs inside a `region` block"),
+    ("diagram state\nstate A {\n  region { }\n  [*] --> A\n}", "4:3: error: `A` has regions, so `[*]` belongs inside a `region` block"),
+    ("diagram state\nstate A {\n  region { }\n  B --> C\n}", "4:3: error: `A` has regions, so a new state belongs inside a `region` block"),
+    (
+        "diagram state\nstate A {\n  region { }\n  [H] --> A\n}",
+        "4:3: error: history belongs to a region of a composite state; write it inside the state or `region` block",
+    ),
+    (
+        "diagram state\nstate A {\n  region { }\n}\nB --> A[H]",
+        "5:8: error: history belongs to a region of a composite state; write it inside the state or `region` block",
+    ),
+    ("diagram state\nchoice c x", "2:10: error: unexpected `x`"),
+    ("diagram state\nchoice c {\n}", "2:10: error: unexpected `{`"),
+    ("diagram state\nchoice", "2:1: error: incomplete statement starting with `choice`"),
+    ("diagram state\nchoice {", "2:8: error: expected a name, found `{`"),
+    ("diagram state\nstate A {\n  entrypoint e x\n}", "3:16: error: unexpected `x`"),
+    ("diagram state\nentrypoint e", "2:1: error: an entry or exit point belongs directly inside a `state` block"),
+    ("diagram state\nexitpoint e", "2:1: error: an entry or exit point belongs directly inside a `state` block"),
+    (
+        "diagram state\nstate A {\n  region {\n    exitpoint e\n  }\n}",
+        "4:5: error: an entry or exit point belongs directly inside a `state` block",
+    ),
+    ("diagram state\nstate A {\n  entrypoint {\n}", "3:14: error: expected a name, found `{`"),
+    ("diagram state\nchoice c\nchoice c", "3:8: error: `c` is already declared"),
+    ("diagram state\n[x]", "2:1: error: unexpected `[`"),
+    ("diagram state\n[*]", "2:1: error: incomplete statement starting with `[`"),
+    ("diagram state\n--> A", "2:1: error: unexpected `-->`"),
+    ("diagram state\nA", "2:1: error: incomplete statement starting with `A`"),
+    ("diagram state\nA -->", "2:3: error: expected a state, `[*]`, `[H]` or `[H*]` after `-->`"),
+    ("diagram state\nA <-- }", "2:3: error: expected a state, `[*]`, `[H]` or `[H*]` after `<--`"),
+    ("diagram state\nA --> B C", "2:9: error: unexpected `C`"),
+    ("diagram state\nA --> B : go [x", "2:9: error: a guard needs a closing `]`"),
+    ("diagram state\nA --> B : [x] y", "2:9: error: expected `/` before `y`; a label has the form `trigger [guard] / effect`"),
+    ("diagram state\nA left-of", "2:3: error: expected a name after `left-of`"),
+    ("diagram state\nstate A\nA left-of B", "3:11: error: unknown element `B`; did you mean `A`?"),
+    ("diagram state\nA beside B", "2:3: error: expected an arrow after `A`, found `beside`"),
+    ("diagram state\nchoise c\nA --> c", "2:8: error: expected an arrow after `choise`, found `c`; did you mean `choice`?"),
+    ("diagram state\nA, B", "2:2: error: expected an arrow after `A`, found `,`"),
+    ("diagram state\nnote", "2:1: error: incomplete statement starting with `note`"),
+    ("diagram state\nnote A", "2:1: error: expected `note <target>: <text>`"),
+    ("diagram state\nnote A: x", "2:6: error: unknown element `A`"),
+    ("diagram state\nstate A\nalign A B", "3:9: error: unknown element `B`; did you mean `A`?"),
+    (
+        "diagram state\n[H] --> A",
+        "2:1: error: history belongs to a region of a composite state; write it inside the state or `region` block",
+    ),
+    ("diagram state\nX[H] --> A", "2:1: error: unknown element `X`; did you mean `A`?"),
+    ("diagram state\nchoice c\nA --> c", "2:8: error: choice `c` needs at least one incoming and one outgoing transition"),
+    ("diagram state\njunction j\nj --> A", "2:10: error: junction `j` needs at least one incoming and one outgoing transition"),
+    ("diagram state\nterminate t\nt --> A", "2:11: error: terminate `t` cannot have outgoing transitions"),
+    ("diagram state\nstate X {\n  [H] --> B\n  [H] --> C\n}", "3:3: error: a history pseudostate can have at most one outgoing transition"),
+    (
+        "diagram state\nstate X {\n  [H*] --> B\n  [H*] --> C\n}",
+        "3:3: error: a history pseudostate can have at most one outgoing transition",
+    ),
+    ("diagram state\nfork f\nchoice c\nA --> f\nf --> B\nf --> c\nc --> D", "3:8: error: a fork segment must target a state"),
+    ("diagram state\njoin j\nchoice c\nA --> c\nc --> j\nB --> j\nj --> D", "3:8: error: a join segment must originate from a state"),
+    ("diagram state\njoin j\nA --> j : go\nB --> j\nj --> C", "3:1: error: a fork or join segment cannot have a trigger or guard"),
+    ("diagram state\nchoice c\nA --> c\nc --> c", "4:1: error: only a state can have a self-transition"),
+    (
+        "diagram state\nstate S {\n  [H] --> A : go\n}",
+        "3:11: error: a transition leaving a pseudostate cannot have a trigger; use `[guard] / effect`",
+    ),
+];
+
+fn check_all(cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        assert_eq!(drumlin::check(source).unwrap_err(), *expected, "{source}");
+    }
+}
+
+#[test]
+fn shared_statements() {
+    check_all(&SYNTAX);
+}
+
+#[test]
+fn component_diagrams() {
+    check_all(&COMPONENT);
+}
+
+#[test]
+fn package_diagrams() {
+    check_all(&PACKAGE);
+}
+
+#[test]
+fn state_diagrams() {
+    check_all(&STATE);
+}
