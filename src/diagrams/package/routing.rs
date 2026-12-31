@@ -13,6 +13,7 @@ use crate::core::geometry::{self, along_side, from_flow, note_link, side_middle,
 use crate::core::glyphs::{ARROWHEAD, TRIANGLE};
 use crate::core::grow::{self, content, Room};
 use crate::core::layered::Layout;
+use crate::core::metrics::Standing;
 use crate::core::router::{self, boundary_strips, facing, lone, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
 use crate::diagrams::boxes;
 
@@ -403,8 +404,7 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
     let fallback = Align { families: align::balanced(d.direction, &g.rects, &links), trains: false, ..room.clone() };
     let standing = |l: &Layout| {
         let r = route(d, l);
-        let m = crate::core::metrics::measure(&r.edges);
-        ((r.failed.len(), m.crossings), m.bends)
+        Standing::of(&r.edges, &r.failed)
     };
     let start = standing(&g);
     let tried = [room, fallback].map(|room| {
@@ -415,8 +415,10 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
     let [(led, a), (fan, b)] = tried;
     // Lining up leaders must also not add bends overall; a balanced fan may
     // add bends, to meet the middles.
-    match (a.0 <= start.0 && a.1 <= start.1, b.0 <= start.0) {
-        (true, true) if b.1 <= a.1 => fan,
+    let graver = |s: &Standing| (s.failed, s.crossings);
+    let holds = |s: &Standing| graver(s) <= graver(&start);
+    match (holds(&a) && a.bends <= start.bends, holds(&b)) {
+        (true, true) if b.bends <= a.bends => fan,
         (true, _) => led,
         (false, true) => fan,
         (false, false) => g,
@@ -431,12 +433,11 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
 pub fn arranged(d: &Diagram) -> Layout {
     let score = |l: &Layout| {
         let r = route(d, l);
-        let m = crate::core::metrics::measure(&r.edges);
-        ((r.failed.len(), m.crossings, m.overlaps), m.bends)
+        Standing::of(&r.edges, &r.failed)
     };
     let [columned, plain] = super::layout::layouts(d).map(|l| aligned(d, l));
     let (c, p) = (score(&columned), score(&plain));
-    if c.0 <= p.0 && c.1 < p.1 { columned } else { plain }
+    if c.flaws() <= p.flaws() && c.bends < p.bends { columned } else { plain }
 }
 
 /// Grows end boxes where that lets a relation run straight (`core::grow`).

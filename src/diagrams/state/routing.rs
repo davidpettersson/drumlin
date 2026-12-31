@@ -13,6 +13,7 @@ use crate::core::geometry::{self, along_side, note_link, to_flow, Direction, Poi
 use crate::core::glyphs::ARROWHEAD;
 use crate::core::grow::{self, content, Room};
 use crate::core::layered::LabelSpot;
+use crate::core::metrics::Standing;
 use crate::core::router::{self, boundary_strips, facing, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
 use crate::core::text::small_width;
 use crate::diagrams::boxes::CLEAR;
@@ -31,6 +32,12 @@ pub struct Routes {
     /// One polyline per edge. Self-transitions are empty here.
     pub edges: Vec<Vec<Point>>,
     pub failed: Vec<usize>,
+}
+
+impl Routes {
+    fn standing(&self) -> Standing {
+        Standing::of(&self.edges, &self.failed)
+    }
 }
 
 /// One end of a transition on a side of a vertex.
@@ -346,19 +353,11 @@ pub fn arranged(d: &Diagram) -> Geometry {
         return columned;
     }
     let plain = super::layout::layout(d, false);
-    let reserved = |g: &Geometry| {
-        let r = route(d, g);
-        let m = crate::core::metrics::measure(&r.edges);
-        (r.failed.len(), m.crossings, m.overlaps)
-    };
+    let reserved = |g: &Geometry| route(d, g).standing().flaws();
     if reserved(&columned) <= reserved(&plain) {
         return columned;
     }
-    let settled = |g: &Geometry| {
-        let r = super::hybrid::settle(d, g.clone()).routes;
-        let m = crate::core::metrics::measure(&r.edges);
-        (r.failed.len(), m.crossings, m.overlaps)
-    };
+    let settled = |g: &Geometry| super::hybrid::settle(d, g.clone()).routes.standing().flaws();
     if settled(&plain) < settled(&columned) { plain } else { columned }
 }
 
@@ -439,13 +438,7 @@ pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
         return g;
     }
     let moved = Geometry { loops: self_loops(d, &rects), rects, labels: g.labels.clone() };
-    let standing = |g: &Geometry| {
-        let r = route(d, g);
-        let m = crate::core::metrics::measure(&r.edges);
-        [r.failed.len(), m.crossings, m.overlaps, m.bends]
-    };
-    let (a, b) = (standing(&moved), standing(&g));
-    if a.iter().zip(&b).all(|(x, y)| x <= y) { moved } else { g }
+    if route(d, &moved).standing().no_worse(&route(d, &g).standing()) { moved } else { g }
 }
 
 /// Grows end states where that lets a transition run straight (`core::grow`).

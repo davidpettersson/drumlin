@@ -38,6 +38,35 @@ impl std::iter::Sum for Metrics {
     }
 }
 
+/// What two drawings of one diagram are compared by. It has no order on
+/// purpose: a caller says whether each count must hold (`no_worse`) or a
+/// graver flaw outweighs a lighter one (`flaws`, compared as a tuple).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// Lines with no clear route.
+    pub failed: usize,
+    pub crossings: usize,
+    pub overlaps: usize,
+    pub bends: usize,
+}
+
+impl Standing {
+    pub fn of(paths: &[Vec<Point>], failed: &[usize]) -> Standing {
+        let Metrics { crossings, overlaps, bends } = measure(paths);
+        Standing { failed: failed.len(), crossings, overlaps, bends }
+    }
+
+    /// The counts other than bends, gravest first.
+    pub fn flaws(&self) -> (usize, usize, usize) {
+        (self.failed, self.crossings, self.overlaps)
+    }
+
+    /// Whether no count, bends included, is higher than in `other`.
+    pub fn no_worse(&self, other: &Standing) -> bool {
+        self.failed <= other.failed && self.crossings <= other.crossings && self.overlaps <= other.overlaps && self.bends <= other.bends
+    }
+}
+
 /// An axis-parallel segment: the fixed coordinate and the span along the other axis.
 #[derive(Clone, Copy, Debug)]
 struct Run {
