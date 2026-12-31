@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Statement helpers every grammar shares: the first keyword, the `diagram`
-//! header line, a declared name, rejecting what is left over, and suggesting a
-//! keyword for a misspelt one. They take a
+//! header line, a declared name, and rejecting what is left over. They take a
 //! statement's tokens and return plain data, so each parser stores the result.
 
 use super::{describe, err, name_of, Res, Tok, T};

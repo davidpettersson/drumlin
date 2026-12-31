@@ -329,9 +329,13 @@ pub fn distance(a: &str, b: &str) -> usize {
 
 /// The candidate nearest to an unknown name, if one is near enough to suggest.
 pub fn nearest<S: AsRef<str>>(candidates: impl Iterator<Item = S>, name: &str) -> Option<String> {
-    let best = candidates.min_by_key(|candidate| distance(candidate.as_ref(), name))?;
-    let near = distance(best.as_ref(), name) <= 2 + name.len() / 4;
-    near.then(|| best.as_ref().to_string())
+    nearest_within(2 + name.len() / 4, candidates, name)
+}
+
+/// The candidate nearest to `name`, if it is at most `limit` edits away.
+pub fn nearest_within<S: AsRef<str>>(limit: usize, candidates: impl Iterator<Item = S>, name: &str) -> Option<String> {
+    let (away, best) = candidates.map(|candidate| (distance(candidate.as_ref(), name), candidate)).min_by_key(|&(away, _)| away)?;
+    (away <= limit).then(|| best.as_ref().to_string())
 }
 
 /// The `; did you mean ...?` suffix of a suggestion, or an empty string.

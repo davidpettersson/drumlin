@@ -11,7 +11,7 @@ use crate::core::geometry::Direction;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::diagrams::box_grammar::{self, lookup, Common, Names, RawHint};
 use crate::diagrams::{engine, style};
-use crate::syntax::{self, describe, distance, err, expect_name, name_of, no_meaning, Lexicon, Res, Tok, T};
+use crate::syntax::{self, describe, did_you_mean, distance, err, expect_name, name_of, nearest_within, no_meaning, Lexicon, Res, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LEXICON: Lexicon = Lexicon { arrows: &["-->", "<--", "->"], symbols: "{},;[]*" };
@@ -330,7 +330,8 @@ impl Parser {
                     End::Star(..) => "[*]".to_string(),
                     End::History { deep, .. } => if deep { "[H*]" } else { "[H]" }.to_string(),
                 };
-                err(middle, format!("expected an arrow after `{word}`, found {}{}", describe(middle), likely_keyword(&word)))
+                let keyword = did_you_mean(&nearest_within(2, KEYWORDS.iter(), &word));
+                err(middle, format!("expected an arrow after `{word}`, found {}{keyword}", describe(middle)))
             }
         }
     }
@@ -490,14 +491,6 @@ fn transition_end(toks: &[Tok]) -> Option<(End, usize)> {
         },
         _ => None,
     }
-}
-
-fn likely_keyword(word: &str) -> String {
-    KEYWORDS
-        .iter()
-        .filter(|k| distance(k, word) <= 2)
-        .min_by_key(|k| distance(k, word))
-        .map_or(String::new(), |k| format!("; did you mean `{k}`?"))
 }
 
 /// Parses `[trigger {, trigger}] ['[' guard ']'] ['/' effect]`. A label quoted
