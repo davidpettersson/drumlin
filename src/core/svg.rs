@@ -143,6 +143,28 @@ pub fn text(x: f64, y: f64, s: &str, style: TextStyle, anchor: Anchor) -> Mark {
     }
 }
 
+/// Lines of text where they are drawn. The quality scene measures these same
+/// lines, so it sees what the reader sees.
+#[derive(Clone, Debug)]
+pub struct TextBlock {
+    pub lines: Vec<String>,
+    pub x: f64,
+    /// The baseline of the first line.
+    pub first: f64,
+    /// From one baseline to the next.
+    pub leading: f64,
+    pub style: TextStyle,
+    pub anchor: Anchor,
+}
+
+impl TextBlock {
+    /// One mark for each line.
+    pub fn marks(&self) -> Vec<Mark> {
+        let baseline = |i: usize| self.first + i as f64 * self.leading;
+        self.lines.iter().enumerate().map(|(i, line)| text(self.x, baseline(i), line, self.style, self.anchor)).collect()
+    }
+}
+
 /// A text mark drawn in pen strokes (`core::lettering`): the same box as
 /// the `<text>` it replaces, widened by the lean of inclined lettering.
 fn lettered(left: f64, y: f64, w: f64, s: &str, style: TextStyle) -> Mark {

@@ -156,3 +156,14 @@ fn box_diagrams_nest_to_a_limit() {
         assert_eq!(nested(kind, 65), Err("66:1: error: blocks may nest at most 64 deep".to_string()), "{kind}");
     }
 }
+
+/// A second header would replace the first one's title without a word.
+#[test]
+fn a_file_has_one_header() {
+    for (kind, body) in
+        [("component", "component A"), ("package", "package A"), ("sequence", "participant A"), ("state", "state A"), ("activity", "start")]
+    {
+        let source = format!("diagram {kind} \"One\"\n{body}\ndiagram {kind} \"Two\"");
+        assert_eq!(drumlin::check(&source).unwrap_err(), "3:1: error: the `diagram` header must be the first statement", "{kind}");
+    }
+}

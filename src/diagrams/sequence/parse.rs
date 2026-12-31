@@ -12,7 +12,7 @@ use crate::core::geometry::Side;
 use crate::core::style::Style;
 use crate::diagnostic::{Code, Diagnostic, Position};
 use crate::diagrams::{engine, style};
-use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Lexicon, Res, Stmts, Tok, T};
+use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Heading, Lexicon, Res, Stmts, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LEXICON: Lexicon = Lexicon { arrows: &["-->", "->>", "->"], symbols: "{},;[]" };
@@ -252,7 +252,7 @@ struct Parser<'a> {
     rest: Stmts<'a>,
     line_count: usize,
     style: Style,
-    title: Option<String>,
+    heading: Heading,
     participants: Vec<Participant>,
     names: BTreeMap<String, usize>,
     destroyed: BTreeSet<usize>,
@@ -268,7 +268,7 @@ impl<'a> Parser<'a> {
             rest: stmts,
             line_count,
             style: Style::default(),
-            title: None,
+            heading: Heading::default(),
             participants: Vec::new(),
             names: BTreeMap::new(),
             destroyed: BTreeSet::new(),
@@ -504,7 +504,7 @@ impl<'a> Parser<'a> {
         let word = keyword(toks);
         let item = match word {
             "diagram" => {
-                self.title = syntax::header_title(toks, "sequence")?;
+                self.heading.read(toks, "sequence")?;
                 return Ok(None);
             }
             "style" if style::is_statement(toks) => {
@@ -565,5 +565,5 @@ pub fn parse(source: &str) -> Res<Diagram> {
     if parser.participants.is_empty() {
         return err((1, 1), "a sequence diagram needs at least one participant; declare one with `participant <name>`");
     }
-    Ok(Diagram { style: parser.style, title: parser.title, participants: parser.participants, items })
+    Ok(Diagram { style: parser.style, title: parser.heading.title, participants: parser.participants, items })
 }

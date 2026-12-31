@@ -8,9 +8,7 @@ use super::model::Diagram;
 use crate::core::geometry::{Point, Rect};
 use crate::core::glyphs::{arrowhead, note_wrapped};
 use crate::core::style::{Extra, Role, Style};
-use crate::core::svg::{bound, circle, document, n, path, rect, text, Anchor, Mark, TextStyle};
-
-const NAME_LINE: f64 = 16.0;
+use crate::core::svg::{bound, circle, document, n, path, rect, Mark};
 
 /// The `class` attribute of a rectangle with this role.
 fn class(style: Style, role: Role) -> String {
@@ -21,16 +19,6 @@ fn outline(points: &[Point]) -> String {
     let body: Vec<String> =
         points.iter().enumerate().map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, n(p.0), n(p.1))).collect();
     format!("{} Z", body.join(" "))
-}
-
-fn centre_text(lines: &[String], r: Rect) -> Vec<Mark> {
-    let block = lines.len() as f64 * NAME_LINE;
-    let first = r.y + (r.h - block) / 2.0 + 12.0;
-    lines
-        .iter()
-        .enumerate()
-        .map(|(i, line)| text(r.x + r.w / 2.0, first + i as f64 * NAME_LINE, line, TextStyle::Name, Anchor::Middle))
-        .collect()
 }
 
 /// A rectangle with a point on its right: a send signal action (Figure 16.18).
@@ -80,30 +68,22 @@ fn draw_node(node: &Node, style: Style) -> Vec<Mark> {
         }
         NodeKind::Bar => vec![rect(r, &class(style, Role::Solid))],
     };
-    [vec![edge], body, centre_text(&node.lines, r)].concat()
+    [vec![edge], body, node.name.marks()].concat()
 }
 
 fn draw_edge(e: &Edge, style: Style) -> Vec<Mark> {
     vec![bound(e.points.clone()), path(&style.line(&e.points), style.class(Role::Line)), arrowhead(&e.points, style.class(Role::Head))]
 }
 
-fn draw_label(label: &Label) -> Vec<Mark> {
-    label
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(i, line)| text(label.rect.x, label.rect.y + 11.0 + i as f64 * 14.0, line, TextStyle::Small, Anchor::Start))
-        .collect()
+pub(super) fn draw_note(note: &NoteBox, style: Style) -> Vec<Mark> {
+    note_wrapped(note.rect, &note.text, note.wrap, style)
 }
 
 /// A partition: its frame holds the actions in it, and its name sits in a
 /// head drawn with the same pen.
 fn draw_band(band: &Band, style: Style) -> Vec<Mark> {
-    vec![
-        rect(band.rect, &class(style, Role::Container)),
-        rect(band.head, &class(style, Role::Container)),
-        text(band.head.x + band.head.w / 2.0, band.head.y + 21.0, &band.name, TextStyle::Name, Anchor::Middle),
-    ]
+    let frames = vec![rect(band.rect, &class(style, Role::Container)), rect(band.head, &class(style, Role::Container))];
+    [frames, band.name.marks()].concat()
 }
 
 /// Lane bands first, then lines under nodes so a node's outline stays whole.
@@ -117,7 +97,7 @@ pub fn render(d: &Diagram, g: &Layout) -> String {
         .map(|&[a, b]| path(&format!("M{} {} L{} {}", n(a.0), n(a.1), n(b.0), n(b.1)), style.class(Role::DashedLine)))
         .collect();
     let nodes: Vec<Mark> = g.nodes.iter().flat_map(|node| draw_node(node, style)).collect();
-    let notes: Vec<Mark> = g.notes.iter().flat_map(|note| note_wrapped(note.rect, &note.text, note.wrap, style)).collect();
-    let labels: Vec<Mark> = g.labels.iter().flat_map(draw_label).collect();
+    let notes: Vec<Mark> = g.notes.iter().flat_map(|note| draw_note(note, style)).collect();
+    let labels: Vec<Mark> = g.labels.iter().flat_map(|label| label.text.marks()).collect();
     document(style, &[bands, edges, links, nodes, notes, labels].concat(), d.title.as_deref(), &[Extra::Solid])
 }

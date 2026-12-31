@@ -15,8 +15,8 @@ pub struct Stmt {
 
 #[derive(Clone, Debug)]
 pub struct Arm {
-    /// The text of the guard, without brackets. `None` only on fork branches.
-    pub guard: Option<String>,
+    /// The text of the guard, without brackets.
+    pub guard: String,
     pub body: Vec<Stmt>,
 }
 

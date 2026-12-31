@@ -9,11 +9,11 @@
 //! titles must stay inside their shapes.
 
 use super::layout::*;
+use super::render::draw_note;
 use crate::core::geometry::{Point, Rect};
-use crate::core::metrics::{ink, tip_box, Scene, Solid};
-use crate::core::text::{width, wrap, Weight, FONT, SMALL};
-
-const NOTE_LINE: f64 = 15.0;
+use crate::core::metrics::{tip_box, Scene, Solid};
+use crate::core::style::Style;
+use crate::core::svg::Mark;
 
 fn shrink_to(r: Rect, side: f64) -> Rect {
     let (cx, cy) = r.center();
@@ -32,41 +32,32 @@ fn body(node: &Node) -> Solid {
     }
 }
 
+/// The box around the ink of the texts among `marks`. The scene measures what
+/// `render` draws, so the two cannot disagree on a line or its place.
+fn ink(marks: &[Mark]) -> Option<Rect> {
+    marks.iter().filter_map(Mark::ink).reduce(|a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y }
+    })
+}
+
 /// A node's name, and the part of the node it must stay inside.
 fn name_text(node: &Node) -> Option<(Rect, Rect)> {
-    if node.lines.is_empty() {
-        return None;
-    }
     let r = node.rect;
-    let n = node.lines.len() as f64;
-    let first = r.y + (r.h - n * 16.0) / 2.0 + 12.0;
-    let w = node.lines.iter().map(|l| width(l, FONT, Weight::Bold)).fold(0.0, f64::max);
     let room = match node.kind {
         NodeKind::Send => Rect { w: r.w - 12.0, ..r },
         NodeKind::Accept => Rect { x: r.x + 12.0, w: r.w - 12.0, ..r },
         _ => r,
     };
-    Some((ink(r.x + r.w / 2.0 - w / 2.0, w, first, first + (n - 1.0) * 16.0, FONT), room))
+    Some((ink(&node.name.marks())?, room))
 }
 
-fn note_text(note: &NoteBox) -> (Rect, Rect) {
-    let lines = wrap(&note.text, SMALL, note.wrap);
-    let r = note.rect;
-    let first = r.y + (r.h - lines.len() as f64 * NOTE_LINE) / 2.0 + 11.0;
-    let w = lines.iter().map(|l| width(l, SMALL, Weight::Regular)).fold(0.0, f64::max);
-    (ink(r.x + 12.0, w, first, first + (lines.len() as f64 - 1.0) * NOTE_LINE, SMALL), r)
+fn note_text(note: &NoteBox) -> Option<(Rect, Rect)> {
+    Some((ink(&draw_note(note, Style::default()))?, note.rect))
 }
 
-fn guard_ink(label: &Label) -> Rect {
-    let first = label.rect.y + 11.0;
-    let w = label.lines.iter().map(|l| width(l, SMALL, Weight::Regular)).fold(0.0, f64::max);
-    ink(label.rect.x, w, first, first + (label.lines.len() as f64 - 1.0) * 14.0, SMALL)
-}
-
-fn band_text(band: &Band) -> (Rect, Rect) {
-    let w = width(&band.name, FONT, Weight::Bold);
-    let baseline = band.head.y + 21.0;
-    (ink(band.head.x + band.head.w / 2.0 - w / 2.0, w, baseline, baseline, FONT), band.head)
+fn band_text(band: &Band) -> Option<(Rect, Rect)> {
+    Some((ink(&band.name.marks())?, band.head))
 }
 
 /// A straight drop from one node to the next, with no guard beside it: in a
@@ -91,7 +82,13 @@ pub fn scene(g: &Layout) -> Scene {
         .chain(g.bands.iter().map(|b| Solid { rect: b.head, across: false }))
         .collect();
     let borders = g.bands.iter().skip(1).map(|b| vec![(b.rect.x, b.head.bottom()), (b.rect.x, b.rect.bottom())]).collect();
-    let texts = g.nodes.iter().filter_map(name_text).chain(g.notes.iter().map(note_text)).chain(g.bands.iter().map(band_text)).collect();
+    let texts = g
+        .nodes
+        .iter()
+        .filter_map(name_text)
+        .chain(g.notes.iter().filter_map(note_text))
+        .chain(g.bands.iter().filter_map(band_text))
+        .collect();
     Scene {
         lines,
         count_bends: true,
@@ -99,7 +96,7 @@ pub fn scene(g: &Layout) -> Scene {
         backs: Vec::new(),
         rules: Vec::new(),
         borders,
-        labels: g.labels.iter().map(guard_ink).collect(),
+        labels: g.labels.iter().filter_map(|label| ink(&label.text.marks())).collect(),
         marks: g.edges.iter().map(|e| tip_box(&e.points, 10.0, 4.5)).collect(),
         texts,
         gaps: g.edges.iter().filter_map(|e| drop_length(e, g)).collect(),

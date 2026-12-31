@@ -26,9 +26,29 @@ pub fn reject_rest(rest: &[Tok]) -> Res<()> {
     }
 }
 
+/// The `diagram` header of a file, once its statement is read.
+#[derive(Default)]
+pub struct Heading {
+    pub title: Option<String>,
+    read: bool,
+}
+
+impl Heading {
+    /// Reads a `diagram` statement in a file of `kind`. A second one is
+    /// misplaced, since the header must come first.
+    pub fn read(&mut self, toks: &[Tok], kind: &str) -> Res<()> {
+        let title = header_title(toks, kind)?;
+        if self.read {
+            return Err(super::misplaced_kind(&toks[0], kind));
+        }
+        *self = Heading { title, read: true };
+        Ok(())
+    }
+}
+
 /// The title of a `diagram <kind> ["Title"]` statement in a file of `kind`.
 /// Another kind's header here is misplaced, since the header must come first.
-pub fn header_title(toks: &[Tok], kind: &str) -> Res<Option<String>> {
+fn header_title(toks: &[Tok], kind: &str) -> Res<Option<String>> {
     let head = &toks[0];
     match toks.get(1).and_then(name_of).as_deref() {
         Some(word) if word == kind => {

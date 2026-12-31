@@ -53,17 +53,17 @@ fn drawn_clean(l: &Layout, name: &str) {
         .for_each(|(i, a)| l.notes.iter().skip(i + 1).for_each(|b| assert!(!a.rect.intersects(&b.rect), "{name}: notes overlap")));
     l.labels.iter().enumerate().for_each(|(i, a)| {
         l.labels.iter().skip(i + 1).for_each(|b| {
-            assert!(!a.rect.intersects(&b.rect), "{name}: labels overlap: {:?}@{:?} {:?}@{:?}", a.lines, a.rect, b.lines, b.rect)
+            assert!(!a.rect.intersects(&b.rect), "{name}: labels overlap: {:?}@{:?} {:?}@{:?}", a.text.lines, a.rect, b.text.lines, b.rect)
         });
-        l.nodes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on node {:?}", a.lines, n.rect));
-        l.notes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on note", a.lines));
+        l.nodes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on node {:?}", a.text.lines, n.rect));
+        l.notes.iter().for_each(|n| assert!(!a.rect.intersects(&n.rect), "{name}: label {:?} on note", a.text.lines));
         l.links.iter().for_each(|[p, q]| {
-            assert!(!crate::core::metrics::path_touches(&[*p, *q], &a.rect), "{name}: label {:?} on note link", a.lines)
+            assert!(!crate::core::metrics::path_touches(&[*p, *q], &a.rect), "{name}: label {:?} on note link", a.text.lines)
         });
-        segs.iter().for_each(|s| assert!(!hits(s, &a.rect), "{name}: label {:?} at {:?} on line {s:?}", a.lines, a.rect));
+        segs.iter().for_each(|s| assert!(!hits(s, &a.rect), "{name}: label {:?} at {:?} on line {s:?}", a.text.lines, a.rect));
         l.bands.windows(2).for_each(|w| {
             let x = w[1].rect.x;
-            assert!(!(x > a.rect.x && x < a.rect.right()), "{name}: label {:?} across a lane line", a.lines);
+            assert!(!(x > a.rect.x && x < a.rect.right()), "{name}: label {:?} across a lane line", a.text.lines);
         });
     });
     l.bands.iter().for_each(|band| {
@@ -94,7 +94,7 @@ fn every_golden_case_draws_clean() {
 }
 
 fn node_with(l: &Layout, text: &str) -> Rect {
-    l.nodes.iter().find(|n| n.lines.iter().any(|t| t.contains(text))).unwrap().rect
+    l.nodes.iter().find(|n| n.name.lines.iter().any(|t| t.contains(text))).unwrap().rect
 }
 
 fn laid(source: &str) -> (Diagram, Layout) {
@@ -250,4 +250,157 @@ fn a_loop_returns_from_the_merge_corner() {
     let back = l.edges.iter().find(|e| e.points[0] == (inner.x, inner.center().1)).expect("a line leaves the inner merge's left corner");
     assert!(back.points[1].0 < inner.x && back.points[1].1 == inner.center().1, "{:?}", back.points);
     assert!(!l.edges.iter().any(|e| e.points[0] == (inner.center().0, inner.bottom())), "nothing leaves the inner merge's bottom");
+}
+
+/// Runs `work` in a thread with the stack a main thread has on Windows and in
+/// WebAssembly.
+fn on_a_small_stack(work: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).unwrap().join().unwrap();
+}
+
+/// `depth` blocks of each kind that opens one, inside one another.
+fn nested(depth: usize) -> Vec<(&'static str, String)> {
+    let wrapped = |open: &str, close: &str| format!("{}action \"A\"\n{}stop", open.repeat(depth), close.repeat(depth));
+    vec![
+        ("if", wrapped("if \"x\" {\n", "}\n")),
+        ("else if", wrapped("if \"x\" {\n} else if \"y\" {\n", "}\n")),
+        ("else", wrapped("if \"x\" {\n} else {\n", "}\n")),
+        ("fork", wrapped("fork {\n", "} and {\naction \"B\"\n}\n")),
+        ("and", wrapped("fork {\naction \"B\"\n} and {\n", "}\n")),
+        ("while", wrapped("while \"x\" {\n", "}\n")),
+        ("repeat", wrapped("repeat {\n", "} until \"x\"\n")),
+        ("lane", wrapped("lane \"A\" {\n", "}\n")),
+    ]
+}
+
+#[test]
+fn blocks_nest_to_a_limit() {
+    on_a_small_stack(|| {
+        for (word, body) in nested(64) {
+            let lanes = if word == "lane" { "" } else { "start\n" };
+            let d = parse(&format!("diagram activity\n{lanes}{body}\n")).unwrap_or_else(|e| panic!("{word}: {e}"));
+            super::render(&d, None);
+        }
+    });
+}
+
+#[test]
+fn a_block_too_deep_is_an_error_where_it_opens() {
+    for (word, body) in nested(65) {
+        let error = parse(&format!("diagram activity\nstart\n{body}\n")).unwrap_err();
+        assert_eq!(error.message, "blocks may nest at most 64 deep", "{word}");
+        assert_eq!(error.code, crate::Code::Limit, "{word}");
+        let lines = if matches!(word, "else if" | "else") {
+            2
+        } else if word == "and" {
+            3
+        } else {
+            1
+        };
+        // The 65th opener, after `diagram`, `start` and the 64 before it.
+        let start = error.start.unwrap();
+        assert_eq!(start.line, 2 + 64 * lines + 1, "{word}");
+        assert_eq!(start.column, 1, "{word}");
+        assert!(error.end.is_some(), "{word}");
+    }
+}
+
+/// Both braces of `switch "x" { case "a" { ... } }` count, and arms beside one
+/// another do not add up.
+#[test]
+fn a_switch_and_its_case_are_two_blocks() {
+    let source = |depth: usize| {
+        let open = "switch {\ncase \"a\" {\n".repeat(depth);
+        format!("diagram activity\nstart\n{open}action \"A\"\n{}stop", "}\ncase \"b\" {\n}\n}\n".repeat(depth))
+    };
+    assert!(parse(&source(32)).is_ok());
+    assert_eq!(parse(&source(33)).unwrap_err().to_string(), "67:1: error: blocks may nest at most 64 deep");
+}
+
+/// Arms are read in a loop, not by recursion, however many there are.
+#[test]
+fn thousands_of_arms_are_no_nesting() {
+    on_a_small_stack(|| {
+        let (body, many) = ("{\naction \"A\"\n}\n", 3000);
+        let sources = [
+            format!("if \"x\" {body}{}", format!("else if \"y\" {body}").repeat(many)),
+            format!("switch {{\n{}}}\n", format!("case \"y\" {body}").repeat(many)),
+            format!("fork {body}{}", format!("and {body}").repeat(many)),
+            "action \"A\"\n".repeat(many),
+        ];
+        for source in sources {
+            let d = parse(&format!("diagram activity\nstart\n{source}stop\n")).unwrap();
+            let l = layout(&d);
+            assert!(l.nodes.iter().filter(|n| n.kind == NodeKind::Action).count() >= many);
+            super::render(&d, None);
+        }
+    });
+}
+
+/// Sources with words and lines lost, doubled or replaced either draw or give
+/// an error. They never panic.
+#[test]
+fn damaged_sources_never_panic() {
+    let junk = [
+        "",
+        "{",
+        "}",
+        "@",
+        ",",
+        ";",
+        "\"",
+        ": x",
+        "stop",
+        "end",
+        "start",
+        "else {",
+        "} else if x {",
+        "case x {",
+        "and {",
+        "until x",
+        "note: x",
+        "lane A {",
+        "lane \"L0\" {",
+        "repeat {",
+        "while x {",
+        "fork {",
+        "switch {",
+        "style plain",
+        "style",
+        "layout x",
+        "diagram",
+        "object A",
+        "if \"\" {",
+        "action \"\"",
+    ];
+    let mut drawn = 0;
+    for seed in 0..4000u64 {
+        let mut generator = Gen { seed: seed * 6007 + 5, lanes: seed % 3 };
+        let source = generator.diagram();
+        let mut lines: Vec<String> = source.lines().skip(1).map(str::to_string).collect();
+        for _ in 0..1 + generator.next(3) {
+            let at = generator.next(lines.len() as u64) as usize;
+            let word = junk[generator.next(junk.len() as u64) as usize];
+            match generator.next(7) {
+                0 => lines.insert(at, word.to_string()),
+                1 => lines[at] = word.to_string(),
+                2 => lines[at] = format!("{} {word}", lines[at]),
+                3 => lines.insert(at, lines[at].clone()),
+                4 => {
+                    lines.remove(at);
+                }
+                5 => {
+                    let other = generator.next(lines.len() as u64) as usize;
+                    lines.swap(at, other);
+                }
+                _ => lines[at] = lines[at].split_once(' ').map_or(String::new(), |(_, rest)| rest.to_string()),
+            }
+        }
+        let Ok(d) = parse(&format!("diagram activity\n{}", lines.join("\n"))) else {
+            continue;
+        };
+        super::render(&d, None);
+        drawn += 1;
+    }
+    assert!((400..3600).contains(&drawn), "{drawn} of 4000 drawn: the damage should break some sources and leave some");
 }

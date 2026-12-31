@@ -167,9 +167,18 @@ impl Parser {
     fn finish(self, source: &str) -> Res<Diagram> {
         self.common.closed(source, |n| self.nodes[n].name.clone())?;
         let Parser { common, nodes, ports, interfaces, edges } = self;
-        let Common { title, direction, engine, style, names, hints, notes, .. } = common;
-        let mut diagram =
-            Diagram { style, title, direction, engine, nodes, ports, edges: Vec::new(), stubs: Vec::new(), hints: Vec::new() };
+        let Common { heading, direction, engine, style, names, hints, notes, .. } = common;
+        let mut diagram = Diagram {
+            style,
+            title: heading.title,
+            direction,
+            engine,
+            nodes,
+            ports,
+            edges: Vec::new(),
+            stubs: Vec::new(),
+            hints: Vec::new(),
+        };
         diagram.edges = edges.into_iter().map(|raw| resolve_edge(&diagram, &names, raw)).collect::<Res<Vec<Edge>>>()?;
         for (target, text) in notes {
             attach_note(&mut diagram, &names, &target, text)?;
