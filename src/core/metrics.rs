@@ -138,17 +138,46 @@ pub fn close_runs(a: &[Point], b: &[Point], gap: f64) -> usize {
 /// `crossings_between`, `overlaps_between` and `close_runs` would sum them.
 pub fn against<'a>(a: &[Point], others: impl Iterator<Item = &'a [Point]>, gap: f64) -> (usize, usize, usize) {
     let (ha, va) = runs(a);
-    let near = |x: &Run, y: &Run| side_by_side(x, y, gap);
-    fn count(xs: &[Run], ys: &[Run], f: impl Fn(&Run, &Run) -> bool) -> usize {
-        xs.iter().map(|x| ys.iter().filter(|y| f(x, y)).count()).sum()
+    let (ax0, ax1, ay0, ay1) = extent(a);
+    let mut sum = (0, 0, 0);
+    for b in others {
+        let (bx0, bx1, by0, by1) = extent(b);
+        // Lines whose boxes lie further apart than the gap cannot meet.
+        if bx0 > ax1 + gap || ax0 > bx1 + gap || by0 > ay1 + gap || ay0 > by1 + gap {
+            continue;
+        }
+        let shared = share_an_end(a, b);
+        for w in b.windows(2).filter(|w| w[0] != w[1]) {
+            if (w[0].1 - w[1].1).abs() < EPS {
+                let y = Run { at: w[0].1, lo: w[0].0.min(w[1].0), hi: w[0].0.max(w[1].0) };
+                sum.0 += va.iter().filter(|x| crosses(&y, x)).count();
+                tally(&ha, &y, shared, gap, &mut sum);
+            }
+            if (w[0].0 - w[1].0).abs() < EPS {
+                let y = Run { at: w[0].0, lo: w[0].1.min(w[1].1), hi: w[0].1.max(w[1].1) };
+                sum.0 += ha.iter().filter(|x| crosses(x, &y)).count();
+                tally(&va, &y, shared, gap, &mut sum);
+            }
+        }
     }
-    others.fold((0, 0, 0), |(c, o, n), b| {
-        let (hb, vb) = runs(b);
-        let crossings = count(&ha, &vb, &crosses) + count(&hb, &va, &crosses);
-        let overlaps = if share_an_end(a, b) { 0 } else { count(&ha, &hb, &overlapping) + count(&va, &vb, &overlapping) };
-        let close = count(&ha, &hb, &near) + count(&va, &vb, &near);
-        (c + crossings, o + overlaps, n + close)
-    })
+    sum
+}
+
+/// The box around a path: its least and greatest x, then y.
+fn extent(p: &[Point]) -> (f64, f64, f64, f64) {
+    p.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(x0, x1, y0, y1), q| (x0.min(q.0), x1.max(q.0), y0.min(q.1), y1.max(q.1)))
+}
+
+/// Adds the overlaps and close runs of `y` with each of the parallel runs `xs`.
+fn tally(xs: &[Run], y: &Run, shared: bool, gap: f64, sum: &mut (usize, usize, usize)) {
+    for x in xs {
+        if !shared && overlapping(x, y) {
+            sum.1 += 1;
+        }
+        if side_by_side(x, y, gap) {
+            sum.2 += 1;
+        }
+    }
 }
 
 /// Pairs of different lines that leave one point in the same direction, so they

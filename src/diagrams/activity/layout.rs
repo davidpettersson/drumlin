@@ -314,20 +314,35 @@ fn note_reach(notes: &[RisenNote]) -> (f64, f64) {
     })
 }
 
+/// What placing an arm needs to know before it is sized: the lane it starts in,
+/// whether it holds no step, and whether the flow goes on after it.
+#[derive(Clone, Copy)]
+struct ArmFacts {
+    entry: Option<usize>,
+    empty: bool,
+    falls: bool,
+}
+
+impl ArmFacts {
+    fn of(body: &[Stmt]) -> ArmFacts {
+        ArmFacts { entry: body.first().map(|stmt| stmt.lane), empty: body.is_empty(), falls: falls(body) }
+    }
+}
+
 /// How the arms sit in the home lane: `pivot` lies on the axis, and `order` runs
 /// left to right. Three rules keep a straight flow straight: the one arm that
 /// continues takes the axis, an empty arm yields it to a body beside it, and
 /// otherwise a decision's middle arm takes it, the first declared of two, so the
 /// flow passes straight through the diamond (Drawing principles, Lines). A fork
 /// is not a decision: with an even count its arms stay symmetric about the axis.
-fn arm_plan(arms: &[(Seq, bool)], home: usize, is_fork: bool) -> (Option<usize>, Vec<usize>) {
-    let on_home = |i: usize| arms[i].0.entry_lane().is_none_or(|lane| lane == home);
-    let falling: Vec<usize> = (0..arms.len()).filter(|&i| arms[i].1).collect();
+fn arm_plan(arms: &[ArmFacts], home: usize, is_fork: bool) -> (Option<usize>, Vec<usize>) {
+    let on_home = |i: usize| arms[i].entry.is_none_or(|lane| lane == home);
+    let falling: Vec<usize> = (0..arms.len()).filter(|&i| arms[i].falls).collect();
     if falling.len() == 1 && on_home(falling[0]) {
         let pivot = falling[0];
         return (Some(pivot), std::iter::once(pivot).chain((0..arms.len()).filter(|&i| i != pivot)).collect());
     }
-    let nonempty: Vec<usize> = (0..arms.len()).filter(|&i| !arms[i].0.blocks.is_empty()).collect();
+    let nonempty: Vec<usize> = (0..arms.len()).filter(|&i| !arms[i].empty).collect();
     if arms.len() == 2 && nonempty.len() == 1 && on_home(nonempty[0]) {
         let pivot = nonempty[0];
         return (Some(pivot), vec![pivot, 1 - pivot]);
@@ -365,12 +380,12 @@ enum Tail {
 }
 
 /// Which side of the home axis each arm leaves on: -1, 0 or 1.
-fn sides_of(arms: &[(Seq, bool)], home: usize, pivot: Option<usize>, order: &[usize]) -> Vec<i8> {
+fn sides_of(arms: &[ArmFacts], home: usize, pivot: Option<usize>, order: &[usize]) -> Vec<i8> {
     let at = |i: usize| order.iter().position(|&o| o == i).unwrap_or(0);
     let pivot_at = pivot.map(at);
     let half_count = order.len() / 2;
     (0..arms.len())
-        .map(|i| match arms[i].0.entry_lane() {
+        .map(|i| match arms[i].entry {
             Some(lane) if lane < home => -1,
             Some(lane) if lane > home => 1,
             _ => match pivot_at {
@@ -475,10 +490,10 @@ fn corner_room(guards: &[Option<Guard>], tails: &[Tail], sides: &[i8]) -> (f64, 
 
 fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])>, subject: Option<&str>, outside: Outside) -> Sized {
     let home = stmt.lane;
-    let first: Vec<(Seq, bool)> = bodies.iter().map(|(_, body)| (size_seq(body, outside), falls(body))).collect();
+    let facts: Vec<ArmFacts> = bodies.iter().map(|(_, body)| ArmFacts::of(body)).collect();
     let guards: Vec<Option<Guard>> = bodies.iter().map(|(g, _)| g.map(|t| guard_of(t))).collect();
-    let (pivot, order) = arm_plan(&first, home, is_fork);
-    let sides = sides_of(&first, home, pivot, &order);
+    let (pivot, order) = arm_plan(&facts, home, is_fork);
+    let sides = sides_of(&facts, home, pivot, &order);
     // Notes in a side arm go on its outer side. An arm on the axis turns its
     // notes away from side arms that all leave on one side, and otherwise keeps
     // the side its flow already has.
@@ -490,11 +505,7 @@ fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])
     let sized: Vec<(Seq, bool)> = bodies
         .iter()
         .zip(&sides)
-        .zip(first)
-        .map(|(((_, body), &side), arm)| match if side == 0 { axis_outside } else { side } {
-            side if side == outside => arm,
-            side => (size_seq(body, side), arm.1),
-        })
+        .map(|((_, body), &side)| (size_seq(body, if side == 0 { axis_outside } else { side }), falls(body)))
         .collect();
     let tail_places = tails(&sides, pivot, is_fork);
     let reaches: Vec<Reach> = sized.iter().zip(&guards).zip(&tail_places).map(|((arm, g), &place)| arm_reach(arm, g.as_ref(), home, place)).collect();

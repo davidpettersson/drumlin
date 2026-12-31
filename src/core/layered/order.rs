@@ -6,6 +6,7 @@
 //! labels put first between parallel edges.
 
 use super::{LabelSide, Layers, Local};
+use std::collections::BTreeSet;
 
 pub(super) fn positions(ranks: &[Vec<usize>], total: usize) -> Vec<usize> {
     ranks.iter().flat_map(|row| row.iter().enumerate()).fold(vec![0usize; total], |mut p, (i, &x)| {
@@ -108,28 +109,42 @@ pub(super) fn rank_index(ranks: &[Vec<usize>], total: usize) -> Vec<usize> {
 fn transpose(mut ranks: Vec<Vec<usize>>, links: &[(usize, usize)], total: usize, pinned: &dyn Fn(usize, usize) -> bool, flip: bool) -> Vec<Vec<usize>> {
     let rank_of = rank_index(&ranks, total);
     let mut p = positions(&ranks, total);
+    let mut up: Vec<Vec<usize>> = vec![Vec::new(); total];
+    let mut down: Vec<Vec<usize>> = vec![Vec::new(); total];
+    for &(a, b) in links {
+        let (a, b) = if rank_of[a] < rank_of[b] { (a, b) } else { (b, a) };
+        down[a].push(b);
+        up[b].push(a);
+    }
+    // Swapping two neighbours changes only the crossings between their own
+    // links: how many there are as they stand, and how many once swapped.
+    let count = |xs: &[usize], ys: &[usize], p: &[usize]| -> (i64, i64) {
+        let pairs = || xs.iter().flat_map(|&x| ys.iter().map(move |&y| (p[x], p[y])));
+        (pairs().filter(|(x, y)| x > y).count() as i64, pairs().filter(|(x, y)| x < y).count() as i64)
+    };
     // Equal-count swaps happen once per pair at most, so the loop ends.
-    let mut flipped: Vec<(usize, usize)> = Vec::new();
+    let mut flipped: BTreeSet<(usize, usize)> = BTreeSet::new();
     for _ in 0..total.max(4) {
         let mut improved = false;
         for r in 0..ranks.len() {
+            let mut now = if flip { rank_crossings(links, &rank_of, &p, r) as i64 } else { 0 };
             for i in 1..ranks[r].len() {
                 let (v, w) = (ranks[r][i - 1], ranks[r][i]);
                 if pinned(v, w) {
                     continue;
                 }
-                let before = rank_crossings(links, &rank_of, &p, r);
-                p.swap(v, w);
-                let after = rank_crossings(links, &rank_of, &p, r);
-                let tie = flip && after == before && before > 0 && !flipped.contains(&(v.min(w), v.max(w)));
-                if after < before || tie {
+                let (u, d) = (count(&up[v], &up[w], &p), count(&down[v], &down[w], &p));
+                let delta = u.1 + d.1 - u.0 - d.0;
+                let key = (v.min(w), v.max(w));
+                let tie = flip && delta == 0 && now > 0 && !flipped.contains(&key);
+                if delta < 0 || tie {
                     ranks[r].swap(i - 1, i);
-                    improved |= after < before;
-                    if tie {
-                        flipped.push((v.min(w), v.max(w)));
-                    }
-                } else {
                     p.swap(v, w);
+                    now += delta;
+                    improved |= delta < 0;
+                    if tie {
+                        flipped.insert(key);
+                    }
                 }
             }
         }
