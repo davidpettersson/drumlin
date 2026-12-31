@@ -253,7 +253,7 @@ fn graph(d: &Diagram, minimums: &[Size], columns: bool) -> Graph {
             .chain(bars)
             .collect(),
         spacing: Spacing { item_gap: ITEM_GAP, dummy_gap: 24.0, label_gap: 32.0, columns, ..Spacing::default() },
-        strategy: d.engine.strategy,
+        strategy: d.engine.strategy(),
     }
 }
 

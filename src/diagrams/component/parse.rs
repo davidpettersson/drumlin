@@ -6,6 +6,7 @@
 
 use super::model::*;
 use crate::core::geometry::{Direction, Side};
+use crate::diagnostic::{Code, Diagnostic};
 use crate::diagrams::box_grammar::{self, lookup, Common, Names};
 use crate::syntax::{self, describe, err, name_of, Lexicon, Res, Tok, T};
 
@@ -63,7 +64,7 @@ fn declare(mut draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
     let options = syntax::decl_options(&toks[2..], syntax::DeclOptions::default())?;
     let id = options.alias.unwrap_or_else(|| name.clone());
     if draft.common.names.contains_key(&id) {
-        return err(name_tok.line, name_tok.col, format!("`{id}` is already declared"));
+        return Err(syntax::declared_twice(name_tok, &id));
     }
     let parent = draft.common.current();
     let index = draft.nodes.len();
@@ -80,11 +81,11 @@ fn interface_list(mut draft: Draft, toks: &[Tok], role: Role) -> Res<Draft> {
     let head = &toks[0];
     let node = draft.common.current();
     if draft.nodes[node].kind != Kind::Component {
-        return err(head.line, head.col, "`provides` and `requires` belong inside a component");
+        return err(head, "`provides` and `requires` belong inside a component");
     }
     let names = toks[1..].iter().filter(|tok| tok.t != T::Sym(',')).map(|tok| match name_of(tok) {
         Some(interface) => Ok(Decl { node, interface, port: None, role }),
-        None => err(tok.line, tok.col, format!("expected an interface name, found {}", describe(tok))),
+        None => err(tok, format!("expected an interface name, found {}", describe(tok))),
     });
     draft.interfaces.extend(names.collect::<Res<Vec<Decl>>>()?);
     Ok(draft)
@@ -103,13 +104,13 @@ fn port_options(rest: &[Tok], owner: usize, port: usize, side: Option<Side>, mut
         "bottom" => port_options(tail, owner, port, Some(Side::Bottom), decls),
         "provides" | "requires" => {
             let Some(interface) = tail.first().and_then(name_of) else {
-                return err(first.line, first.col, "expected an interface name");
+                return err(first, "expected an interface name");
             };
             let role = if word == "provides" { Role::Provided } else { Role::Required };
             decls.push(Decl { node: owner, interface, port: Some(port), role });
             port_options(&tail[1..], owner, port, side, decls)
         }
-        _ => err(first.line, first.col, format!("unexpected {}", describe(first))),
+        _ => err(first, format!("unexpected {}", describe(first))),
     }
 }
 
@@ -117,10 +118,10 @@ fn port(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
     let owner = draft.common.current();
     if draft.nodes[owner].kind != Kind::Component {
-        return err(head.line, head.col, "`port` belongs inside a component");
+        return err(head, "`port` belongs inside a component");
     }
     let Some(name) = toks.get(1).and_then(name_of) else {
-        return err(head.line, head.col, "expected a port name");
+        return err(head, "expected a port name");
     };
     let port = draft.ports.len();
     let (side, decls) = port_options(&toks[2..], owner, port, None, Vec::new())?;
@@ -133,16 +134,16 @@ fn port(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
 fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
     if name_of(head).is_none() {
-        return err(head.line, head.col, format!("unexpected {}", describe(head)));
+        return err(head, format!("unexpected {}", describe(head)));
     }
     let (Some(middle), Some(right)) = (toks.get(1), toks.get(2)) else {
-        return err(head.line, head.col, format!("incomplete statement starting with {}", describe(head)));
+        return err(head, format!("incomplete statement starting with {}", describe(head)));
     };
     match &middle.t {
         T::Arrow(arrow) => {
             let label = match toks.get(3) {
                 Some(Tok { t: T::Label(s), .. }) => Some(s.clone()),
-                Some(tok) => return err(tok.line, tok.col, format!("unexpected {}", describe(tok))),
+                Some(tok) => return err(tok, format!("unexpected {}", describe(tok))),
                 None => None,
             };
             draft.edges.push(RawEdge { from: head.clone(), to: right.clone(), arrow: arrow.clone(), label });
@@ -152,7 +153,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
             draft.common.hints.push(box_grammar::placement(k, head.clone(), right.clone()));
             Ok(draft)
         }
-        _ => err(middle.line, middle.col, format!("expected an arrow or layout hint, found {}", describe(middle))),
+        _ => err(middle, format!("expected an arrow or layout hint, found {}", describe(middle))),
     }
 }
 
@@ -165,7 +166,7 @@ fn lookup_end(d: &Diagram, names: &Names, tok: &Tok) -> Res<End> {
         if let Some(&n) = names.get(owner) {
             return match d.nodes[n].ports.iter().find(|&&p| d.ports[p].name == port) {
                 Some(&p) => Ok(End::Port(p)),
-                None => err(tok.line, tok.col, format!("`{owner}` has no port `{port}`")),
+                None => err(tok, format!("`{owner}` has no port `{port}`")),
             };
         }
     }
@@ -173,7 +174,7 @@ fn lookup_end(d: &Diagram, names: &Names, tok: &Tok) -> Res<End> {
     match matches.as_slice() {
         [p] => Ok(End::Port(*p)),
         [] => box_grammar::unknown(names, tok, &name),
-        _ => err(tok.line, tok.col, format!("port `{name}` is ambiguous; write `<component>.{name}`")),
+        _ => Err(Diagnostic::error(Code::DuplicateName, tok, format!("port `{name}` is ambiguous; write `<component>.{name}`"))),
     }
 }
 
@@ -182,7 +183,7 @@ fn resolve_edge(d: &Diagram, names: &Names, raw: RawEdge) -> Res<Edge> {
     let second = lookup_end(d, names, &raw.to)?;
     let (from, to) = if raw.arrow.starts_with('<') { (second, first) } else { (first, second) };
     if d.owner(from) == d.owner(to) {
-        return err(raw.from.line, raw.from.col, "a connector needs two different components");
+        return err(&raw.from, "a connector needs two different components");
     }
     let kind = if raw.arrow.contains('.') { EdgeKind::Dashed } else { EdgeKind::Solid };
     let head = if raw.arrow.contains('>') || raw.arrow.contains('<') { Head::Open } else { Head::None };

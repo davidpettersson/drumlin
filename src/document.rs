@@ -1,0 +1,213 @@
+// Copyright 2026 David Pettersson
+// SPDX-License-Identifier: Apache-2.0
+
+//! A parsed diagram of any kind, and drawing it.
+
+use crate::core::style::Style;
+use crate::diagnostic::{Code, Diagnostic};
+use crate::diagrams::engine::{self, LayoutEngine};
+use crate::diagrams::{activity, component, package, sequence, state};
+use crate::syntax::{self, Res};
+
+/// The kinds of diagram.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Kind {
+    Component,
+    Package,
+    Sequence,
+    State,
+    Activity,
+}
+
+impl Kind {
+    /// Every kind.
+    pub const ALL: [Kind; 5] = [Kind::Component, Kind::Package, Kind::Sequence, Kind::State, Kind::Activity];
+
+    /// The word after `diagram` in the header.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Component => "component",
+            Kind::Package => "package",
+            Kind::Sequence => "sequence",
+            Kind::State => "state",
+            Kind::Activity => "activity",
+        }
+    }
+
+    /// The kind called `name`.
+    pub fn named(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    /// Whether a layout engine can be chosen. The other kinds have a layout of
+    /// their own.
+    pub fn has_engines(self) -> bool {
+        matches!(self, Kind::Component | Kind::Package | Kind::State)
+    }
+}
+
+/// Choices made outside the source, which win over its statements.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderOptions {
+    /// The layout engine, for component, package and state diagrams. `None`
+    /// keeps the source's `layout` statement, or the default.
+    pub layout: Option<LayoutEngine>,
+    /// The drawing style. `None` keeps the source's `style` statement, or the
+    /// default.
+    pub style: Option<Style>,
+}
+
+impl RenderOptions {
+    pub fn with_layout(self, layout: LayoutEngine) -> RenderOptions {
+        RenderOptions { layout: Some(layout), ..self }
+    }
+
+    pub fn with_style(self, style: Style) -> RenderOptions {
+        RenderOptions { style: Some(style), ..self }
+    }
+}
+
+/// A drawing, and what there is to say about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Rendered {
+    /// A standalone SVG document.
+    pub svg: String,
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// A valid diagram, ready to draw.
+#[derive(Debug)]
+pub struct Document {
+    diagram: Diagram,
+    /// The position of the `diagram` header, or the start of the source.
+    header: (usize, usize),
+}
+
+#[derive(Debug)]
+enum Diagram {
+    Component(component::Diagram),
+    Package(package::Diagram),
+    Sequence(sequence::Diagram),
+    State(state::Diagram),
+    Activity(activity::Diagram),
+}
+
+impl Document {
+    /// Reads and checks a source. The error is the first in the source.
+    pub fn parse(source: &str) -> Result<Document, Diagnostic> {
+        let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+        let header = syntax::header(source);
+        let kind = match &header {
+            None => Kind::Component,
+            Some(header) => syntax::kind(header)?,
+        };
+        let diagram = match kind {
+            Kind::Component => Diagram::Component(component::parse(source)?),
+            Kind::Package => Diagram::Package(package::parse(source)?),
+            Kind::Sequence => Diagram::Sequence(sequence::parse(source)?),
+            Kind::State => Diagram::State(state::parse(source)?),
+            Kind::Activity => Diagram::Activity(activity::parse(source)?),
+        };
+        Ok(Document { diagram, header: header.map_or((1, 1), |header| (header.line, header.col)) })
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self.diagram {
+            Diagram::Component(_) => Kind::Component,
+            Diagram::Package(_) => Kind::Package,
+            Diagram::Sequence(_) => Kind::Sequence,
+            Diagram::State(_) => Kind::State,
+            Diagram::Activity(_) => Kind::Activity,
+        }
+    }
+
+    /// Whether the diagram can be drawn with these options. The only choice
+    /// that may not apply is a layout engine for a kind with its own layout.
+    pub fn validate(&self, options: &RenderOptions) -> Result<(), Diagnostic> {
+        match options.layout {
+            Some(_) if !self.kind().has_engines() => engine::not_layered(self.kind().name(), self.header),
+            _ => Ok(()),
+        }
+    }
+
+    /// Draws the diagram. The same diagram and options always give the same
+    /// drawing.
+    pub fn render(&self, options: &RenderOptions) -> Result<Rendered, Diagnostic> {
+        self.validate(options)?;
+        let RenderOptions { layout, style } = *options;
+        Ok(match &self.diagram {
+            Diagram::Component(diagram) => component::render(diagram, layout, style),
+            Diagram::Package(diagram) => package::render(diagram, layout, style),
+            Diagram::Sequence(diagram) => sequence::render(diagram, style),
+            Diagram::State(diagram) => state::render(diagram, layout, style),
+            Diagram::Activity(diagram) => activity::render(diagram, style),
+        })
+    }
+}
+
+/// The engine and style named in `options`, or the error for an unknown name.
+pub(crate) fn named_options(options: &crate::Options) -> Res<RenderOptions> {
+    let layout = options.layout.as_deref().map(|name| LayoutEngine::named(name).ok_or_else(|| engine::unknown(name)));
+    let style = options.style.as_deref().map(|name| Style::named(name).ok_or_else(|| crate::diagrams::style::unknown(name)));
+    let bare = |(message, suggestion): (String, Option<String>)| Diagnostic::option(message).suggesting(suggestion);
+    Ok(RenderOptions { layout: layout.transpose().map_err(bare)?, style: style.transpose().map_err(bare)? })
+}
+
+/// A drawing with a warning for each line, by index, that the router found no
+/// clear way for. `what` names the line as the kind calls it.
+pub(crate) fn drawn(svg: String, what: &str, unrouted: &[usize]) -> Rendered {
+    let warning = |line: &usize| {
+        let message = format!("no clear route for {what} {line}; drawing it directly");
+        Diagnostic::warning(Code::NoClearRoute, None, message)
+    };
+    Rendered { svg, warnings: unrouted.iter().map(warning).collect() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostic::{Position, Severity};
+
+    #[test]
+    fn a_document_knows_its_kind() {
+        let sources = [
+            "component A",
+            "diagram package\npackage A",
+            "diagram sequence\nparticipant A",
+            "diagram state\nstate A",
+            "diagram activity\nstart\nstop",
+        ];
+        for (source, kind) in sources.iter().zip(Kind::ALL) {
+            assert_eq!(Document::parse(source).unwrap().kind(), kind);
+            assert_eq!(Kind::named(kind.name()), Some(kind));
+        }
+    }
+
+    #[test]
+    fn an_error_gives_the_word_at_fault_and_the_likely_one() {
+        let error = Document::parse("component Server\ncomponent B\nSevrer --> B").unwrap_err();
+        assert_eq!((error.severity, error.code.as_str()), (Severity::Error, "unknown-name"));
+        assert_eq!((error.start, error.end), (Some(Position { line: 3, column: 1 }), Some(Position { line: 3, column: 7 })));
+        assert_eq!(error.suggestion.as_deref(), Some("Server"));
+        assert_eq!(error.to_string(), "3:1: error: unknown element `Sevrer`; did you mean `Server`?");
+    }
+
+    #[test]
+    fn typed_options_draw_like_named_ones() {
+        let source = "diagram state\n[*] --> A\nA --> B";
+        let typed = RenderOptions::default().with_layout(LayoutEngine::NetworkSimplex).with_style(Style::Plain);
+        let named = crate::Options { layout: Some("network-simplex".into()), style: Some("plain".into()) };
+        assert_eq!(named_options(&named), Ok(typed));
+        let rendered = Document::parse(source).unwrap().render(&typed).unwrap();
+        assert_eq!((Ok(rendered.svg), rendered.warnings), (crate::render_with(source, &named), vec![]));
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_not_part_of_the_source() {
+        let source = "diagram state\nstate A";
+        assert_eq!(crate::render(&format!("\u{feff}{source}")), crate::render(source));
+    }
+}

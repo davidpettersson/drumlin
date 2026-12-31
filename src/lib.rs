@@ -3,42 +3,37 @@
 
 //! drumlin: text-to-SVG UML diagrams.
 //!
-//! Errors from `check` and `render` have the form `line:col: error: message`.
-//! `check_with` and `render_with` take `Options` from outside the source, such
-//! as the command line's `--layout` and `--style`.
+//! [`render`] turns a source into an SVG document, and [`check`] says whether it
+//! is valid. Their errors are text of the form `line:col: error: message`.
+//!
+//! [`Document`] gives the same with types: errors and warnings are
+//! [`Diagnostic`]s with a code, a position and a suggestion, and options are
+//! enums.
+//!
+//! ```
+//! use drumlin::{Document, RenderOptions, Style};
+//!
+//! let document = Document::parse("component Client\ncomponent Server\nClient --> Server")?;
+//! let drawing = document.render(&RenderOptions::default().with_style(Style::Plain))?;
+//! assert!(drawing.svg.starts_with("<svg") && drawing.warnings.is_empty());
+//!
+//! let error = Document::parse("component Server\nSever --> Server").unwrap_err();
+//! assert_eq!(error.suggestion.as_deref(), Some("Server"));
+//! # Ok::<(), drumlin::Diagnostic>(())
+//! ```
 
 mod core;
+mod diagnostic;
 mod diagrams;
+mod document;
 mod syntax;
 
-use core::style::{Style, STYLES};
-use diagrams::engine::{self, Engine};
-use diagrams::{activity, component, package, sequence, state};
-use syntax::Res;
+pub use crate::core::style::Style;
+pub use diagnostic::{Code, Diagnostic, Position, Severity};
+pub use diagrams::engine::LayoutEngine;
+pub use document::{Document, Kind, RenderOptions, Rendered};
 
-/// The diagram kinds that have an implementation.
-enum Kind {
-    Component,
-    Activity,
-    Package,
-    Sequence,
-    State,
-}
-
-/// Reads the `diagram <kind>` header. An absent header means a component diagram.
-fn kind_of(source: &str) -> Res<Kind> {
-    match syntax::header(source) {
-        None => Ok(Kind::Component),
-        Some(header) if header.kind == "component" => Ok(Kind::Component),
-        Some(header) if header.kind == "package" => Ok(Kind::Package),
-        Some(header) if header.kind == "sequence" => Ok(Kind::Sequence),
-        Some(header) if header.kind == "state" => Ok(Kind::State),
-        Some(header) if header.kind == "activity" => Ok(Kind::Activity),
-        Some(header) => syntax::unsupported_kind(header.line, header.col, &header.kind),
-    }
-}
-
-/// Choices made outside the diagram source.
+/// Choices made outside the diagram source, by name, as on the command line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     /// A layout engine by name, for component, package and state diagrams. It
@@ -51,43 +46,30 @@ pub struct Options {
     pub style: Option<String>,
 }
 
+/// The typed form of options by name. An unknown engine or style name is an
+/// error with no position.
+impl TryFrom<&Options> for RenderOptions {
+    type Error = Diagnostic;
+
+    fn try_from(options: &Options) -> Result<RenderOptions, Diagnostic> {
+        document::named_options(options)
+    }
+}
+
 /// The layout engines, as (name, what it does), the default first.
 pub fn layout_engines() -> Vec<(&'static str, &'static str)> {
-    engine::ENGINES.iter().map(|engine| (engine.name, engine.about)).collect()
+    LayoutEngine::ALL.iter().map(|engine| (engine.name(), engine.about())).collect()
 }
 
 /// The drawing styles, as (name, what it looks like), the default first.
 pub fn styles() -> Vec<(&'static str, &'static str)> {
-    STYLES.iter().map(|style| (style.name(), style.about())).collect()
+    Style::ALL.iter().map(|style| (style.name(), style.about())).collect()
 }
 
 /// Checks the options on their own, before any source is read. An unknown
 /// engine or style name gives `error: message`, with no position.
 pub fn check_options(options: &Options) -> Result<(), String> {
-    chosen_engine(options)?;
-    chosen_style(options).map(|_| ())
-}
-
-fn chosen_style(options: &Options) -> Res<Option<Style>> {
-    match options.style.as_deref() {
-        None => Ok(None),
-        Some(name) => Style::named(name).map(Some).ok_or_else(|| format!("error: {}", diagrams::style::unknown(name))),
-    }
-}
-
-fn chosen_engine(options: &Options) -> Res<Option<Engine>> {
-    match options.layout.as_deref() {
-        None => Ok(None),
-        Some(name) => engine::named(name).map(Some).ok_or_else(|| format!("error: {}", engine::unknown(name))),
-    }
-}
-
-/// The error for an engine chosen for a kind with its own layout, at its
-/// header, once the source itself is valid (`checked`).
-fn own_layout<X>(checked: Res<()>, source: &str, kind: &str) -> Res<X> {
-    checked?;
-    let (line, col) = syntax::header(source).map_or((1, 1), |header| (header.line, header.col));
-    engine::not_layered(kind, line, col)
+    RenderOptions::try_from(options).map(|_| ()).map_err(|error| error.to_string())
 }
 
 /// Validates diagram source without laying it out.
@@ -97,17 +79,8 @@ pub fn check(source: &str) -> Result<(), String> {
 
 /// Validates diagram source and options without laying it out.
 pub fn check_with(source: &str, options: &Options) -> Result<(), String> {
-    let chosen = chosen_engine(options)?;
-    chosen_style(options)?;
-    match kind_of(source)? {
-        Kind::Component => component::check(source),
-        Kind::Package => package::check(source),
-        Kind::State => state::check(source),
-        Kind::Sequence if chosen.is_some() => own_layout(sequence::check(source), source, "sequence"),
-        Kind::Activity if chosen.is_some() => own_layout(activity::check(source), source, "activity"),
-        Kind::Sequence => sequence::check(source),
-        Kind::Activity => activity::check(source),
-    }
+    let checked = RenderOptions::try_from(options).and_then(|options| Document::parse(source)?.validate(&options));
+    checked.map_err(|error| error.to_string())
 }
 
 /// Renders diagram source to a standalone SVG document.
@@ -115,19 +88,11 @@ pub fn render(source: &str) -> Result<String, String> {
     render_with(source, &Options::default())
 }
 
-/// Renders diagram source to a standalone SVG document, with options.
+/// Renders diagram source to a standalone SVG document, with options. Use
+/// [`Document::render`] to get the warnings too.
 pub fn render_with(source: &str, options: &Options) -> Result<String, String> {
-    let chosen = chosen_engine(options)?;
-    let style = chosen_style(options)?;
-    match kind_of(source)? {
-        Kind::Component => component::render(source, chosen, style),
-        Kind::Package => package::render(source, chosen, style),
-        Kind::State => state::render(source, chosen, style),
-        Kind::Sequence if chosen.is_some() => own_layout(sequence::check(source), source, "sequence"),
-        Kind::Activity if chosen.is_some() => own_layout(activity::check(source), source, "activity"),
-        Kind::Sequence => sequence::render(source, style),
-        Kind::Activity => activity::render(source, style),
-    }
+    let rendered = RenderOptions::try_from(options).and_then(|options| Document::parse(source)?.render(&options));
+    rendered.map(|rendered| rendered.svg).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -153,16 +118,14 @@ mod tests {
     /// every element in one rank, so the drawing changes.
     #[test]
     fn a_chosen_engine_wins_over_the_statement() {
-        use crate::core::layered::{Ranking, Strategy};
-        let flat = Engine { name: "flat", about: "test only", strategy: Strategy { ranking: Ranking::Flat } };
-        let stated = |source: &str| source.replacen('\n', "\nlayout longest-path\n", 1);
-        let component = stated("diagram component\ncomponent A\ncomponent B\nA --> B");
-        assert_ne!(component::render(&component, Some(flat), None), component::render(&component, None, None));
-        let package = stated("diagram package\npackage A\npackage B\nA ..> B");
-        assert_ne!(package::render(&package, Some(flat), None), package::render(&package, None, None));
-        let state = stated(CHAIN);
-        assert_ne!(state::render(&state, Some(flat), None), state::render(&state, None, None));
-        assert_eq!(state::render(&state, Some(engine::DEFAULT), None), state::render(&state, None, None));
+        let sources = ["diagram component\ncomponent A\ncomponent B\nA --> B", "diagram package\npackage A\npackage B\nA ..> B", CHAIN];
+        for source in sources {
+            let stated = Document::parse(&source.replacen('\n', "\nlayout longest-path\n", 1)).unwrap();
+            let drawn = |options: RenderOptions| stated.render(&options).unwrap().svg;
+            let plain = drawn(RenderOptions::default());
+            assert_ne!(drawn(RenderOptions::default().with_layout(LayoutEngine::Flat)), plain, "{source}");
+            assert_eq!(drawn(RenderOptions::default().with_layout(LayoutEngine::LongestPath)), plain, "{source}");
+        }
     }
 
     /// Network simplex draws a chain that longest path already ranks

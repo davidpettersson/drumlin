@@ -8,6 +8,7 @@
 
 use super::model::*;
 use crate::core::geometry::Direction;
+use crate::diagnostic::{Code, Diagnostic};
 use crate::diagrams::box_grammar::{self, lookup, Common, Names, RawHint};
 use crate::syntax::{self, describe, distance, err, name_of, Lexicon, Res, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
@@ -169,7 +170,7 @@ fn apply_tokens(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
 fn internal(mut draft: Draft, text: &str, line: usize, col: usize) -> Res<Draft> {
     let scope = draft.common.current();
     if draft.nodes[scope].kind != Kind::State {
-        return err(line, col, "internal behaviours and internal transitions belong directly inside a `state` block");
+        return err((line, col), "internal behaviours and internal transitions belong directly inside a `state` block");
     }
     let first = text.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
     let printed = if ["entry", "do", "exit"].contains(&first) {
@@ -202,14 +203,14 @@ fn has_regions(draft: &Draft, scope: usize) -> bool {
 fn vertex_scope(draft: &Draft, at: &Tok) -> Res<usize> {
     let scope = draft.common.current();
     if has_regions(draft, scope) {
-        return err(at.line, at.col, format!("`{}` has regions, so this belongs inside a `region` block", draft.nodes[scope].name));
+        return err(at, format!("`{}` has regions, so this belongs inside a `region` block", draft.nodes[scope].name));
     }
     Ok(scope)
 }
 
 fn register(draft: Draft, id: String, name_tok: &Tok, node: Node) -> Res<(Draft, usize)> {
     if draft.common.names.contains_key(&id) {
-        return err(name_tok.line, name_tok.col, format!("`{id}` is already declared"));
+        return Err(syntax::declared_twice(name_tok, &id));
     }
     let (mut next, index) = add_node(draft, node);
     next.common.names.insert(id, index);
@@ -233,14 +234,13 @@ fn region(draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
     let scope = draft.common.current();
     if draft.nodes[scope].kind != Kind::State {
-        return err(head.line, head.col, "a `region` belongs directly inside a `state` block");
+        return err(head, "a `region` belongs directly inside a `state` block");
     }
     let vertices =
         draft.nodes[scope].children.iter().any(|&c| !matches!(draft.nodes[c].kind, Kind::Region | Kind::EntryPoint | Kind::ExitPoint));
     if vertices {
         return err(
-            head.line,
-            head.col,
+            head,
             format!("`{}` already has direct contents, so it cannot also have regions; move them into a `region`", draft.nodes[scope].name),
         );
     }
@@ -249,7 +249,7 @@ fn region(draft: Draft, toks: &[Tok]) -> Res<Draft> {
         _ => (String::new(), &toks[1..]),
     };
     if !matches!(rest, [Tok { t: T::Sym('{'), .. }]) {
-        return err(head.line, head.col, "expected `region \"name\" {` or `region {`");
+        return err(head, "expected `region \"name\" {` or `region {`");
     }
     let (mut draft, index) = add_node(draft, new_node(name, Kind::Region, Some(scope), (head.line, head.col)));
     draft.common.stack.push(index);
@@ -259,7 +259,7 @@ fn region(draft: Draft, toks: &[Tok]) -> Res<Draft> {
 fn point(draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
     let (name_tok, name) = syntax::declared_name(toks)?;
     if let Some(extra) = toks.get(2) {
-        return err(extra.line, extra.col, format!("unexpected {}", describe(extra)));
+        return err(extra, format!("unexpected {}", describe(extra)));
     }
     let scope = vertex_scope(&draft, name_tok)?;
     let node = new_node(name.clone(), kind, Some(scope), (name_tok.line, name_tok.col));
@@ -271,11 +271,11 @@ fn connection_point(draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
     let head = &toks[0];
     let (name_tok, name) = syntax::declared_name(toks)?;
     if let Some(extra) = toks.get(2) {
-        return err(extra.line, extra.col, format!("unexpected {}", describe(extra)));
+        return err(extra, format!("unexpected {}", describe(extra)));
     }
     let scope = draft.common.current();
     if draft.nodes[scope].kind != Kind::State {
-        return err(head.line, head.col, "an entry or exit point belongs directly inside a `state` block");
+        return err(head, "an entry or exit point belongs directly inside a `state` block");
     }
     let node = new_node(name.clone(), kind, Some(scope), (name_tok.line, name_tok.col));
     Ok(register(draft, name, name_tok, node)?.0)
@@ -323,25 +323,25 @@ fn likely_keyword(word: &str) -> String {
 fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
     let Some((first, taken)) = transition_end(toks) else {
-        return err(head.line, head.col, format!("unexpected {}", describe(head)));
+        return err(head, format!("unexpected {}", describe(head)));
     };
     if let (End::History { owner: None, deep, line, col }, None) = (&first, toks.get(taken)) {
         let scope = draft.common.current();
         return Ok(scoped_vertex(draft, scope, if *deep { Kind::Deep } else { Kind::Shallow }, (*line, *col)).0);
     }
     let Some(middle) = toks.get(taken) else {
-        return err(head.line, head.col, format!("incomplete statement starting with {}", describe(head)));
+        return err(head, format!("incomplete statement starting with {}", describe(head)));
     };
     match &middle.t {
-        T::Arrow(arrow) if arrow == "->" => err(middle.line, middle.col, "a transition is written with `-->`"),
+        T::Arrow(arrow) if arrow == "->" => err(middle, "a transition is written with `-->`"),
         T::Arrow(arrow) => {
             let Some((second, used)) = transition_end(&toks[taken + 1..]) else {
-                return err(middle.line, middle.col, format!("expected a state, `[*]`, `[H]` or `[H*]` after `{arrow}`"));
+                return err(middle, format!("expected a state, `[*]`, `[H]` or `[H*]` after `{arrow}`"));
             };
             let label = match toks.get(taken + 1 + used) {
-                Some(Tok { t: T::Label(text), line, col }) if !text.is_empty() => Some((parse_label(text, *line, *col)?, *line, *col)),
+                Some(Tok { t: T::Label(text), line, col, .. }) if !text.is_empty() => Some((parse_label(text, *line, *col)?, *line, *col)),
                 Some(Tok { t: T::Label(_), .. }) | None => None,
-                Some(tok) => return err(tok.line, tok.col, format!("unexpected {}", describe(tok))),
+                Some(tok) => return err(tok, format!("unexpected {}", describe(tok))),
             };
             let (from, to) = if arrow == "-->" { (first, second) } else { (second, first) };
             let scope = draft.common.current();
@@ -350,14 +350,14 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
         }
         T::Ident(k) if box_grammar::is_placement(k) => {
             let Some(right) = toks.get(taken + 1).cloned() else {
-                return err(middle.line, middle.col, format!("expected a name after `{k}`"));
+                return err(middle, format!("expected a name after `{k}`"));
             };
             draft.common.hints.push(box_grammar::placement(k, head.clone(), right));
             Ok(draft)
         }
         _ => {
             let word = name_of(head).unwrap_or_default();
-            err(middle.line, middle.col, format!("expected an arrow after `{word}`, found {}{}", describe(middle), likely_keyword(&word)))
+            err(middle, format!("expected an arrow after `{word}`, found {}{}", describe(middle), likely_keyword(&word)))
         }
     }
 }
@@ -371,7 +371,7 @@ fn parse_label(text: &str, line: usize, col: usize) -> Res<Label> {
     let (trigger, guard, after) = if guard_first {
         let o = open.unwrap();
         let Some(close) = closing_bracket(text, o) else {
-            return err(line, col, "a guard needs a closing `]`");
+            return err((line, col), "a guard needs a closing `]`");
         };
         (text[..o].trim(), Some(text[o + 1..close].trim().to_string()), text[close + 1..].trim())
     } else {
@@ -383,7 +383,7 @@ fn parse_label(text: &str, line: usize, col: usize) -> Res<Label> {
     let effect = match after.strip_prefix('/') {
         Some(rest) => Some(rest.trim().to_string()),
         None if after.is_empty() => None,
-        None => return err(line, col, format!("expected `/` before `{after}`; a label has the form `trigger [guard] / effect`")),
+        None => return err((line, col), format!("expected `/` before `{after}`; a label has the form `trigger [guard] / effect`")),
     };
     let trigger = Some(trigger.to_string()).filter(|t| !t.is_empty());
     Ok(Label { trigger, guard, effect })
@@ -416,7 +416,7 @@ fn resolve_end(draft: Draft, end: &End, scope: usize, source: bool) -> Res<(Draf
     match end {
         End::Star(line, col) => {
             if has_regions(&draft, scope) {
-                return err(*line, *col, format!("`{}` has regions, so `[*]` belongs inside a `region` block", draft.nodes[scope].name));
+                return err((*line, *col), format!("`{}` has regions, so `[*]` belongs inside a `region` block", draft.nodes[scope].name));
             }
             Ok(scoped_vertex(draft, scope, if source { Kind::Initial } else { Kind::Final }, (*line, *col)))
         }
@@ -427,7 +427,7 @@ fn resolve_end(draft: Draft, end: &End, scope: usize, source: bool) -> Res<(Draf
             };
             let invalid = draft.nodes[target].kind == Kind::Root || has_regions(&draft, target);
             if invalid {
-                return err(*line, *col, "history belongs to a region of a composite state; write it inside the state or `region` block");
+                return err((*line, *col), "history belongs to a region of a composite state; write it inside the state or `region` block");
             }
             Ok(scoped_vertex(draft, target, if *deep { Kind::Deep } else { Kind::Shallow }, (*line, *col)))
         }
@@ -452,9 +452,7 @@ fn check_regions(nodes: &[Node], from: usize, to: usize, at: (usize, usize)) -> 
     let above = ancestors(nodes, from);
     let shared = ancestors(nodes, to).into_iter().find(|n| above.contains(n)).unwrap_or(0);
     match (region_under(nodes, shared, from), region_under(nodes, shared, to)) {
-        (Some(a), Some(b)) if a != b => {
-            err(at.0, at.1, format!("a transition cannot join two orthogonal regions of `{}`", nodes[shared].name))
-        }
+        (Some(a), Some(b)) if a != b => err(at, format!("a transition cannot join two orthogonal regions of `{}`", nodes[shared].name)),
         _ => Ok(()),
     }
 }
@@ -503,7 +501,8 @@ fn check_typos(draft: &Draft, raw_edges: &[RawEdge]) -> Res<()> {
         .next();
     match found {
         Some((tok, name, like)) => {
-            err(tok.line, tok.col, format!("unknown state `{name}`; did you mean `{like}`? declare it with `state {name}` if intended"))
+            let message = format!("unknown state `{name}`; did you mean `{like}`? declare it with `state {name}` if intended");
+            Err(Diagnostic::error(Code::UnknownName, *tok, message).suggesting(Some(like.to_string())))
         }
         None => Ok(()),
     }
@@ -528,11 +527,7 @@ fn declare_implicit(draft: Draft, raw_edges: &[RawEdge]) -> Res<Draft> {
     }
     deepest.into_iter().try_fold(draft, |draft, (name, (_, scope, tok))| {
         if has_regions(&draft, scope) {
-            return err(
-                tok.line,
-                tok.col,
-                format!("`{}` has regions, so a new state belongs inside a `region` block", draft.nodes[scope].name),
-            );
+            return err(&tok, format!("`{}` has regions, so a new state belongs inside a `region` block", draft.nodes[scope].name));
         }
         let node = new_node(name.clone(), Kind::State, Some(scope), (tok.line, tok.col));
         let (mut next, index) = add_node(draft, node);
@@ -547,7 +542,7 @@ fn resolve_edge(draft: Draft, raw: RawEdge) -> Res<(Draft, Edge)> {
     let at = raw.label.as_ref().map_or_else(|| end_position(&raw.from), |(_, line, col)| (*line, *col));
     check_regions(&draft.nodes, from, to, at)?;
     if from == to && draft.nodes[from].kind != Kind::State {
-        return err(at.0, at.1, "only a state can have a self-transition");
+        return err(at, "only a state can have a self-transition");
     }
     Ok((draft, Edge { from, to, line: Line::Transition, label: raw.label.map(|(label, _, _)| label) }))
 }
@@ -566,7 +561,7 @@ fn check_vertices(d: &Diagram) -> Res<()> {
     };
     d.nodes.iter().enumerate().try_for_each(|(n, node)| {
         let (incoming, outgoing) = (count(n, false), count(n, true));
-        let fail = |message: String| err::<()>(node.at.0, node.at.1, message);
+        let fail = |message: String| err::<()>(node.at, message);
         match node.kind {
             Kind::Fork if incoming != 1 || outgoing < 2 => {
                 fail(format!("fork `{}` needs exactly one incoming and at least two outgoing transitions", node.name))
@@ -598,12 +593,12 @@ fn check_label(d: &Diagram, edge: &Edge) -> Res<()> {
     let has_label = edge.label.is_some();
     match () {
         _ if source.kind == Kind::Initial && source.parent != Some(0) && has_label => {
-            err(at.0, at.1, "a nested initial pseudostate's transition must be unlabeled")
+            err(at, "a nested initial pseudostate's transition must be unlabeled")
         }
-        _ if source.kind == Kind::Fork && target.kind != Kind::State => err(at.0, at.1, "a fork segment must target a state"),
-        _ if target.kind == Kind::Join && source.kind != Kind::State => err(at.0, at.1, "a join segment must originate from a state"),
+        _ if source.kind == Kind::Fork && target.kind != Kind::State => err(at, "a fork segment must target a state"),
+        _ if target.kind == Kind::Join && source.kind != Kind::State => err(at, "a join segment must originate from a state"),
         _ if (source.kind == Kind::Fork || target.kind == Kind::Join) && (label.trigger.is_some() || label.guard.is_some()) => {
-            err(at.0, at.1, "a fork or join segment cannot have a trigger or guard")
+            err(at, "a fork or join segment cannot have a trigger or guard")
         }
         _ if source.kind != Kind::Initial
             && source.kind.is_point()
@@ -611,7 +606,7 @@ fn check_label(d: &Diagram, edge: &Edge) -> Res<()> {
             && !source.kind.is_connection_point()
             && label.trigger.is_some() =>
         {
-            err(at.0, at.1, "a transition leaving a pseudostate cannot have a trigger; use `[guard] / effect`")
+            err(at, "a transition leaving a pseudostate cannot have a trigger; use `[guard] / effect`")
         }
         _ => Ok(()),
     }
@@ -644,7 +639,7 @@ pub fn parse(source: &str) -> Res<Diagram> {
     let (draft, edges) = raw_edges.into_iter().try_fold((draft, Vec::new()), |(draft, mut edges), raw| {
         let (draft, edge) = resolve_edge(draft, raw)?;
         edges.push(edge);
-        Ok::<_, String>((draft, edges))
+        Ok::<_, Diagnostic>((draft, edges))
     })?;
     let Draft { common, nodes, .. } = draft;
     let Common { title, direction, engine, style, names, hints: raw_hints, notes, .. } = common;

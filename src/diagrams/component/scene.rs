@@ -6,17 +6,17 @@
 //! for the end measures, drawn with a `chosen` engine or the source's.
 
 use super::{drawing, layout, model, render};
-use crate::diagrams::engine::Engine;
+use crate::diagrams::engine::LayoutEngine;
 use crate::syntax::Res;
 
 /// The routed lines, for layout quality measurements.
-pub fn lines(source: &str, chosen: Option<Engine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
+pub fn lines(source: &str, chosen: Option<LayoutEngine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
     let (_, _, routes) = drawing(source, chosen)?;
     Ok(routes.edges)
 }
 
 /// The size measures: the routed lines' length and the drawn document's frame.
-pub fn size(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::Size> {
+pub fn size(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Size> {
     let (d, g, r) = drawing(source, chosen)?;
     let frame = crate::core::svg::frame(&render::render(&d, &g, &r)).expect("a document has a frame");
     Ok(crate::core::metrics::size(&r.edges, frame))
@@ -25,7 +25,7 @@ pub fn size(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::S
 /// The drawing as a scene for the label measure: connector labels belong to
 /// their line. Interface names on assembly connectors read with their ball,
 /// which sits on the line, so they are only text to keep clear of.
-pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::Scene> {
+pub fn label_scene(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Scene> {
     use crate::core::geometry::Rect;
     let (d, g, r) = drawing(source, chosen)?;
     let parts = render::parts(&d, &g, &r);
@@ -54,7 +54,7 @@ pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::met
 
 /// The drawing as a figure for the end measures (`core::ends`). Note links are
 /// left out: they are annotations, not connectors.
-pub fn figure(source: &str, chosen: Option<Engine>) -> Res<crate::core::ends::Figure> {
+pub fn figure(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::ends::Figure> {
     use model::{EdgeKind, End, Head, Kind};
     let (d, g, r) = drawing(source, chosen)?;
     let kept: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].kind != EdgeKind::NoteLink).collect();

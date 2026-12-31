@@ -7,17 +7,17 @@
 //! engine or the source's.
 
 use super::{drawing, hybrid, model, render, routing};
-use crate::diagrams::engine::Engine;
+use crate::diagrams::engine::LayoutEngine;
 use crate::syntax::Res;
 
 /// The routed lines, for layout quality measurements.
-pub fn lines(source: &str, chosen: Option<Engine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
+pub fn lines(source: &str, chosen: Option<LayoutEngine>) -> Res<Vec<Vec<crate::core::geometry::Point>>> {
     let (_, drawn) = drawing(source, chosen)?;
     Ok(drawn.routes.edges)
 }
 
 /// The size measures: the routed lines' length and the drawn document's frame.
-pub fn size(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::Size> {
+pub fn size(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Size> {
     let (d, drawn) = drawing(source, chosen)?;
     let frame =
         crate::core::svg::frame(&render::render(&d, &drawn.geometry, &drawn.routes, &drawn.placed)).expect("a document has a frame");
@@ -26,14 +26,14 @@ pub fn size(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::S
 
 /// The drawing as a scene for the label measure: each transition label belongs
 /// to its line, and a self-transition's label to its loop.
-pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::Scene> {
+pub fn label_scene(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::metrics::Scene> {
     let (diagram, drawn) = drawing(source, chosen)?;
     Ok(hybrid::scene(&diagram, &drawn))
 }
 
 /// The drawing as a figure for the end measures (`core::ends`). Note links and
 /// self-transitions are left out. Regions take no ends, so they get an empty box.
-pub fn figure(source: &str, chosen: Option<Engine>) -> Res<crate::core::ends::Figure> {
+pub fn figure(source: &str, chosen: Option<LayoutEngine>) -> Res<crate::core::ends::Figure> {
     use model::{Kind, Line};
     let (d, drawn) = drawing(source, chosen)?;
     let kept: Vec<usize> =

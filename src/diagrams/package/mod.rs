@@ -14,39 +14,39 @@ mod scene;
 use crate::core::layered::Layout;
 use crate::core::style::Style;
 use crate::core::text::with_face;
-use crate::diagrams::engine::Engine;
+use crate::diagrams::engine::LayoutEngine;
+use crate::document::{self, Rendered};
+#[cfg(test)]
 use crate::syntax::Res;
+
+pub use model::Diagram;
+pub use parse::parse;
 
 #[cfg(test)]
 pub use scene::{figure, label_scene, lines, size};
-
-pub fn check(source: &str) -> Res<()> {
-    parse::parse(source).map(|_| ())
-}
 
 /// Parses, lays out, grows boxes and routes: the drawing that the quality
 /// measures start from, measured in the face of the caller's scope
 /// (`text::with_face`). A `chosen` engine wins over the source's.
 #[cfg(test)]
-fn drawing(source: &str, chosen: Option<Engine>) -> Res<(model::Diagram, Layout, routing::Routes)> {
-    Ok(laid_out(parse::parse(source)?, chosen))
+fn drawing(source: &str, chosen: Option<LayoutEngine>) -> Res<(Diagram, Layout, routing::Routes)> {
+    let parsed = parse(source)?;
+    Ok(laid_out(Diagram { engine: chosen.unwrap_or(parsed.engine), ..parsed }))
 }
 
 /// Lays out a parsed diagram: what `render` draws, inside its style's face.
-fn laid_out(parsed: model::Diagram, chosen: Option<Engine>) -> (model::Diagram, Layout, routing::Routes) {
-    let diagram = model::Diagram { engine: chosen.unwrap_or(parsed.engine), ..parsed };
+fn laid_out(diagram: Diagram) -> (Diagram, Layout, routing::Routes) {
     let geometry = routing::grown(&diagram, routing::arranged(&diagram));
     let routes = routing::route(&diagram, &geometry);
     (diagram, geometry, routes)
 }
 
-/// Renders in the `style` chosen, or the source's.
-pub fn render(source: &str, chosen: Option<Engine>, style: Option<Style>) -> Res<String> {
-    let parsed = parse::parse(source)?;
-    let parsed = model::Diagram { style: style.unwrap_or(parsed.style), ..parsed };
-    Ok(with_face(parsed.style.face(), || {
-        let (diagram, geometry, routes) = laid_out(parsed, chosen);
-        super::warn_unrouted("connector", &routes.failed);
-        render::render(&diagram, &geometry, &routes)
-    }))
+/// Draws with the engine and the style chosen, or the source's.
+pub fn render(diagram: &Diagram, chosen: Option<LayoutEngine>, style: Option<Style>) -> Rendered {
+    let (engine, style) = (chosen.unwrap_or(diagram.engine), style.unwrap_or(diagram.style));
+    let diagram = Diagram { engine, style, ..diagram.clone() };
+    with_face(style.face(), || {
+        let (diagram, geometry, routes) = laid_out(diagram);
+        document::drawn(render::render(&diagram, &geometry, &routes), "connector", &routes.failed)
+    })
 }

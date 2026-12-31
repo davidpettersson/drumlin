@@ -66,6 +66,7 @@ fn wrong_arguments_fail_with_a_message() {
         (&["check", SIMPLE, "-o", "x.svg"], "error: unknown argument `-o`"),
         (&["render", SIMPLE, SIMPLE], "error: unknown argument `examples/simple.uml`"),
         (&["draw", SIMPLE], "error: unknown command `draw`"),
+        (&["draw"], "error: unknown command `draw`"),
         (&["render"], "usage:"),
         (&[], "usage:"),
     ] {
@@ -80,4 +81,50 @@ fn a_missing_file_is_an_error_with_its_path() {
     let (code, _, messages) = run(&["render", "no-such-file.uml"]);
     assert_eq!(code, 1);
     assert!(messages.starts_with("no-such-file.uml: error: "), "{messages}");
+}
+
+#[test]
+fn help_and_version_are_answers_not_errors() {
+    for args in [&["--help"][..], &["-h"], &["help"], &["render", "--help"], &["check", SIMPLE, "-h"]] {
+        let (code, out, messages) = run(args);
+        assert_eq!((code, messages.as_str()), (0, ""), "{args:?}");
+        assert!(out.starts_with("usage:") && out.contains("longest-path") && out.contains("lettering"), "{out}");
+    }
+    assert_eq!(run(&["--version"]), (0, format!("drumlin {}\n", env!("CARGO_PKG_VERSION")), String::new()));
+}
+
+/// `drumlin render big.uml | head -1` ends quietly.
+#[test]
+fn a_reader_that_stops_early_is_not_an_error() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_drumlin"))
+        .args(["render", "examples/orders.uml"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!((out.status.code(), String::from_utf8(out.stderr).unwrap().as_str()), (Some(0), ""));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_an_error_not_a_crash() {
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let args = ["render", SIMPLE];
+    let child = Command::new(env!("CARGO_BIN_EXE_drumlin")).args(args).current_dir(env!("CARGO_MANIFEST_DIR")).stdout(full).output();
+    let out = child.unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stderr).unwrap().starts_with("stdout: error: "));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_argument_that_is_not_utf8_is_an_error_not_a_crash() {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"no-such-\xff.uml");
+    let out = Command::new(env!("CARGO_BIN_EXE_drumlin")).arg("check").arg(name).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stderr).unwrap().contains(": error: "));
 }

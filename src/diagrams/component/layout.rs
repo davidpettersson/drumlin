@@ -213,7 +213,7 @@ fn graph(d: &Diagram, roomy: bool) -> Graph {
         edges: d.edges.iter().filter(|edge| edge.kind != EdgeKind::NoteLink).map(|edge| edge_spec(d, edge)).collect(),
         constraints: d.hints.iter().map(boxes::hint_constraint).chain(note_links).collect(),
         spacing: Spacing::default(),
-        strategy: d.engine.strategy,
+        strategy: d.engine.strategy(),
     }
 }
 

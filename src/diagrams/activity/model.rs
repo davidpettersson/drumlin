@@ -45,7 +45,7 @@ pub enum Kind {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Diagram {
     /// The drawing style: the `style` statement's, or the default.
     pub style: crate::core::style::Style,

@@ -161,7 +161,7 @@ fn graph(d: &Diagram) -> Graph {
         edges: d.edges.iter().filter(|edge| edge.line != Line::NoteLink && !d.nests(edge)).map(|edge| edge_spec(d, edge)).collect(),
         constraints: d.hints.iter().map(boxes::hint_constraint).chain(note_links).chain(wraps).collect(),
         spacing: Spacing::default(),
-        strategy: d.engine.strategy,
+        strategy: d.engine.strategy(),
     }
 }
 
