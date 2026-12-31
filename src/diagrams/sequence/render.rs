@@ -6,7 +6,7 @@
 use super::layout::*;
 use super::model::*;
 use crate::core::geometry::{Point, Rect};
-use crate::core::glyphs::{arrowhead, filled_triangle, note_wrapped};
+use crate::core::glyphs::{arrowhead, filled_triangle, note_wrapped, x_mark};
 use crate::core::style::{Extra, Role, Style};
 use crate::core::svg::{bound, circle, document, path, rect, Mark};
 
@@ -96,10 +96,7 @@ fn draw_head(line: &Lifeline, style: Style) -> Vec<Mark> {
 
 fn draw_cross(&(x, y): &Point, style: Style) -> Vec<Mark> {
     let r = 7.0;
-    vec![
-        bound(vec![(x - r, y - r), (x + r, y + r)]),
-        path(&format!("M{} {} L{} {} M{} {} L{} {}", x - r, y - r, x + r, y + r, x - r, y + r, x + r, y - r), style.class(Role::Line)),
-    ]
+    vec![bound(vec![(x - r, y - r), (x + r, y + r)]), x_mark((x, y), r, style.class(Role::Line))]
 }
 
 /// Lifelines first, then frames, bars, heads and boxes, with arrows and labels on top.

@@ -7,7 +7,7 @@ use super::layout::{header_height, keyword, label_lines, label_size, name_place,
 use super::model::*;
 use super::routing::Routes;
 use crate::core::geometry::{Direction, Point, Rect};
-use crate::core::glyphs::{arrowhead, note};
+use crate::core::glyphs::{arrowhead, diamond, note, x_mark};
 use crate::core::labels::Placer;
 use crate::core::layered::LabelSpot;
 use crate::core::style::{Extra, Role, Style};
@@ -98,15 +98,7 @@ fn state_marks(d: &Diagram, g: &Geometry, n: usize, r: Rect) -> Vec<Mark> {
 fn connection_point_marks(node: &Node, r: Rect, direction: Direction, parent: Rect, style: Style) -> Vec<Mark> {
     let c = r.center();
     let radius = r.w / 2.0;
-    let cross = if node.kind == Kind::ExitPoint {
-        let d = radius * 0.71;
-        vec![path(
-            &format!("M{} {} L{} {} M{} {} L{} {}", c.0 - d, c.1 - d, c.0 + d, c.1 + d, c.0 - d, c.1 + d, c.0 + d, c.1 - d),
-            style.class(Role::Line),
-        )]
-    } else {
-        Vec::new()
-    };
+    let cross = if node.kind == Kind::ExitPoint { vec![x_mark(c, radius * 0.71, style.class(Role::Line))] } else { Vec::new() };
     let (x, y, anchor) = match direction {
         Direction::Down => (c.0 + radius + 4.0, if r.center().1 <= parent.y + 1.0 { c.1 - 6.0 } else { c.1 + 14.0 }, Anchor::Start),
         Direction::Right => (c.0, c.1 - radius - 4.0, Anchor::Middle),
@@ -131,9 +123,7 @@ fn symbol_marks(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
             let label = if node.kind == Kind::Deep { "H*" } else { "H" };
             vec![extent, circle(c, r.w / 2.0 - 1.0, outline), text(c.0, c.1 + 4.5, label, TextStyle::Name, Anchor::Middle)]
         }
-        Kind::Choice => {
-            vec![extent, path(&format!("M{} {} L{} {} L{} {} L{} {} Z", c.0, r.y, r.right(), c.1, c.0, r.bottom(), r.x, c.1), outline)]
-        }
+        Kind::Choice => vec![extent, diamond(r, outline)],
         Kind::Terminate => vec![
             extent,
             path(&format!("M{} {} L{} {} M{} {} L{} {}", r.x, r.y, r.right(), r.bottom(), r.right(), r.y, r.x, r.bottom()), line),

@@ -50,6 +50,19 @@ pub fn circled_plus(c: Point, r: f64, style: Style) -> Vec<Mark> {
     ]
 }
 
+/// A diamond with its corners at the middles of the sides of `r`.
+pub fn diamond(r: Rect, class: &str) -> Mark {
+    let c = r.center();
+    let corners = [(c.0, r.y), (r.right(), c.1), (c.0, r.bottom()), (r.x, c.1)].map(|(x, y)| format!("{} {}", n(x), n(y)));
+    svg::path(&format!("M{} Z", corners.join(" L")), class)
+}
+
+/// An X centred at `c` that reaches `reach` from it along both axes.
+pub fn x_mark(c: Point, reach: f64, class: &str) -> Mark {
+    let (left, right, top, bottom) = (n(c.0 - reach), n(c.0 + reach), n(c.1 - reach), n(c.1 + reach));
+    svg::path(&format!("M{left} {top} L{right} {bottom} M{left} {bottom} L{right} {top}"), class)
+}
+
 /// A half circle of radius 8 centred at `c`, opening along the unit vector `open`.
 pub fn socket(c: Point, open: Point, class: &str) -> Vec<Mark> {
     let r = 8.0;

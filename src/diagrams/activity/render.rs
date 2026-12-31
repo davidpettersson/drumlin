@@ -6,7 +6,7 @@
 use super::layout::*;
 use super::model::Diagram;
 use crate::core::geometry::{Point, Rect};
-use crate::core::glyphs::{arrowhead, note_wrapped};
+use crate::core::glyphs::{arrowhead, diamond, note_wrapped, x_mark};
 use crate::core::style::{Extra, Role, Style};
 use crate::core::svg::{bound, circle, document, n, path, rect, Mark};
 
@@ -50,22 +50,9 @@ fn draw_node(node: &Node, style: Style) -> Vec<Mark> {
         NodeKind::Stop => vec![circle((cx, cy), outer, shape), circle((cx, cy), outer - 3.5, solid)],
         NodeKind::End => {
             let d = outer * std::f64::consts::FRAC_1_SQRT_2;
-            let cross = format!(
-                "M{} {} L{} {} M{} {} L{} {}",
-                n(cx - d),
-                n(cy - d),
-                n(cx + d),
-                n(cy + d),
-                n(cx - d),
-                n(cy + d),
-                n(cx + d),
-                n(cy - d)
-            );
-            vec![circle((cx, cy), outer, shape), path(&cross, line)]
+            vec![circle((cx, cy), outer, shape), x_mark((cx, cy), d, line)]
         }
-        NodeKind::Decision | NodeKind::Merge => {
-            vec![path(&outline(&[(cx, r.y), (r.right(), cy), (cx, r.bottom()), (r.x, cy)]), shape)]
-        }
+        NodeKind::Decision | NodeKind::Merge => vec![diamond(r, shape)],
         NodeKind::Bar => vec![rect(r, &class(style, Role::Solid))],
     };
     [vec![edge], body, node.name.marks()].concat()
