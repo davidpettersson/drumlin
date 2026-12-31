@@ -148,6 +148,8 @@ struct Ctx {
     names: BTreeMap<String, usize>,
     destroyed: BTreeSet<usize>,
     calls: Vec<Call>,
+    /// How many blocks are open: message blocks and fragments.
+    depth: usize,
     line_count: usize,
 }
 
@@ -354,7 +356,7 @@ fn continuation(operator: Operator) -> Option<&'static str> {
 
 fn operand<'a>(ctx: Ctx, header: &[Tok], rest: Stmts<'a>, open: &str) -> Res<(Ctx, Operand, Stmts<'a>)> {
     let guard = operand_header(header)?;
-    let (ctx, body, rest) = block(ctx, rest, Some(open))?;
+    let (ctx, body, rest) = nested(ctx, &header[0], rest, open)?;
     Ok((ctx, Operand { guard, body }, rest))
 }
 
@@ -399,10 +401,10 @@ fn fragment<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmt
     Ok((Ctx { destroyed, ..ctx }, Item::Fragment(Fragment { operator, bounds, operands }), rest))
 }
 
-fn call_body<'a>(ctx: Ctx, message: &Message, rest: Stmts<'a>, opener: &str) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
+fn call_body<'a>(ctx: Ctx, message: &Message, rest: Stmts<'a>, head: &Tok, opener: &str) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
     let mut ctx = ctx;
     ctx.calls.push(Call { callee: message.to, caller: message.from });
-    let (mut ctx, body, rest) = block(ctx, rest, Some(opener))?;
+    let (mut ctx, body, rest) = nested(ctx, head, rest, opener)?;
     ctx.calls.pop();
     Ok((ctx, body, rest))
 }
@@ -413,7 +415,7 @@ fn message_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, I
     if !opens {
         return Ok((ctx, Item::Message(parsed), rest));
     }
-    let (ctx, body, rest) = call_body(ctx, &parsed, rest, &opener)?;
+    let (ctx, body, rest) = call_body(ctx, &parsed, rest, &toks[0], &opener)?;
     Ok((ctx, Item::Call(parsed, body), rest))
 }
 
@@ -436,7 +438,7 @@ fn create<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Item, Stmts<
     if !opens {
         return Ok((ctx, Item::Message(parsed), rest));
     }
-    let (ctx, body, rest) = call_body(ctx, &parsed, rest, "create")?;
+    let (ctx, body, rest) = call_body(ctx, &parsed, rest, head, "create")?;
     Ok((ctx, Item::Call(parsed, body), rest))
 }
 
@@ -507,6 +509,14 @@ fn statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, Vec<Item>
     }
 }
 
+/// The block that the statement at `head` opens, called `open` in errors.
+fn nested<'a>(ctx: Ctx, head: &Tok, rest: Stmts<'a>, open: &str) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
+    syntax::check_depth(ctx.depth, head)?;
+    let depth = ctx.depth;
+    let (ctx, body, rest) = block(Ctx { depth: depth + 1, ..ctx }, rest, Some(open))?;
+    Ok((Ctx { depth, ..ctx }, body, rest))
+}
+
 /// Reads statements up to the closing `}` of a block, or to the end of the file.
 fn block<'a>(mut ctx: Ctx, mut rest: Stmts<'a>, open: Option<&str>) -> Res<(Ctx, Vec<Item>, Stmts<'a>)> {
     let mut items = Vec::new();
@@ -540,6 +550,7 @@ pub fn parse(source: &str) -> Res<Diagram> {
         names: BTreeMap::new(),
         destroyed: BTreeSet::new(),
         calls: Vec::new(),
+        depth: 0,
         line_count: source.lines().count(),
     };
     let (ctx, items, _) = block(ctx, &stmts, None)?;

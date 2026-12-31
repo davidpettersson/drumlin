@@ -120,6 +120,31 @@ fn a_sequence_diagram_needs_a_participant() {
     }
 }
 
+/// Message blocks and fragments count alike, and the error is at the statement
+/// that opens the block too many.
+#[test]
+fn sequence_blocks_nest_to_a_limit() {
+    let nested = |openers: &[&str], depth: usize| {
+        let open: String = (0..depth).map(|n| format!("  {} {{\n", openers[n % openers.len()])).collect();
+        drumlin::render(&format!("diagram sequence\nparticipant A\nparticipant B\n{open}A -> B\n{}", "}\n".repeat(depth)))
+    };
+    for openers in [&["A -> B : x"][..], &["alt \"x\""], &["par", "A -> B", "loop", "B -> A : y"]] {
+        assert!(nested(openers, 64).is_ok(), "{openers:?}");
+        assert_eq!(nested(openers, 65).unwrap_err(), "68:3: error: blocks may nest at most 64 deep", "{openers:?}");
+        assert!(nested(openers, 20_000).is_err(), "{openers:?}");
+    }
+}
+
+/// Operands follow one another, so they do not nest, however many there are.
+#[test]
+fn a_fragment_may_have_thousands_of_operands() {
+    for (operator, more) in [("alt", "else"), ("par", "and")] {
+        let operands = format!("}} {more} \"g\" {{\n  A -> B\n").repeat(5000);
+        let source = format!("diagram sequence\nparticipant A\nparticipant B\n{operator} {{\n  A -> B\n{operands}}}");
+        assert!(drumlin::render(&source).is_ok(), "{operator}");
+    }
+}
+
 /// A linear congruential generator, so every run damages the sources alike.
 struct Dice(u64);
 
