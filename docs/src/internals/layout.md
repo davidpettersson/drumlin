@@ -264,7 +264,10 @@ container boundaries. Three rip-up rounds settle conflicts. In state diagrams, e
 is not an end of a line gets a soft band 24px deep around it, which costs like a boundary to run along,
 so long lines keep their room (see [Give long lines room](../principles/lines.md#give-long-lines-room)).
 Component diagrams give the same band to every container a line does not end on, and to a container it
-reaches at a port.
+reaches at a port. Package diagrams have no band: in their golden
+drawings no line runs too near a package without it, and with it Package merge gets a line with one more
+bend and 32px more line in all.
+
 A choice or junction sends the branch whose target lies straight ahead out of its forward side (see
 [Flow passes straight through a decision](../principles/lines.md#flow-passes-straight-through-a-decision)). See
 [Draw lines orthogonally](../principles/lines.md#draw-lines-orthogonally) and
