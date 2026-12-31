@@ -157,5 +157,8 @@ end                                                       flow final
 A note attaches to the statement before it. Guards are written without brackets. In a diagram with lanes,
 actions, signals and objects must be inside a `lane` block.
 
+Blocks may nest at most 64 deep. The arms of one `if`, `switch` or `fork` stand beside one another, so any
+number of them is one level, or two for a `switch`: its own block and that of each `case`.
+
 How-to: [Activity diagrams](../diagrams/activity/overview.md). Symbols:
 [Elements of activity diagrams](../elements/activity/overview.md). [Examples](../diagrams/activity/examples.md).

@@ -64,11 +64,13 @@ struct Ctx {
     line_count: usize,
 }
 
-/// Where a block is being read: the lane it runs in and whether it is the top level.
+/// Where a block is being read: the lane it runs in, whether it is the top
+/// level, and how many blocks are open around it.
 #[derive(Clone, Copy)]
 struct Scope {
     lane: Option<usize>,
     top: bool,
+    depth: usize,
 }
 
 /// The error for statements that read well but describe no UML activity.
@@ -130,14 +132,16 @@ fn upcoming<'a>(rest: Stmts<'a>, word: &str) -> Option<&'a Vec<Tok>> {
     }
 }
 
-fn nested(scope: Scope) -> Scope {
-    Scope { top: false, ..scope }
+/// The scope inside the block that `head` opens.
+fn nested(scope: Scope, head: &Tok) -> Res<Scope> {
+    syntax::check_depth(scope.depth, head)?;
+    Ok(Scope { top: false, depth: scope.depth + 1, ..scope })
 }
 
 /// An `if` with its `else if` and `else` arms, all on one decision node.
 fn decision<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(Ctx, Draft, Stmts<'a>)> {
     let guard = guarded_header(toks, 1, "if")?;
-    let (ctx, body, rest) = block(ctx, rest, Some("if"), nested(scope), Vec::new())?;
+    let (ctx, body, rest) = block(ctx, rest, Some("if"), nested(scope, &toks[0])?, Vec::new())?;
     let (ctx, arms, rest) = else_arms(ctx, rest, scope, vec![(Some(guard), body)])?;
     if arms.iter().all(|(_, body)| body.is_empty()) {
         return no_meaning(&toks[0], "every branch of this `if` is empty; add a step to one of them");
@@ -147,29 +151,32 @@ fn decision<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(C
 
 /// Reads `else if`, `else "guard"` and `else` arms. Without a final `else`, an
 /// empty one is added, so the decision always offers a way on.
-fn else_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
-    let Some(next) = upcoming(rest, "else") else {
-        let arms = arms.into_iter().chain([(Some("else".to_string()), Vec::new())]).collect();
-        return Ok((ctx, arms, rest));
-    };
-    let after = &rest[1..];
-    let is_else_if = next.get(1).is_some_and(|t| matches!(&t.t, T::Ident(w) if w == "if"));
-    if is_else_if {
-        let guard = guarded_header(next, 2, "else if")?;
-        let (ctx, body, after) = block(ctx, after, Some("else if"), nested(scope), Vec::new())?;
-        return else_arms(ctx, after, scope, arms.into_iter().chain([(Some(guard), body)]).collect());
+fn else_arms<'a>(mut ctx: Ctx, mut rest: Stmts<'a>, scope: Scope, mut arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
+    while let Some(next) = upcoming(rest, "else") {
+        let after = &rest[1..];
+        let is_else_if = next.get(1).is_some_and(|t| matches!(&t.t, T::Ident(w) if w == "if"));
+        if is_else_if {
+            let guard = guarded_header(next, 2, "else if")?;
+            let body;
+            (ctx, body, rest) = block(ctx, after, Some("else if"), nested(scope, &next[0])?, Vec::new())?;
+            arms.push((Some(guard), body));
+            continue;
+        }
+        let guard = match &next[1..] {
+            [Tok { t: T::Sym('{'), .. }] => "else".to_string(),
+            [guard, Tok { t: T::Sym('{'), .. }] if name_of(guard).is_some() => guard_text(&name_of(guard).unwrap_or_default()),
+            [] | [_] => return err(&next[0], "expected `else {`, `else \"guard\" {` or `else if \"condition\" {`"),
+            [_, tok, ..] => return err(tok, format!("unexpected {} in `else`", describe(tok))),
+        };
+        let (ctx, body, after) = block(ctx, after, Some("else"), nested(scope, &next[0])?, Vec::new())?;
+        if let Some(toks) = upcoming(after, "else") {
+            return err(&toks[0], "no branch can follow a final `else`; write `else if` for the earlier one");
+        }
+        arms.push((Some(guard), body));
+        return Ok((ctx, arms, after));
     }
-    let guard = match &next[1..] {
-        [Tok { t: T::Sym('{'), .. }] => "else".to_string(),
-        [guard, Tok { t: T::Sym('{'), .. }] if name_of(guard).is_some() => guard_text(&name_of(guard).unwrap_or_default()),
-        [] | [_] => return err(&next[0], "expected `else {`, `else \"guard\" {` or `else if \"condition\" {`"),
-        [_, tok, ..] => return err(tok, format!("unexpected {} in `else`", describe(tok))),
-    };
-    let (ctx, body, after) = block(ctx, after, Some("else"), nested(scope), Vec::new())?;
-    if let Some(toks) = upcoming(after, "else") {
-        return err(&toks[0], "no branch can follow a final `else`; write `else if` for the earlier one");
-    }
-    Ok((ctx, arms.into_iter().chain([(Some(guard), body)]).collect(), after))
+    arms.push((Some("else".to_string()), Vec::new()));
+    Ok((ctx, arms, rest))
 }
 
 fn switch_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(Ctx, Draft, Stmts<'a>)> {
@@ -180,35 +187,42 @@ fn switch_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -
         [] | [_] => return err(head, "expected `switch \"subject\" {` or `switch {`"),
         [_, tok, ..] => return err(tok, format!("unexpected {} in `switch`", describe(tok))),
     };
-    let (ctx, arms, rest) = case_arms(ctx, rest, scope, head, Vec::new())?;
+    let (ctx, arms, rest) = case_arms(ctx, rest, nested(scope, head)?, head)?;
     if arms.iter().all(|(_, body)| body.is_empty()) {
         return no_meaning(head, "every `case` of this `switch` is empty; add a step to one of them");
     }
     Ok((ctx, draft(DraftKind::Decision { subject, arms }, toks, scope), rest))
 }
 
-fn case_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, head: &Tok, arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
-    let Some((next, after)) = rest.split_first() else {
-        return err((ctx.line_count, 1), "missing `}` for `switch`");
-    };
-    let toks = next.as_ref().map_err(Diagnostic::clone)?;
-    match keyword(toks) {
-        "case" => {
-            let guard = guarded_header(toks, 1, "case")?;
-            let (ctx, body, after) = block(ctx, after, Some("case"), nested(scope), Vec::new())?;
-            case_arms(ctx, after, scope, head, arms.into_iter().chain([(Some(guard), body)]).collect())
+/// Reads `case` arms up to the `}` that closes the `switch` at `head`.
+fn case_arms<'a>(mut ctx: Ctx, mut rest: Stmts<'a>, scope: Scope, head: &Tok) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
+    let mut arms = Vec::new();
+    loop {
+        let Some((next, after)) = rest.split_first() else {
+            return err((ctx.line_count, 1), "missing `}` for `switch`");
+        };
+        let toks = next.as_ref().map_err(Diagnostic::clone)?;
+        match keyword(toks) {
+            "case" => {
+                let guard = guarded_header(toks, 1, "case")?;
+                let body;
+                (ctx, body, rest) = block(ctx, after, Some("case"), nested(scope, &toks[0])?, Vec::new())?;
+                arms.push((Some(guard), body));
+            }
+            _ if toks[0].t == T::Sym('}') => {
+                return match arms.len() {
+                    0 | 1 => no_meaning(head, "a `switch` needs at least two `case` branches; use `if` for one"),
+                    _ => Ok((ctx, arms, after)),
+                }
+            }
+            _ => return err(&toks[0], format!("expected `case` inside `switch`, found {}", describe(&toks[0]))),
         }
-        _ if toks[0].t == T::Sym('}') => match arms.len() {
-            0 | 1 => no_meaning(head, "a `switch` needs at least two `case` branches; use `if` for one"),
-            _ => Ok((ctx, arms, after)),
-        },
-        _ => err(&toks[0], format!("expected `case` inside `switch`, found {}", describe(&toks[0]))),
     }
 }
 
 fn fork_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(Ctx, Draft, Stmts<'a>)> {
     bare_header(toks)?;
-    let (ctx, first, rest) = block(ctx, rest, Some("fork"), nested(scope), Vec::new())?;
+    let (ctx, first, rest) = block(ctx, rest, Some("fork"), nested(scope, &toks[0])?, Vec::new())?;
     let (ctx, branches, rest) = and_branches(ctx, rest, scope, vec![(toks[0].clone(), first)])?;
     if branches.len() < 2 {
         return no_meaning(&toks[0], "a `fork` needs at least two branches; add `and { ... }`");
@@ -222,15 +236,14 @@ fn fork_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> 
 
 type Branches = Vec<(Tok, Vec<Draft>)>;
 
-fn and_branches<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, branches: Branches) -> Res<(Ctx, Branches, Stmts<'a>)> {
-    match upcoming(rest, "and") {
-        None => Ok((ctx, branches, rest)),
-        Some(toks) => {
-            bare_header(toks)?;
-            let (ctx, body, after) = block(ctx, &rest[1..], Some("and"), nested(scope), Vec::new())?;
-            and_branches(ctx, after, scope, branches.into_iter().chain([(toks[0].clone(), body)]).collect())
-        }
+fn and_branches<'a>(mut ctx: Ctx, mut rest: Stmts<'a>, scope: Scope, mut branches: Branches) -> Res<(Ctx, Branches, Stmts<'a>)> {
+    while let Some(toks) = upcoming(rest, "and") {
+        bare_header(toks)?;
+        let body;
+        (ctx, body, rest) = block(ctx, &rest[1..], Some("and"), nested(scope, &toks[0])?, Vec::new())?;
+        branches.push((toks[0].clone(), body));
     }
+    Ok((ctx, branches, rest))
 }
 
 fn check_body(body: &[Draft], toks: &[Tok], word: &str) -> Res<()> {
@@ -246,14 +259,14 @@ fn check_body(body: &[Draft], toks: &[Tok], word: &str) -> Res<()> {
 
 fn while_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(Ctx, Draft, Stmts<'a>)> {
     let guard = guarded_header(toks, 1, "while")?;
-    let (ctx, body, rest) = block(ctx, rest, Some("while"), nested(scope), Vec::new())?;
+    let (ctx, body, rest) = block(ctx, rest, Some("while"), nested(scope, &toks[0])?, Vec::new())?;
     check_body(&body, toks, "while")?;
     Ok((ctx, draft(DraftKind::While { guard, body }, toks, scope), rest))
 }
 
 fn repeat_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(Ctx, Draft, Stmts<'a>)> {
     bare_header(toks)?;
-    let (ctx, body, rest) = block(ctx, rest, Some("repeat"), nested(scope), Vec::new())?;
+    let (ctx, body, rest) = block(ctx, rest, Some("repeat"), nested(scope, &toks[0])?, Vec::new())?;
     check_body(&body, toks, "repeat")?;
     let Some(until) = upcoming(rest, "until") else {
         return err(&toks[0], "a `repeat` block needs `until \"condition\"` after its `}`");
@@ -274,7 +287,8 @@ fn lane_statement<'a>(mut ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope,
         ctx.lanes.push(name);
         ctx.lanes.len() - 1
     });
-    block(ctx, rest, Some("lane"), Scope { lane: Some(index), ..scope }, items)
+    let inside = Scope { lane: Some(index), top: scope.top, ..nested(scope, head)? };
+    block(ctx, rest, Some("lane"), inside, items)
 }
 
 /// Attaches a note to the statement before it, or to a compound's opening node.
@@ -491,16 +505,16 @@ fn settle_kind(kind: DraftKind, lane: usize) -> Kind {
 }
 
 /// Gives every statement its final lane: its own, else where the flow already
-/// is, else where the flow goes next, else the enclosing statement's lane.
+/// is. A flow starts in the enclosing statement's lane, and the top level in the
+/// first lane it comes to.
 fn settle_flow(flow: Vec<Draft>, inherit: Option<usize>) -> Vec<Stmt> {
-    let lanes: Vec<Option<usize>> = flow.iter().map(|stmt| stmt.lane).collect();
-    let nexts: Vec<Option<usize>> = (0..flow.len()).map(|i| first_lane(&flow[i..])).collect();
-    let (_, settled) = flow.into_iter().enumerate().fold((inherit, Vec::new()), |(previous, mut out), (i, stmt)| {
-        let lane = lanes[i].or(previous).or(first_lane(std::slice::from_ref(&stmt))).or(nexts[i]).or(inherit).unwrap_or(0);
-        out.push(Stmt { lane, note: stmt.note, kind: settle_kind(stmt.kind, lane) });
-        (Some(lane), out)
-    });
-    settled
+    let mut lane = inherit.or_else(|| first_lane(&flow)).unwrap_or(0);
+    flow.into_iter()
+        .map(|stmt| {
+            lane = stmt.lane.unwrap_or(lane);
+            Stmt { lane, note: stmt.note, kind: settle_kind(stmt.kind, lane) }
+        })
+        .collect()
 }
 
 /// A merge, join, or loop exit at the very end of the top level has an outgoing
@@ -527,7 +541,7 @@ fn check_open_end(flow: &[Draft]) -> Res<()> {
 pub fn parse(source: &str) -> Res<Diagram> {
     let stmts: Vec<Res<Vec<Tok>>> = syntax::statements(source, &LEXICON).collect();
     let ctx = Ctx { style: Default::default(), title: None, lanes: Vec::new(), line_count: source.lines().count() };
-    let (ctx, flow, _) = block(ctx, &stmts, None, Scope { lane: None, top: true }, Vec::new())?;
+    let (ctx, flow, _) = block(ctx, &stmts, None, Scope { lane: None, top: true, depth: 0 }, Vec::new())?;
     if flow.is_empty() {
         return err((1, 1), "an activity needs at least one step, for example `start`");
     }
