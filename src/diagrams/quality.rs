@@ -558,8 +558,10 @@ fn explain_flow() {
 /// need (area +57792). Two fixtures are new, each adding its own size:
 /// edge-destroy-in-a-branch (+730, +156411) and edge-long-names (+288,
 /// +114127).
+/// Raised by new fixtures alone, with the older ones unchanged: component area
+/// by 73728 for `hints-chain`.
 const SIZE_BUDGETS: [(&str, usize, usize, usize); 5] = [
-    ("component", 38178, 13499716, 21),
+    ("component", 38178, 13573444, 21),
     ("package", 6840, 3251456, 3),
     ("state", 27546, 7234575, 2),
     ("sequence", 28654, 7270150, 5),

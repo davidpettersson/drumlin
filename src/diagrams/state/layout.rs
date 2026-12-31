@@ -183,7 +183,7 @@ fn edge_spec(d: &Diagram, e: usize) -> layered::Edge {
 }
 
 /// Initial pseudostates and entry points start their container's flow, and exit
-/// points end it. Orthogonal regions share a rank, so they tile across the flow.
+/// points end it.
 fn flow_constraints(d: &Diagram, n: usize) -> Vec<Constraint> {
     let children = &d.nodes[n].children;
     let kind = |c: usize| d.nodes[c].kind;
@@ -197,10 +197,7 @@ fn flow_constraints(d: &Diagram, n: usize) -> Vec<Constraint> {
     };
     let starts = first.flat_map(move |c| others(c).map(move |o| Constraint::Before(c, o)));
     let ends = last.flat_map(move |c| others(c).map(move |o| Constraint::Before(o, c)));
-    let regions = d.regions(n);
-    let tiles: Vec<Constraint> =
-        regions.windows(2).flat_map(|pair| [Constraint::SameRank(pair[0], pair[1]), Constraint::AcrossBefore(pair[0], pair[1])]).collect();
-    starts.chain(ends).chain(tiles).collect()
+    starts.chain(ends).collect()
 }
 
 /// A self-transition's reserved box, one per state with loops, indexed after the nodes.
@@ -242,9 +239,11 @@ fn graph(d: &Diagram, minimums: &[Size], columns: bool) -> Graph {
         direction: d.direction,
         nodes: (0..count).map(|n| node_spec(d, n, minimums[n])).chain(box_nodes).collect(),
         edges: (0..d.edges.len()).map(|e| edge_spec(d, e)).collect(),
+        // Regions tile whatever the hints say (`Diagram::tiles`).
         constraints: d
-            .hints
+            .tiles()
             .iter()
+            .chain(&d.hints)
             .map(boxes::hint_constraint)
             .chain(flows)
             .chain(note_links)

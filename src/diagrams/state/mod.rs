@@ -49,6 +49,6 @@ pub fn render(diagram: &Diagram, chosen: Option<LayoutEngine>, style: Option<Sty
     with_face(style.face(), || {
         let (diagram, drawn) = laid_out(diagram);
         let svg = render::render(&diagram, &drawn.geometry, &drawn.routes, &drawn.placed);
-        document::drawn(svg, "transition", &drawn.routes.failed)
+        document::drawn(svg, "transition", &drawn.routes.failed).after(&diagram.warnings)
     })
 }

@@ -156,6 +156,14 @@ pub(crate) fn named_options(options: &crate::Options) -> Res<RenderOptions> {
     Ok(RenderOptions { layout: layout.transpose().map_err(bare)?, style: style.transpose().map_err(bare)? })
 }
 
+impl Rendered {
+    /// The same drawing, with `earlier` warnings first: those found before
+    /// there was anything to draw.
+    pub(crate) fn after(self, earlier: &[Diagnostic]) -> Rendered {
+        Rendered { warnings: earlier.iter().cloned().chain(self.warnings).collect(), ..self }
+    }
+}
+
 /// A drawing with a warning for each line, by index, that the router found no
 /// clear way for. `what` names the line as the kind calls it.
 pub(crate) fn drawn(svg: String, what: &str, unrouted: &[usize]) -> Rendered {
@@ -219,6 +227,17 @@ mod tests {
                 assert_eq!((w > 48.0, h), if has_title { (true, 80.0) } else { (false, 48.0) }, "{source} in {}", style.name());
                 assert_eq!(svg.contains("Nothing yet"), has_title, "{source} in {}", style.name());
             }
+        }
+    }
+
+    #[test]
+    fn a_hint_left_out_is_a_warning_at_its_place() {
+        for (kind, element) in [("component", "component"), ("package", "package"), ("state", "state")] {
+            let source = format!("diagram {kind}\ndirection right\n{element} A\n{element} B\nA left-of B\n  align B A");
+            let rendered = Document::parse(&source).unwrap().render(&RenderOptions::default()).unwrap();
+            let [warning] = &rendered.warnings[..] else { panic!("{kind}: {:?}", rendered.warnings) };
+            assert_eq!((warning.severity, warning.code), (Severity::Warning, Code::ConflictingHint));
+            assert_eq!(warning.to_string(), "6:11: warning: aligning `A` contradicts an earlier hint, so it is left out");
         }
     }
 

@@ -264,17 +264,37 @@ enum Place {
     After,
 }
 
-/// Explicit ordering overrides crossing reduction.
+/// Explicit ordering overrides crossing reduction. Items that belong next to
+/// another go there first. An item that then moves to keep an order leaves them
+/// behind, so both steps run once more.
 fn apply_order_constraints(order: Vec<Vec<usize>>, local: &Local, total: usize) -> Vec<Vec<usize>> {
-    let order = local.adjacent.iter().fold(order, |order, &(moved, anchor)| move_next_to(order, moved, anchor, Place::After));
-    local.across.iter().fold(order, |order, &(a, b)| {
-        let p = positions(&order, total);
-        if p[a] > p[b] {
-            move_next_to(order, a, b, Place::Before)
-        } else {
-            order
-        }
+    (0..2).fold(order, |order, _| {
+        let order = local.adjacent.iter().fold(order, |order, &(moved, anchor)| move_next_to(order, moved, anchor, Place::After));
+        hold_across(order, &local.across, total)
     })
+}
+
+/// Moves items forward in their ranks until every pair in `across` is in order.
+/// A move may break the order of a pair before it in the list, so the list is
+/// walked again until nothing moves. An item only ever moves forward, and it
+/// stays once every item that must follow it stays. The pairs hold together
+/// (`Agreement`), so each walk settles one more step of the longest chain, and
+/// one walk per pair is enough.
+fn hold_across(mut order: Vec<Vec<usize>>, across: &[(usize, usize)], total: usize) -> Vec<Vec<usize>> {
+    for _ in across {
+        let mut moved = false;
+        for &(a, b) in across {
+            let p = positions(&order, total);
+            if p[a] > p[b] {
+                order = move_next_to(order, a, b, Place::Before);
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    order
 }
 
 /// Parallel edges between the same two items put a before-side label first, so

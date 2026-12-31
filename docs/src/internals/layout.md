@@ -73,7 +73,8 @@ no worse. See [Leave room for what attaches](../principles/shapes.md#leave-room-
 Connectors and hints assign each item a rank. Long edges get invisible dummy items that hold a
 lane through the ranks between. See [Flow one way](../principles/flow.md#flow-one-way).
 
-Hints come first, then connectors, and a connector that would close a cycle is turned round. The
+Hints that contradict earlier ones are left out before anything is ranked (`Agreement`), with a
+warning. The other hints come first, then connectors, and a connector that would close a cycle is turned round. The
 default engine gives each item the rank after the furthest item that points to it, then moves an item
 that nothing points to down next to what it points to (`rank::assign_ranks`). The `network-simplex`
 engine solves the same problem for the least total weighted line length instead
@@ -84,7 +85,8 @@ engine solves the same problem for the least total weighted line length instead
 Weighted median sweeps reorder each rank, alternating down and up, and a transpose pass swaps
 neighbours while that removes crossings. The sweeps run twice, from the input order and from a
 depth-first order, so a tree starts without crossings, and the best ordering seen wins. Hints and
-notes are applied inside every sweep, so the ordering is scored as it will be drawn. See
+notes are applied inside every sweep, so the ordering is scored as it will be drawn. The hints are
+walked again until all of them hold (`hold_across`), so their order in the source does not matter. See
 [Order ranks to avoid crossings](../principles/flow.md#order-ranks-to-avoid-crossings).
 
 ### Placement

@@ -23,7 +23,7 @@ fn lift_pair(graph: &Graph, container: usize, children: &[usize], a: usize, b: u
     (u != v).then_some((u, v))
 }
 
-fn find_root(group: &[usize], item: usize) -> usize {
+pub(super) fn find_root(group: &[usize], item: usize) -> usize {
     std::iter::successors(Some(item), |&x| (group[x] != x).then_some(group[x])).last().unwrap()
 }
 
@@ -112,7 +112,8 @@ pub(super) fn lift(graph: &Graph, container: usize, children: &[usize], arranged
     }
 }
 
-fn reaches(count: usize, edges: &[(usize, usize)], from: usize, to: usize) -> bool {
+/// Whether the pairs in `edges` lead from `from` to `to`.
+pub(super) fn reaches(count: usize, edges: &[(usize, usize)], from: usize, to: usize) -> bool {
     let mut seen = vec![false; count];
     let mut stack = vec![from];
     while let Some(x) = stack.pop() {

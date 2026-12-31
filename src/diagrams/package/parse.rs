@@ -114,13 +114,24 @@ impl Parser {
     fn finish(self, source: &str) -> Res<Diagram> {
         self.common.closed(source, |n| self.nodes[n].name.clone())?;
         let Common { heading, direction, engine, style, names, hints, notes, .. } = self.common;
-        let mut diagram =
-            Diagram { style, title: heading.title, direction, engine, nodes: self.nodes, edges: Vec::new(), hints: Vec::new() };
+        let mut diagram = Diagram {
+            style,
+            title: heading.title,
+            direction,
+            engine,
+            nodes: self.nodes,
+            edges: Vec::new(),
+            hints: Vec::new(),
+            warnings: Vec::new(),
+        };
         diagram.edges = self.edges.into_iter().map(|raw| resolve_edge(&diagram, &names, raw)).collect::<Res<Vec<Edge>>>()?;
         for (target, text) in notes {
             attach_note(&mut diagram, &names, &target, text)?;
         }
-        diagram.hints.extend(box_grammar::resolve_hints(direction, &names, &hints)?);
+        let parents = diagram.nodes.iter().map(|node| node.parent).collect();
+        let resolved = box_grammar::resolve_hints(direction, &names, &hints, parents, &[])?;
+        diagram.hints.extend(resolved.hints);
+        diagram.warnings = resolved.warnings;
         Ok(diagram)
     }
 }

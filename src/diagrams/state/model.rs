@@ -5,6 +5,7 @@
 
 use crate::core::geometry::Direction;
 use crate::core::text::{width, wrap, Weight, SMALL};
+use crate::diagnostic::Diagnostic;
 use crate::diagrams::engine::LayoutEngine;
 
 pub use crate::diagrams::boxes::Hint;
@@ -132,6 +133,8 @@ pub struct Diagram {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub hints: Vec<Hint>,
+    /// Hints left out, because they contradict earlier ones.
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl Diagram {
@@ -143,6 +146,13 @@ impl Diagram {
     /// The orthogonal regions of a state, or nothing.
     pub fn regions(&self, n: usize) -> Vec<usize> {
         self.nodes[n].children.iter().copied().filter(|&c| self.nodes[c].kind == Kind::Region).collect()
+    }
+
+    /// Neighbouring regions of one state, which tile across the flow in the
+    /// order they are written.
+    pub fn tiles(&self) -> Vec<Hint> {
+        let pairs = |n: usize| self.regions(n).windows(2).map(|pair| Hint::Cross(pair[0], pair[1])).collect::<Vec<Hint>>();
+        (0..self.nodes.len()).flat_map(pairs).collect()
     }
 
     /// True when the edge is a local transition, between a composite state and

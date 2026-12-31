@@ -76,6 +76,57 @@ fn constraints_override_edge_direction_and_ordering() {
     assert!(result.rects[2].bottom() <= result.rects[1].y);
 }
 
+/// Every order of the items in `items`.
+fn orders<X: Copy>(items: &[X]) -> Vec<Vec<X>> {
+    if items.is_empty() {
+        return vec![Vec::new()];
+    }
+    let first_then_rest = |i: usize| {
+        let rest: Vec<X> = items.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &x)| x).collect();
+        orders(&rest).into_iter().map(move |tail| std::iter::once(items[i]).chain(tail).collect())
+    };
+    (0..items.len()).flat_map(first_then_rest).collect()
+}
+
+#[test]
+fn order_constraints_hold_together_whatever_their_order() {
+    // The rank starts in the reverse order, so every pair has to move.
+    for pairs in orders(&[(5, 4), (4, 3), (3, 2), (2, 1)]) {
+        let constraints = pairs.iter().map(|&(a, b)| Constraint::AcrossBefore(a, b)).collect();
+        let result = layout(&graph(root_with(5), vec![], constraints));
+        assert!((1..5).all(|n| result.rects[n + 1].bottom() <= result.rects[n].y), "{pairs:?}: {:?}", result.rects);
+    }
+}
+
+#[test]
+fn what_sits_next_to_an_item_follows_it_when_it_moves() {
+    // 4 belongs next to 3, which has to come before 1 and 2.
+    let constraints = vec![
+        Constraint::SameRank(4, 3),
+        Constraint::Adjacent { moved: 4, anchor: 3 },
+        Constraint::AcrossBefore(3, 1),
+        Constraint::AcrossBefore(1, 2),
+    ];
+    let result = layout(&graph(root_with(4), vec![], constraints));
+    let order = [3, 4, 1, 2];
+    assert!(order.windows(2).all(|w| result.rects[w[0]].bottom() <= result.rects[w[1]].y), "{:?}", result.rects);
+}
+
+#[test]
+fn the_earlier_of_two_contradicting_constraints_wins() {
+    let two = |first, second| layout(&graph(root_with(2), vec![], vec![first, second])).rects;
+    let (along, back) = (Constraint::Before(1, 2), Constraint::Before(2, 1));
+    let (across, against, level) = (Constraint::AcrossBefore(1, 2), Constraint::AcrossBefore(2, 1), Constraint::SameRank(1, 2));
+    for (first, second) in [(along, back), (along, against), (along, level)] {
+        let rects = two(first, second);
+        assert!(rects[1].right() < rects[2].x, "{first:?} before {second:?}: {rects:?}");
+    }
+    for second in [against, along, back] {
+        let rects = two(across, second);
+        assert!(rects[1].x == rects[2].x && rects[1].bottom() < rects[2].y, "{across:?} before {second:?}: {rects:?}");
+    }
+}
+
 #[test]
 fn a_labelled_edge_reserves_room_beside_its_line() {
     let label = EdgeLabel { size: Size { w: 120.0, h: 14.0 }, side: LabelSide::After };
