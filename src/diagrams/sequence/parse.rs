@@ -419,7 +419,7 @@ fn message_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>) -> Res<(Ctx, I
 }
 
 fn message_name(toks: &[Tok]) -> String {
-    toks.iter().find_map(|tok| name_of(tok)).unwrap_or_else(|| "message".to_string())
+    toks.iter().find_map(name_of).unwrap_or_else(|| "message".to_string())
 }
 
 /// `create <name> [as alias] [<<stereotype>>] [: label] [{`, sent by the running block.

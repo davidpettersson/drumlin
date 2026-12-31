@@ -109,7 +109,7 @@ fn connection_point_marks(node: &Node, r: Rect, direction: Direction, parent: Re
     };
     let (x, y, anchor) = match direction {
         Direction::Down => (c.0 + radius + 4.0, if r.center().1 <= parent.y + 1.0 { c.1 - 6.0 } else { c.1 + 14.0 }, Anchor::Start),
-        Direction::Right => (c.0, if r.center().0 <= parent.x + 1.0 { c.1 - radius - 4.0 } else { c.1 - radius - 4.0 }, Anchor::Middle),
+        Direction::Right => (c.0, c.1 - radius - 4.0, Anchor::Middle),
     };
     [
         vec![bound(vec![(r.x, r.y), (r.right(), r.bottom())]), circle(c, radius, style.class(Role::Box))],

@@ -185,14 +185,21 @@ impl Seen {
     }
 }
 
+/// One path to find: its settled ends, and the lanes the other lines hold.
+struct Query<'a> {
+    from: &'a Terminal,
+    to: &'a Terminal,
+    connection: &'a Connection,
+    /// Lanes of the other lines, which cost more to share.
+    used: Lanes,
+    /// Those and the lanes of their stubs, which cost more to cross.
+    crossable: Lanes,
+}
+
 /// A* between two stems, returning the grid path and the lanes it occupies.
 fn search(
     grid: &Grid,
-    from: &Terminal,
-    to: &Terminal,
-    connection: &Connection,
-    used: &Lanes,
-    crossable: &Lanes,
+    &Query { from, to, connection, ref used, ref crossable }: &Query,
     scratch: &mut Scratch,
     tests: &mut Tests,
     seen: &mut Seen,
@@ -529,9 +536,9 @@ pub(super) fn route_afresh(problem: &Problem) -> Solution {
                 lanes[o].iter().chain(&stubs[o]).for_each(|&lane| crossable.insert(lane));
             }
             let tests = tests[e].get_or_insert_with(|| Tests::new(&grid));
-            let (points, found) = search(&grid, from, to, &problem.connections[e], &used, &crossable, &mut scratch, tests, &mut looked)
-                .inspect(|_| lost[e] = false)
-                .unwrap_or_else(|| {
+            let query = Query { from, to, connection: &problem.connections[e], used, crossable };
+            let (points, found) =
+                search(&grid, &query, &mut scratch, tests, &mut looked).inspect(|_| lost[e] = false).unwrap_or_else(|| {
                     lost[e] = true;
                     if round == ROUNDS - 1 {
                         failed.push(e);

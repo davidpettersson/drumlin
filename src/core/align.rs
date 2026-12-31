@@ -449,7 +449,7 @@ mod tests {
     fn room(pulls: Vec<(Reach, Reach)>, families: Vec<(usize, Vec<usize>)>, count: usize) -> Align {
         Align {
             direction: Direction::Right,
-            parents: std::iter::once(None).chain(std::iter::repeat(Some(0)).take(count - 1)).collect(),
+            parents: std::iter::once(None).chain(std::iter::repeat_n(Some(0), count - 1)).collect(),
             insets: vec![Insets::default(); count],
             margins: vec![(0.0, 0.0); count],
             gap: 40.0,

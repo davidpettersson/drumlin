@@ -393,7 +393,7 @@ fn solve(heads: &[f64], gaps: &[Gap]) -> Vec<f64> {
     let mut width: Vec<f64> = (1..n).map(|j| heads[j - 1] / 2.0 + heads[j] / 2.0 + 16.0).collect();
     gaps.iter().filter(|g| g.j == g.i + 1).for_each(|g| width[g.i] = width[g.i].max(g.gap));
     let mut spans: Vec<Gap> = gaps.iter().copied().filter(|g| g.j > g.i + 1).collect();
-    spans.sort_by(|a, b| (a.j - a.i, a.i, a.j).cmp(&(b.j - b.i, b.i, b.j)));
+    spans.sort_by_key(|a| (a.j - a.i, a.i, a.j));
     spans.iter().for_each(|g| {
         let deficit = g.gap - width[g.i..g.j].iter().sum::<f64>();
         if deficit > 0.0 {
@@ -646,7 +646,7 @@ fn boundary_arrow(g: &Grid, mut s: Rows, a: &ArrowStep, side: Side, life: usize,
     };
     let points = if incoming { vec![(far, y), (near, y)] } else { vec![(near, y), (dot_x, y)] };
     s.span = widen(s.span, [near, far, g.xs[life] - BAR_HALF, g.xs[life] + BAR_HALF]);
-    s.arrows.push(DrawnArrow { points, sort: m.sort, dot: Some((if incoming { far } else { far }, y)), label: drawn_label });
+    s.arrows.push(DrawnArrow { points, sort: m.sort, dot: Some((far, y)), label: drawn_label });
     if a.opens && incoming {
         s.open.push((life, a.to_depth, y));
     }

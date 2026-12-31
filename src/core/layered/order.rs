@@ -137,10 +137,10 @@ fn transpose(
     let mut flipped: BTreeSet<(usize, usize)> = BTreeSet::new();
     for _ in 0..total.max(4) {
         let mut improved = false;
-        for r in 0..ranks.len() {
+        for (r, row) in ranks.iter_mut().enumerate() {
             let mut now = if flip { rank_crossings(links, &rank_of, &p, r) as i64 } else { 0 };
-            for i in 1..ranks[r].len() {
-                let (v, w) = (ranks[r][i - 1], ranks[r][i]);
+            for i in 1..row.len() {
+                let (v, w) = (row[i - 1], row[i]);
                 if pinned(v, w) {
                     continue;
                 }
@@ -149,7 +149,7 @@ fn transpose(
                 let key = (v.min(w), v.max(w));
                 let tie = flip && delta == 0 && now > 0 && !flipped.contains(&key);
                 if delta < 0 || tie {
-                    ranks[r].swap(i - 1, i);
+                    row.swap(i - 1, i);
                     p.swap(v, w);
                     now += delta;
                     improved |= delta < 0;

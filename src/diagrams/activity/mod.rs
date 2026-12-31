@@ -44,10 +44,14 @@ pub fn size(source: &str) -> Res<crate::core::metrics::Size> {
     Ok(crate::core::metrics::size(&scene::scene(&laid).lines, frame))
 }
 
+/// A node's box with whether it is a decision, and a flow's polyline.
+#[cfg(test)]
+pub type FlowParts = (Vec<(crate::core::geometry::Rect, bool)>, Vec<Vec<crate::core::geometry::Point>>);
+
 /// The laid-out nodes and flows, for the flow measures: every node's box with
 /// whether it is a decision, and every flow's polyline.
 #[cfg(test)]
-pub fn flow_parts(source: &str) -> Res<(Vec<(crate::core::geometry::Rect, bool)>, Vec<Vec<crate::core::geometry::Point>>)> {
+pub fn flow_parts(source: &str) -> Res<FlowParts> {
     let g = layout::layout(&parse::parse(source)?);
     let nodes = g.nodes.iter().map(|n| (n.rect, n.kind == layout::NodeKind::Decision)).collect();
     Ok((nodes, g.edges.iter().map(|e| e.points.clone()).collect()))

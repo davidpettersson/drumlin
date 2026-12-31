@@ -96,7 +96,7 @@ pub(super) fn place_across(local: &Local, layers: &Layers, order: &[Vec<usize>],
                 }
                 blocks.push(block);
             }
-            let block_means = blocks.iter().flat_map(|&(mean, _, members)| std::iter::repeat(mean).take(members));
+            let block_means = blocks.iter().flat_map(|&(mean, _, members)| std::iter::repeat_n(mean, members));
             for ((&x, mean), offset) in row.iter().zip(block_means).zip(&offsets) {
                 cross[x] = mean + offset;
             }

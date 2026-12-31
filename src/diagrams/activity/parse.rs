@@ -15,6 +15,9 @@ const KEYWORDS: [&str; 17] = [
     "switch", "case",
 ];
 
+/// A branch: its guard, if any, and its statements.
+type DraftArm = (Option<String>, Vec<Draft>);
+
 /// A statement while parsing: its lane is still optional and its position kept.
 #[derive(Clone, Debug)]
 struct Draft {
@@ -138,12 +141,7 @@ fn decision<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -> Res<(C
 
 /// Reads `else if`, `else "guard"` and `else` arms. Without a final `else`, an
 /// empty one is added, so the decision always offers a way on.
-fn else_arms<'a>(
-    ctx: Ctx,
-    rest: Stmts<'a>,
-    scope: Scope,
-    arms: Vec<(Option<String>, Vec<Draft>)>,
-) -> Res<(Ctx, Vec<(Option<String>, Vec<Draft>)>, Stmts<'a>)> {
+fn else_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
     let Some(next) = upcoming(rest, "else") else {
         let arms = arms.into_iter().chain([(Some("else".to_string()), Vec::new())]).collect();
         return Ok((ctx, arms, rest));
@@ -183,13 +181,7 @@ fn switch_statement<'a>(ctx: Ctx, toks: &[Tok], rest: Stmts<'a>, scope: Scope) -
     Ok((ctx, draft(DraftKind::Decision { subject, arms }, toks, scope), rest))
 }
 
-fn case_arms<'a>(
-    ctx: Ctx,
-    rest: Stmts<'a>,
-    scope: Scope,
-    head: &Tok,
-    arms: Vec<(Option<String>, Vec<Draft>)>,
-) -> Res<(Ctx, Vec<(Option<String>, Vec<Draft>)>, Stmts<'a>)> {
+fn case_arms<'a>(ctx: Ctx, rest: Stmts<'a>, scope: Scope, head: &Tok, arms: Vec<DraftArm>) -> Res<(Ctx, Vec<DraftArm>, Stmts<'a>)> {
     let Some((next, after)) = rest.split_first() else {
         return err(ctx.line_count, 1, "missing `}` for `switch`");
     };
@@ -470,7 +462,7 @@ fn check_lanes(flow: &[Draft]) -> Res<()> {
     })
 }
 
-fn settle_arm(arm: (Option<String>, Vec<Draft>), lane: usize) -> Arm {
+fn settle_arm(arm: DraftArm, lane: usize) -> Arm {
     Arm { guard: arm.0, body: settle_flow(arm.1, Some(lane)) }
 }
 

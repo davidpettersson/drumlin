@@ -603,11 +603,11 @@ pub fn explain_labels(s: &Scene) -> Vec<String> {
                 .map(|j| (j, rect_to_line(r, &s.lines[j])))
                 .fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
             let flaws = [
-                (label_strokes(s, r) > 0).then(|| "on a line"),
-                (label_solids(s, r) > 0).then(|| "on a shape"),
-                (s.labels.iter().enumerate().any(|(j, o)| j != i && rects_meet(r, o))).then(|| "on a label"),
-                (nearest.1 <= d).then(|| "ambiguous"),
-                (d > FAR).then(|| "far"),
+                (label_strokes(s, r) > 0).then_some("on a line"),
+                (label_solids(s, r) > 0).then_some("on a shape"),
+                (s.labels.iter().enumerate().any(|(j, o)| j != i && rects_meet(r, o))).then_some("on a label"),
+                (nearest.1 <= d).then_some("ambiguous"),
+                (d > FAR).then_some("far"),
             ];
             let flaws: Vec<&str> = flaws.into_iter().flatten().collect();
             (!flaws.is_empty()).then(|| {
@@ -662,6 +662,16 @@ pub fn read_labels(s: &Scene) -> Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flaws_weigh_failures_then_crossings_then_overlaps() {
+        let standing = |failed, crossings, overlaps, bends| Standing { failed, crossings, overlaps, bends };
+        assert!(standing(0, 9, 9, 0).flaws() < standing(1, 0, 0, 0).flaws());
+        assert!(standing(0, 1, 9, 0).flaws() < standing(0, 2, 0, 0).flaws());
+        assert_eq!(standing(0, 1, 1, 0).flaws(), standing(0, 1, 1, 9).flaws());
+        assert!(standing(0, 1, 1, 3).no_worse(&standing(0, 1, 1, 3)));
+        assert!(!standing(0, 2, 0, 0).no_worse(&standing(1, 1, 1, 3)), "count by count, nothing pays for a crossing");
+    }
 
     #[test]
     fn against_sums_the_pairwise_counts() {

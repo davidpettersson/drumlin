@@ -230,7 +230,7 @@ pub(super) fn insert_dummies(local: &Local, item_rank: &[usize]) -> Layers {
             gap_need[r0] = gap_need[r0].max(stagger[r0].min(local.spacing.stagger_limit));
         }
         // Repeating a link is what gives an edge its weight in both sweeps.
-        let mut add = |a: usize, b: usize| links.extend(std::iter::repeat((a, b)).take(edge.weight as usize));
+        let mut add = |a: usize, b: usize| links.extend(std::iter::repeat_n((a, b), edge.weight as usize));
         let mut previous = lo;
         let first = total;
         for (r, rank) in ranks.iter_mut().enumerate().take(r1).skip(r0 + 1) {

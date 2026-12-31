@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn a_head_needs_a_run_longer_than_itself() {
         let line = vec![(0.0, 0.0), (0.0, 50.0), (40.0, 50.0), (40.0, 60.0)];
-        assert_eq!(cramped(&[line.clone()], &[(0.0, 10.0)]), vec![(0, true)]);
+        assert_eq!(cramped(std::slice::from_ref(&line), &[(0.0, 10.0)]), vec![(0, true)]);
         assert_eq!(cramped(&[line], &[(12.0, 0.0)]).len(), 0);
     }
 }
