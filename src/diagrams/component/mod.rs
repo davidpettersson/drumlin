@@ -3,6 +3,7 @@
 
 //! Component diagrams: parse, then lay out, route and draw as pure stages.
 
+mod glyph;
 mod layout;
 mod model;
 mod parse;
@@ -54,7 +55,7 @@ pub fn render(source: &str, chosen: Option<Engine>, style: Option<Style>) -> Res
 #[cfg(test)]
 mod tests {
     use super::model::EdgeKind;
-    use super::render::{glyph_run, glyph_segment};
+    use super::glyph::{glyph_run, glyph_segment};
 
     use crate::core::geometry::Side::{self, Bottom, Left, Right, Top};
 

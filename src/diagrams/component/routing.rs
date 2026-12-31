@@ -4,9 +4,9 @@
 //! Adapts a component diagram to the generic router: slot allocation for ports,
 //! stubs and edge ends, then terminals, obstacles and soft strips per connector.
 
+use super::glyph::{glyph_run, glyph_segment, port_label, PortGeom, StubGeom, CLEARANCE};
 use super::layout::{end_pitch, insets, stub_port_label, stub_side, PACKAGE_TAB, SLOT, STUB};
 use super::model::*;
-use super::render::{glyph_run, glyph_segment, CLEARANCE};
 use crate::core::align::{self, Align, Reach};
 use crate::core::ends::HEAD_ROOM;
 use crate::core::geometry::{self, along_side, note_link, side_middle, snap, Direction, Point, Rect, Side, GRID};
@@ -23,22 +23,6 @@ const SLOT_INSET: f64 = 16.0;
 /// meets the straight side, so it reads as attached to that side.
 const CORNER_INSET: f64 = 8.0;
 const PORT_LIFT: f64 = 6.0;
-
-pub struct StubGeom {
-    pub stub: usize,
-    pub base: Point,
-    pub side: Side,
-    /// On a top or bottom side, the interface name goes beyond the ball,
-    /// centred on the line, instead of right of it, where the right would
-    /// cross the side of the container around the owner.
-    pub name_beyond: bool,
-}
-
-pub struct PortGeom {
-    pub port: usize,
-    pub center: Point,
-    pub side: Side,
-}
 
 pub struct Routes {
     pub edges: Vec<Vec<Point>>,
@@ -833,7 +817,7 @@ fn arranged_with(d: &Diagram, roomy: bool) -> Layout {
 pub fn grown(d: &Diagram, g: Layout) -> Layout {
     let table = settled(d, &g);
     let stubs = (0..d.stubs.len()).flat_map(|i| stub_obstacles(d, &stub_geometry(d, &g, &table, i)));
-    let ports = port_geometry(d, &g, &table).into_iter().flat_map(|port| [Rect { x: port.center.0 - 8.0, y: port.center.1 - 8.0, w: 16.0, h: 16.0 }, super::render::port_label(d, &port).3]);
+    let ports = port_geometry(d, &g, &table).into_iter().flat_map(|port| [Rect { x: port.center.0 - 8.0, y: port.center.1 - 8.0, w: 16.0, h: 16.0 }, port_label(d, &port).3]);
     let room = Room {
         direction: d.direction,
         growable: (0..d.nodes.len()).map(|n| movable(d, n)).collect(),
