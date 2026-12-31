@@ -3,7 +3,7 @@ members = [".", "docs/mdbook-drumlin"]
 
 [package]
 name = "drumlin"
-version = "0.3.0-dev"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.82"
 license = "Apache-2.0 AND OFL-1.1"
