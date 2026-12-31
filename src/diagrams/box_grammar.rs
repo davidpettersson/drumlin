@@ -37,9 +37,27 @@ pub(super) fn placement(word: &str, first: Tok, second: Tok) -> RawHint {
     RawHint { keyword: word.to_string(), refs: vec![first, second] }
 }
 
-/// The hint of an `align a b ...` statement.
+/// The hint of an `align a b ...` statement, with or without commas.
 pub(super) fn align(toks: &[Tok]) -> RawHint {
-    RawHint { keyword: "align".into(), refs: toks[1..].to_vec() }
+    RawHint { keyword: "align".into(), refs: toks[1..].iter().filter(|tok| !is_comma(tok)).cloned().collect() }
+}
+
+fn is_comma(tok: &Tok) -> bool {
+    tok.t == T::Sym(',')
+}
+
+/// Fails unless `list` holds only names, with at most one comma between two.
+fn check_names(list: &[Tok]) -> Res<()> {
+    for (i, tok) in list.iter().enumerate() {
+        let between = i > 0 && !is_comma(&list[i - 1]);
+        if !(is_comma(tok) && between) {
+            expect_name(tok)?;
+        }
+    }
+    match list.last() {
+        Some(comma) if is_comma(comma) => err(comma, "expected a name after `,`"),
+        _ => Ok(()),
+    }
 }
 
 /// What every box-and-line parser holds besides its nodes and edges.
@@ -90,7 +108,7 @@ impl Common {
             "layout" if engine::is_statement(toks) => self.engine = engine::statement(toks)?,
             "style" if style::is_statement(toks) => self.style = style::statement(toks)?,
             "align" => {
-                toks[1..].iter().try_for_each(|tok| expect_name(tok).map(drop))?;
+                check_names(&toks[1..])?;
                 self.hints.push(align(toks));
             }
             _ if toks[0].t == T::Sym('}') => close_block(&mut self.stack, &toks[0])?,
@@ -250,6 +268,19 @@ mod tests {
             ["Cross(1, 2)", "Cross(2, 1)", "Main(1, 2)", "Main(2, 1)"]
         );
         assert!(PLACEMENTS.iter().all(|word| is_placement(word)) && !is_placement("align"));
+    }
+
+    #[test]
+    fn align_takes_commas_between_the_names() {
+        let list = |text: &str| said(check_names(&toks(text)[1..]));
+        for good in ["align A B C", "align A, B, C", "align A B, C", "align A"] {
+            assert_eq!(list(good), Ok(()), "{good}");
+        }
+        let found = resolve_hints(Direction::Down, &names(), &[align(&toks("align A, B, C"))]).unwrap();
+        assert_eq!(pairs(&found), ["SameRank(1, 2)", "SameRank(2, 3)"]);
+        assert_eq!(list("align , A"), Err("1:7: error: expected a name, found `,`".to_string()));
+        assert_eq!(list("align A,, B"), Err("1:9: error: expected a name, found `,`".to_string()));
+        assert_eq!(list("align A,"), Err("1:8: error: expected a name after `,`".to_string()));
     }
 
     #[test]

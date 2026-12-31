@@ -316,6 +316,15 @@ fn state_machine_rules_are_notation() {
     assert_eq!(Document::parse("diagram state\nA --> B : go [x").unwrap_err().code, Code::Syntax);
 }
 
+#[test]
+fn align_takes_commas() {
+    for kind in ["component\ncomponent A\ncomponent B", "package\nclass A\nclass B", "state\nstate A\nstate B"] {
+        let drawn = |hint: &str| drumlin::render(&format!("diagram {kind}\nA --> B\n{hint}")).unwrap();
+        assert_eq!(drawn("align A, B"), drawn("align A B"));
+        assert_ne!(drawn("align A, B"), drawn(""));
+    }
+}
+
 /// Outside a label, `;` separates statements in each of the three kinds.
 #[test]
 fn semicolons_separate_statements() {

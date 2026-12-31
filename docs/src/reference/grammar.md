@@ -44,7 +44,7 @@ port <name> [left | right | top | bottom] [provides <i> | requires <i>]...
 <ref> (--> | ..> | -- | .. | <-- | <..) <ref> [: <label>]
 note <element>: <text>
 
-align <element> <element>...
+align <element>[,] <element>...
 <element> (left-of | right-of | above | below) <element>
 ```
 
@@ -77,7 +77,7 @@ class|interface|enum <name> [as <alias>] [<<stereotype>>]
 a ..> b [: label]   a --> b   a -- b   a .. b   a --|> b   a ..|> b   a +-- b
 note <target>: text
 a left-of|right-of|above|below b
-align a b c
+align a b c    align a, b, c
 ```
 
 How-to: [Package diagrams](../diagrams/package/overview.md). Symbols:
@@ -126,7 +126,7 @@ choice|junction|fork|join|terminate <name>
 entrypoint|exitpoint <name>                               inside a state
 note <target>: text
 a left-of|right-of|above|below b
-align a b c
+align a b c    align a, b, c
 ```
 
 A transition label has the form `trigger {, trigger} [guard] / effect`, with every part optional. A label
