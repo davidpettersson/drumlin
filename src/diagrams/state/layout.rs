@@ -8,7 +8,9 @@
 use super::model::*;
 use crate::core::geometry::{from_flow, snap_up, to_flow, Direction, Point, Rect};
 use crate::core::glyphs::note_size;
-use crate::core::layered::{self, Constraint, EdgeLabel, Gap, Graph, Insets, LabelSide, LabelSpot, Node as LayoutNode, Size, Spacing};
+use crate::core::layered::{
+    self, Constraint, EdgeLabel, Gap, Graph, Insets, LabelSide, LabelSpot, Node as LayoutNode, Orders, Size, Spacing,
+};
 use crate::core::svg::Anchor;
 use crate::core::text::{name_width, small_width};
 use crate::diagrams::boxes;
@@ -303,9 +305,19 @@ fn equalised(d: &Diagram, rects: &[Rect]) -> Vec<Size> {
 }
 
 /// Lays out, then lets regions grow to tile until nothing changes.
-fn settle_regions(d: &Diagram, columns: bool) -> layered::Layout {
-    let first = layered::layout(&graph(d, &vec![Size::default(); d.nodes.len()], columns));
-    (0..4).fold(first, |current, _| layered::layout(&graph(d, &equalised(d, &current.rects), columns)))
+fn settle_regions(d: &Diagram, columns: bool, orders: &mut Orders) -> layered::Layout {
+    let mut least = vec![Size::default(); d.nodes.len()];
+    let mut current = layered::layout(&graph(d, &least, columns), orders);
+    for _ in 0..4 {
+        let next = equalised(d, &current.rects);
+        // The same sizes give the same layout.
+        if next == least {
+            break;
+        }
+        current = layered::layout(&graph(d, &next, columns), orders);
+        least = next;
+    }
+    current
 }
 
 /// Puts entry and exit points on their state's border, halfway across it.
@@ -459,8 +471,8 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
 }
 
 /// The layout, with chains of states in columns or without.
-pub fn layout(d: &Diagram, columns: bool) -> Geometry {
-    let solved = settle_regions(d, columns);
+pub fn layout(d: &Diagram, columns: bool, orders: &mut Orders) -> Geometry {
+    let solved = settle_regions(d, columns, orders);
     let labels = solved.labels.clone();
     let rects: Vec<Rect> = solved.rects[..d.nodes.len()].to_vec();
     let rects = move_connection_points(d, rects);

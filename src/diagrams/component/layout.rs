@@ -7,7 +7,7 @@
 use super::model::*;
 use crate::core::geometry::{snap_up, Direction, Side};
 use crate::core::glyphs::note_size;
-use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Margin, Size, Spacing};
+use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Margin, Orders, Size, Spacing};
 use crate::core::text::{name_width, small_width};
 use crate::diagrams::boxes;
 
@@ -244,8 +244,8 @@ fn graph(d: &Diagram, roomy: bool) -> Graph {
 
 /// The layout with chains in columns, and the layout without. With `roomy`,
 /// a side also makes room for the connector ends the flow will put on it.
-pub fn layouts(d: &Diagram, roomy: bool) -> [Layout; 2] {
-    boxes::layouts(&graph(d, roomy))
+pub fn layouts(d: &Diagram, roomy: bool, orders: &mut Orders) -> [Layout; 2] {
+    boxes::layouts(&graph(d, roomy), orders)
 }
 
 /// Whether making room for connector ends changes any box's size.

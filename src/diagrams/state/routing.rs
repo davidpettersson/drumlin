@@ -12,7 +12,7 @@ use crate::core::ends::HEAD_ROOM;
 use crate::core::geometry::{self, along_side, note_link, to_flow, Direction, Point, Rect, Side};
 use crate::core::glyphs::ARROWHEAD;
 use crate::core::grow::{self, Room};
-use crate::core::layered::LabelSpot;
+use crate::core::layered::{LabelSpot, Orders};
 use crate::core::metrics::Standing;
 use crate::core::router::{
     self, boundary_strips, facing, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal,
@@ -393,11 +393,12 @@ fn loop_box(points: &[Point]) -> Rect {
 /// label reserved, both layouts are drawn with their labels settled
 /// (`hybrid::settle`), which may straighten what the reserved labels tangled.
 pub fn arranged(d: &Diagram) -> Geometry {
-    let columned = super::layout::layout(d, true);
+    let mut orders = Orders::default();
+    let columned = super::layout::layout(d, true, &mut orders);
     if !d.edges.iter().any(|e| e.from != e.to) {
         return columned;
     }
-    let plain = super::layout::layout(d, false);
+    let plain = super::layout::layout(d, false, &mut orders);
     let reserved = |g: &Geometry| route(d, g).standing().flaws();
     if reserved(&columned) <= reserved(&plain) {
         return columned;

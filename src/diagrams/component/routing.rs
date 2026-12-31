@@ -12,7 +12,7 @@ use crate::core::ends::HEAD_ROOM;
 use crate::core::geometry::{self, along_side, note_link, side_middle, snap, Direction, Point, Rect, Side, GRID};
 use crate::core::glyphs::ARROWHEAD;
 use crate::core::grow::{self, Room};
-use crate::core::layered::Layout;
+use crate::core::layered::{Layout, Orders};
 use crate::core::metrics::{measure, Standing};
 use crate::core::router::{
     self, boundary_strips, facing, lone, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips,
@@ -833,7 +833,8 @@ fn frame(d: &Diagram) -> Frame {
 /// can need more room than the column leaves, and a column that straightens
 /// nothing is not worth moving boxes that were placed well.
 pub fn arranged(d: &Diagram) -> Layout {
-    let tight = arranged_with(d, false);
+    let mut orders = Orders::default();
+    let tight = arranged_with(d, false, &mut orders);
     if !super::layout::ends_need_room(d) {
         return tight;
     }
@@ -849,7 +850,7 @@ pub fn arranged(d: &Diagram) -> Layout {
     if crowd == 0 {
         return tight;
     }
-    let roomy = arranged_with(d, true);
+    let roomy = arranged_with(d, true, &mut orders);
     let (a, fewer) = standing(&roomy);
     if fewer < crowd && a.no_worse(&b) {
         roomy
@@ -900,7 +901,7 @@ fn crowding(d: &Diagram, g: &Layout, paths: &[Vec<Point>]) -> (usize, usize) {
     (corners, close)
 }
 
-fn arranged_with(d: &Diagram, roomy: bool) -> Layout {
+fn arranged_with(d: &Diagram, roomy: bool, orders: &mut Orders) -> Layout {
     let heads: Vec<(f64, f64)> = d
         .edges
         .iter()
@@ -915,7 +916,7 @@ fn arranged_with(d: &Diagram, roomy: bool) -> Layout {
         let uncentred = families.iter().filter(|(p, c)| !crate::core::ends::centred_over(d.direction, &l.rects, *p, c)).count();
         (Standing::of(&r.edges, &r.failed), uncentred, crate::core::ends::cramped(&kept, &heads).len())
     };
-    let [columned, plain] = super::layout::layouts(d, roomy).map(|l| aligned(d, l));
+    let [columned, plain] = super::layout::layouts(d, roomy, orders).map(|l| aligned(d, l));
     let (c, p) = (score(&columned), score(&plain));
     if c.0.no_worse(&p.0) && c.0.bends < p.0.bends && c.1 <= p.1 && c.2 <= p.2 {
         columned

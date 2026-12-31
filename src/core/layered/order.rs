@@ -18,16 +18,16 @@ pub(super) fn positions(ranks: &[Vec<usize>], total: usize) -> Vec<usize> {
 fn crossings(ranks: &[Vec<usize>], links: &[(usize, usize)], total: usize) -> usize {
     let p = positions(ranks, total);
     let rank_of = rank_index(ranks, total);
-    links
-        .iter()
-        .enumerate()
-        .map(|(i, &(a, b))| {
-            links[i + 1..]
-                .iter()
-                .filter(|&&(e, f)| rank_of[a] == rank_of[e] && (p[a] as i64 - p[e] as i64) * (p[b] as i64 - p[f] as i64) < 0)
-                .count()
-        })
-        .sum()
+    // Only links that leave the same rank can cross.
+    let mut leaving: Vec<Vec<(usize, usize)>> = vec![Vec::new(); ranks.len()];
+    links.iter().for_each(|&(a, b)| leaving[rank_of[a]].push((p[a], p[b])));
+    leaving.iter().map(|links| crossing_pairs(links)).sum()
+}
+
+/// How many pairs of links cross, each given as the places of its two ends.
+fn crossing_pairs(links: &[(usize, usize)]) -> usize {
+    let cross = |(a, b): (usize, usize), (e, f): (usize, usize)| (a < e && b > f) || (a > e && b < f);
+    links.iter().enumerate().map(|(i, &x)| links[i + 1..].iter().filter(|&&y| cross(x, y)).count()).sum()
 }
 
 /// The weighted median of sorted neighbour positions (Gansner et al. 1993): with
@@ -52,24 +52,15 @@ fn weighted_median(p: &[f64]) -> Option<f64> {
 
 /// One weighted-median pass over rank `r`, using `fixed` as the reference rank.
 /// Items without neighbours there keep their place. With `flip`, items with
-/// equal medians swap, which lets alternate sweeps escape ties.
-fn reorder_rank(ranks: &[Vec<usize>], links: &[(usize, usize)], total: usize, r: usize, fixed: usize, flip: bool) -> Vec<usize> {
-    let p = positions(ranks, total);
-    let in_fixed: Vec<bool> = ranks[fixed].iter().fold(vec![false; total], |mut seen, &x| {
-        seen[x] = true;
-        seen
-    });
+/// equal medians swap, which lets alternate sweeps escape ties. `beside` lists
+/// what each item is linked to.
+fn reorder_rank(ranks: &[Vec<usize>], beside: &[Vec<usize>], r: usize, fixed: usize, flip: bool) -> Vec<usize> {
+    let mut place: Vec<Option<usize>> = vec![None; beside.len()];
+    ranks[fixed].iter().enumerate().for_each(|(i, &x)| place[x] = Some(i));
     let medians: Vec<Option<f64>> = ranks[r]
         .iter()
         .map(|&x| {
-            let mut neighbours: Vec<f64> = links
-                .iter()
-                .filter_map(|&(a, b)| match () {
-                    _ if a == x && in_fixed[b] => Some(p[b] as f64),
-                    _ if b == x && in_fixed[a] => Some(p[a] as f64),
-                    _ => None,
-                })
-                .collect();
+            let mut neighbours: Vec<f64> = beside[x].iter().filter_map(|&y| place[y]).map(|i| i as f64).collect();
             neighbours.sort_by(f64::total_cmp);
             weighted_median(&neighbours)
         })
@@ -89,16 +80,9 @@ fn rank_crossings(links: &[(usize, usize)], rank_of: &[usize], p: &[usize], r: u
         .filter(|&&(a, b)| rank_of[a] == r || rank_of[b] == r)
         .map(|&(a, b)| if rank_of[a] < rank_of[b] { (a, b) } else { (b, a) })
         .collect();
-    touching
-        .iter()
-        .enumerate()
-        .map(|(i, &(a, b))| {
-            touching[i + 1..]
-                .iter()
-                .filter(|&&(e, f)| rank_of[a] == rank_of[e] && (p[a] as i64 - p[e] as i64) * (p[b] as i64 - p[f] as i64) < 0)
-                .count()
-        })
-        .sum()
+    // Links to the rank before and to the rank after do not cross each other.
+    let (before, after): (Vec<_>, Vec<_>) = touching.into_iter().partition(|&(a, _)| rank_of[a] != r);
+    [before, after].iter().map(|links| crossing_pairs(&links.iter().map(|&(a, b)| (p[a], p[b])).collect::<Vec<_>>())).sum()
 }
 
 pub(super) fn rank_index(ranks: &[Vec<usize>], total: usize) -> Vec<usize> {
@@ -168,12 +152,12 @@ fn transpose(
 
 /// An initial order from a depth-first walk along the links, so a tree starts
 /// with no crossings. Roots are taken in input order.
-fn depth_first_order(layers: &Layers) -> Vec<Vec<usize>> {
-    let total = layers.total;
-    let rank_of = rank_index(&layers.ranks, total);
+fn depth_first_order(question: &Question) -> Vec<Vec<usize>> {
+    let total = question.total;
+    let rank_of = rank_index(&question.ranks, total);
     let mut seen = vec![false; total];
     let mut visit = Vec::with_capacity(total);
-    let starts: Vec<usize> = layers.ranks.iter().flatten().copied().collect();
+    let starts: Vec<usize> = question.ranks.iter().flatten().copied().collect();
     for &start in &starts {
         let mut stack = vec![start];
         while let Some(x) = stack.pop() {
@@ -182,13 +166,13 @@ fn depth_first_order(layers: &Layers) -> Vec<Vec<usize>> {
             }
             visit.push(x);
             let mut next: Vec<usize> =
-                layers.links.iter().filter(|&&(a, b)| a == x && rank_of[b] > rank_of[a] && !seen[b]).map(|&(_, b)| b).collect();
+                question.links.iter().filter(|&&(a, b)| a == x && rank_of[b] > rank_of[a] && !seen[b]).map(|&(_, b)| b).collect();
             next.dedup();
             stack.extend(next.into_iter().rev());
         }
     }
     let order = positions(&[visit], total);
-    layers
+    question
         .ranks
         .iter()
         .map(|row| {
@@ -199,19 +183,63 @@ fn depth_first_order(layers: &Layers) -> Vec<Vec<usize>> {
         .collect()
 }
 
+/// All that the order within the ranks depends on.
+#[derive(Clone, Debug, PartialEq)]
+struct Question {
+    ranks: Vec<Vec<usize>>,
+    links: Vec<(usize, usize)>,
+    total: usize,
+    adjacent: Vec<(usize, usize)>,
+    across: Vec<(usize, usize)>,
+}
+
+/// The orders within ranks found so far. A kind that compares several layouts
+/// of one diagram, which differ in sizes and spacing only, passes the same
+/// `Orders` to each, and the crossings are then reduced once.
+#[derive(Debug, Default)]
+pub struct Orders {
+    known: Vec<(Question, Vec<Vec<usize>>)>,
+}
+
+impl Orders {
+    /// The order within the ranks of `layers`, with as few crossings as the
+    /// sweeps find.
+    pub(super) fn of(&mut self, layers: &Layers, local: &Local) -> Vec<Vec<usize>> {
+        let question = Question {
+            ranks: layers.ranks.clone(),
+            links: layers.links.clone(),
+            total: layers.total,
+            adjacent: local.adjacent.clone(),
+            across: local.across.clone(),
+        };
+        if let Some((_, order)) = self.known.iter().find(|(known, _)| *known == question) {
+            return order.clone();
+        }
+        let order = reduce_crossings(&question);
+        self.known.push((question, order.clone()));
+        order
+    }
+}
+
 /// Weighted-median sweeps with transposition, from two initial orders, keeping
 /// the best ordering seen. Order constraints are applied after every sweep, so
 /// the kept ordering already satisfies them and is scored as it will be drawn.
-pub(super) fn reduce_crossings(layers: &Layers, local: &Local) -> Vec<Vec<usize>> {
-    let (links, total) = (&layers.links, layers.total);
-    let rank_count = layers.ranks.len();
+fn reduce_crossings(question: &Question) -> Vec<Vec<usize>> {
+    let Question { links, total, adjacent, across, .. } = question;
+    let total = *total;
+    let rank_count = question.ranks.len();
     let pinned = |a: usize, b: usize| {
         let held = |&(x, y): &(usize, usize)| (x == a && y == b) || (x == b && y == a);
-        local.adjacent.iter().any(held) || local.across.iter().any(held)
+        adjacent.iter().any(held) || across.iter().any(held)
     };
-    let constrain = |ranks: Vec<Vec<usize>>| apply_order_constraints(ranks, local, total);
-    let starts = [layers.ranks.clone(), depth_first_order(layers)];
-    let mut best = constrain(layers.ranks.clone());
+    let mut beside: Vec<Vec<usize>> = vec![Vec::new(); total];
+    for &(a, b) in links {
+        beside[a].push(b);
+        beside[b].push(a);
+    }
+    let constrain = |ranks: Vec<Vec<usize>>| apply_order_constraints(ranks, question);
+    let starts = [question.ranks.clone(), depth_first_order(question)];
+    let mut best = constrain(question.ranks.clone());
     let mut best_score = crossings(&best, links, total);
     for start in starts {
         let mut ranks = constrain(start);
@@ -225,7 +253,7 @@ pub(super) fn reduce_crossings(layers: &Layers, local: &Local) -> Vec<Vec<usize>
                 _ => (0..rank_count.saturating_sub(1)).rev().map(|r| (r, r + 1)).collect(),
             };
             for (r, fixed) in visits {
-                ranks[r] = reorder_rank(&ranks, links, total, r, fixed, flip);
+                ranks[r] = reorder_rank(&ranks, &beside, r, fixed, flip);
             }
             ranks = constrain(transpose(constrain(ranks), links, total, &pinned, flip));
             let score = crossings(&ranks, links, total);
@@ -267,10 +295,10 @@ enum Place {
 /// Explicit ordering overrides crossing reduction. Items that belong next to
 /// another go there first. An item that then moves to keep an order leaves them
 /// behind, so both steps run once more.
-fn apply_order_constraints(order: Vec<Vec<usize>>, local: &Local, total: usize) -> Vec<Vec<usize>> {
+fn apply_order_constraints(order: Vec<Vec<usize>>, question: &Question) -> Vec<Vec<usize>> {
     (0..2).fold(order, |order, _| {
-        let order = local.adjacent.iter().fold(order, |order, &(moved, anchor)| move_next_to(order, moved, anchor, Place::After));
-        hold_across(order, &local.across, total)
+        let order = question.adjacent.iter().fold(order, |order, &(moved, anchor)| move_next_to(order, moved, anchor, Place::After));
+        hold_across(order, &question.across, question.total)
     })
 }
 

@@ -7,7 +7,7 @@
 use super::model::*;
 use crate::core::geometry::{snap_up, Direction};
 use crate::core::glyphs::note_size;
-use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Size, Spacing};
+use crate::core::layered::{self, Constraint, Gap, Graph, Insets, Layout, Orders, Size, Spacing};
 use crate::core::text::{name_width, small_width};
 use crate::diagrams::boxes;
 
@@ -167,5 +167,5 @@ fn graph(d: &Diagram) -> Graph {
 
 /// The layout with chains in columns, and the layout without.
 pub fn layouts(d: &Diagram) -> [Layout; 2] {
-    boxes::layouts(&graph(d))
+    boxes::layouts(&graph(d), &mut Orders::default())
 }

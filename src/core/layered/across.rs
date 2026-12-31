@@ -18,15 +18,30 @@ fn separation(local: &Local, layers: &Layers, a: usize, b: usize) -> f64 {
     }
 }
 
-fn neighbour_positions(links: &[(usize, usize)], x: usize, up: bool, down: bool, cross: &[f64]) -> Vec<f64> {
-    let mut found: Vec<f64> = links
-        .iter()
-        .flat_map(|&(a, b)| [(a == x && down).then_some(b), (b == x && up).then_some(a)])
-        .flatten()
-        .map(|other| cross[other])
-        .collect();
-    found.sort_by(f64::total_cmp);
-    found
+/// What each item is linked to in the ranks before and after its own, once for
+/// each link.
+struct Neighbours {
+    before: Vec<Vec<usize>>,
+    after: Vec<Vec<usize>>,
+}
+
+impl Neighbours {
+    fn new(layers: &Layers) -> Neighbours {
+        let none = vec![Vec::new(); layers.total];
+        layers.links.iter().fold(Neighbours { before: none.clone(), after: none }, |mut all, &(a, b)| {
+            all.after[a].push(b);
+            all.before[b].push(a);
+            all
+        })
+    }
+
+    /// The sorted positions of the neighbours of `x`.
+    fn positions(&self, x: usize, up: bool, down: bool, cross: &[f64]) -> Vec<f64> {
+        let before = self.before[x].iter().filter(|_| up);
+        let mut found: Vec<f64> = self.after[x].iter().filter(|_| down).chain(before).map(|&other| cross[other]).collect();
+        found.sort_by(f64::total_cmp);
+        found
+    }
 }
 
 fn median(sorted: &[f64]) -> f64 {
@@ -56,21 +71,20 @@ fn row_offsets(local: &Local, layers: &Layers, row: &[usize]) -> Vec<f64> {
 pub(super) fn place_across(local: &Local, layers: &Layers, order: &[Vec<usize>], partners: &Partners) -> Vec<f64> {
     let rank_count = order.len();
     let mut cross = vec![0.0f64; layers.total];
-    for row in order {
-        for (&x, offset) in row.iter().zip(row_offsets(local, layers, row)) {
-            cross[x] = offset;
-        }
+    let neighbours = Neighbours::new(layers);
+    let row_offsets: Vec<Vec<f64>> = order.iter().map(|row| row_offsets(local, layers, row)).collect();
+    for (row, offsets) in order.iter().zip(&row_offsets) {
+        row.iter().zip(offsets).for_each(|(&x, &offset)| cross[x] = offset);
     }
     for pass in 0..24 {
         let forward = pass % 2 == 0;
         let both = pass >= 16;
         let visits: Vec<usize> = if forward { (0..rank_count).collect() } else { (0..rank_count).rev().collect() };
         for r in visits {
-            let row = &order[r];
-            let offsets = row_offsets(local, layers, row);
+            let (row, offsets) = (&order[r], &row_offsets[r]);
             let mut blocks: Vec<(f64, f64, usize)> = Vec::new(); // (mean, weight, members)
-            for (&x, &offset) in row.iter().zip(&offsets) {
-                let v = neighbour_positions(&layers.links, x, forward || both, !forward || both, &cross);
+            for (&x, &offset) in row.iter().zip(offsets) {
+                let v = neighbours.positions(x, forward || both, !forward || both, &cross);
                 // An item in a column follows its column partners, ahead of
                 // anything else it connects to.
                 let column: Vec<f64> = partners.of(x, forward || both, !forward || both).map(|y| cross[y]).collect();
@@ -97,7 +111,7 @@ pub(super) fn place_across(local: &Local, layers: &Layers, order: &[Vec<usize>],
                 blocks.push(block);
             }
             let block_means = blocks.iter().flat_map(|&(mean, _, members)| std::iter::repeat_n(mean, members));
-            for ((&x, mean), offset) in row.iter().zip(block_means).zip(&offsets) {
+            for ((&x, mean), offset) in row.iter().zip(block_means).zip(offsets) {
                 cross[x] = mean + offset;
             }
         }

@@ -86,7 +86,9 @@ Weighted median sweeps reorder each rank, alternating down and up, and a transpo
 neighbours while that removes crossings. The sweeps run twice, from the input order and from a
 depth-first order, so a tree starts without crossings, and the best ordering seen wins. Hints and
 notes are applied inside every sweep, so the ordering is scored as it will be drawn. The hints are
-walked again until all of them hold (`hold_across`), so their order in the source does not matter. See
+walked again until all of them hold (`hold_across`), so their order in the source does not matter. The
+order does not depend on sizes or columns, so the layouts a kind compares share it (`Orders`) and the
+sweeps run once for each container. See
 [Order ranks to avoid crossings](../principles/flow.md#order-ranks-to-avoid-crossings).
 
 ### Placement
