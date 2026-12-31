@@ -6,7 +6,7 @@
 
 /// Statements at fault, each after a header and the participants `A` and `B`,
 /// so the first of them is on line 4.
-const CASES: [(&str, &str); 82] = [
+const CASES: [(&str, &str); 84] = [
     // A message.
     ("A -> B now", "4:8: error: unexpected `now`"),
     ("[-> A now", "4:7: error: unexpected `now`"),
@@ -100,6 +100,8 @@ const CASES: [(&str, &str); 82] = [
     ("\"A", "4:1: error: unterminated string"),
     ("participant C <<x", "4:15: error: unterminated `<<`"),
     ("A @ B", "4:3: error: unexpected character `@`"),
+    ("A -> B ; ; @", "4:12: error: unexpected character `@`"),
+    ("A -> B : x { A -> \"B", "4:19: error: unterminated string"),
 ];
 
 #[test]

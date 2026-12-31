@@ -8,7 +8,7 @@
 
 use super::model::*;
 use crate::core::geometry::Side;
-use crate::diagnostic::{Code, Diagnostic};
+use crate::diagnostic::{Code, Diagnostic, Position};
 use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Lexicon, Res, Stmts, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,6 +95,13 @@ fn return_tokens(col: usize, text: &str, line: usize) -> Option<Vec<Tok>> {
     })
 }
 
+/// The error with its place `by` columns further right: from the start of a
+/// piece of a line to the start of the line.
+fn moved(error: Diagnostic, by: usize) -> Diagnostic {
+    let shifted = |at: Position| Position { column: at.column + by, ..at };
+    Diagnostic { start: error.start.map(shifted), end: error.end.map(shifted), ..error }
+}
+
 fn line_statements(text: &str, line: usize) -> Res<Vec<Vec<Tok>>> {
     let chars: Vec<char> = text.chars().collect();
     let tokens = scan(&chars).into_iter().try_fold(Vec::new(), |mut tokens, piece| {
@@ -102,11 +109,10 @@ fn line_statements(text: &str, line: usize) -> Res<Vec<Vec<Tok>>> {
             Piece::Sym(col, c) => tokens.push(Tok { t: T::Sym(c), line, col: col + 1, end: col + 2 }),
             Piece::Text(col, s) => match return_tokens(col, &s, line) {
                 Some(returned) => tokens.extend(returned),
-                None => tokens.extend(syntax::tokenize(&s, line, &LEXICON)?.into_iter().map(|t| Tok {
-                    col: t.col + col,
-                    end: t.end + col,
-                    ..t
-                })),
+                None => {
+                    let read = syntax::tokenize(&s, line, &LEXICON).map_err(|error| moved(error, col))?;
+                    tokens.extend(read.into_iter().map(|t| Tok { col: t.col + col, end: t.end + col, ..t }));
+                }
             },
         }
         Ok::<_, Diagnostic>(tokens)
