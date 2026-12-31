@@ -41,7 +41,8 @@ pub fn scene(d: Drawn) -> Scene {
     let owned = d.owned.iter().filter_map(|(line, marks)| marks.iter().filter_map(Mark::ink).reduce(union).map(|ink| (ink, Some(*line))));
     let free = d.free.iter().filter_map(Mark::ink).map(|ink| (ink, None));
     let (labels, owners): (Vec<Rect>, Vec<Option<usize>>) = owned.chain(free).unzip();
-    let marks = d.heads.iter().filter(|&&(i, _, _)| d.lines[i].len() >= 2).map(|&(i, back, half)| tip_box(&d.lines[i], back, half)).collect();
+    let marks =
+        d.heads.iter().filter(|&&(i, _, _)| d.lines[i].len() >= 2).map(|&(i, back, half)| tip_box(&d.lines[i], back, half)).collect();
     Scene {
         solids: d.solids.into_iter().map(|rect| Solid { rect, across: false }).collect(),
         borders: d.outlines.into_iter().map(outline).collect(),

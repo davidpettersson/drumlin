@@ -14,7 +14,9 @@ use crate::core::glyphs::{ARROWHEAD, TRIANGLE};
 use crate::core::grow;
 use crate::core::layered::Layout;
 use crate::core::metrics::Standing;
-use crate::core::router::{self, boundary_strips, facing, lone, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
+use crate::core::router::{
+    self, boundary_strips, facing, lone, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal,
+};
 use crate::diagrams::boxes::{self, Frame};
 
 /// How near a corner nudging may slide an end: an arrow still meets the straight
@@ -40,7 +42,11 @@ struct Slots {
 
 fn body_top(d: &Diagram, g: &Layout, n: usize) -> f64 {
     let r = g.rects[n];
-    if d.is_package(n) { r.y + tab_size(&d.nodes[n]).1 } else { r.y }
+    if d.is_package(n) {
+        r.y + tab_size(&d.nodes[n]).1
+    } else {
+        r.y
+    }
 }
 
 /// Whether a leaf package takes ends on top of its tab. UML 12.2.4 draws the
@@ -108,7 +114,9 @@ fn off_tab_step(d: &Diagram, g: &Layout, slots: Vec<Slot>) -> Vec<Slot> {
             return slots;
         }
         let (min, max) = side_range(g, d, own.item, own.side, INSET);
-        let free = |c: f64| slots.iter().enumerate().all(|(k, s)| k == i || s.item != own.item || s.side != own.side || (s.coord - c).abs() >= SLOT);
+        let free = |c: f64| {
+            slots.iter().enumerate().all(|(k, s)| k == i || s.item != own.item || s.side != own.side || (s.coord - c).abs() >= SLOT)
+        };
         let mut options = [lo, hi];
         options.sort_by(|a, b| (a - own.coord).abs().total_cmp(&(b - own.coord).abs()));
         if let Some(c) = options.into_iter().find(|&c| c >= min && c <= max && free(c)) {
@@ -157,7 +165,8 @@ fn allocate(d: &Diagram, g: &Layout) -> Slots {
         .enumerate()
         .map(|(e, edge)| {
             // A nested end leaves toward the enclosing boundary on the flow's far side.
-            let (side_a, side_b) = if d.nests(edge) { (d.end_side(), d.end_side()) } else { facing(d.direction, &g.rects[edge.from], &g.rects[edge.to]) };
+            let (side_a, side_b) =
+                if d.nests(edge) { (d.end_side(), d.end_side()) } else { facing(d.direction, &g.rects[edge.from], &g.rects[edge.to]) };
             let first = match (edge.line, trunks[edge.from]) {
                 (Line::Containment, Some(shared)) => shared,
                 _ => {
@@ -196,7 +205,9 @@ fn settle(d: &Diagram, g: &Layout, table: Slots) -> Slots {
         }
     };
     let settled = settle_slots(table.slots.clone(), SLOT, |n, s| side_range(g, d, n, s, INSET), wanted);
-    let straight = d.edges.iter().zip(&table.ends).filter(|(edge, &[i, j])| (edge.line != Line::Containment || members(d, edge.from).len() == 1) && !lone(&table.slots, i) && !lone(&table.slots, j));
+    let straight = d.edges.iter().zip(&table.ends).filter(|(edge, &[i, j])| {
+        (edge.line != Line::Containment || members(d, edge.from).len() == 1) && !lone(&table.slots, i) && !lone(&table.slots, j)
+    });
     let bounds = body_bounds(d, g);
     let slots = straight.fold(settled, |slots, (_, &[i, j])| straighten(slots, i, j, &bounds, SLOT));
     Slots { slots: off_tab_step(d, g, separate_nested(d, g, &table, slots)), ..table }
@@ -218,7 +229,10 @@ fn separate_nested(d: &Diagram, g: &Layout, table: &Slots, slots: Vec<Slot>) -> 
         let (lo, hi) = side_range(g, d, own.item, own.side, INSET);
         let taken = |slots: &[Slot], coord: f64| {
             slots.iter().enumerate().any(|(k, s)| {
-                k != i && s.side == own.side && ((s.item == own.item && (s.coord - coord).abs() < SLOT) || (s.item != own.item && d.contains(own.item, s.item) && (s.coord - coord).abs() < 1.0))
+                k != i
+                    && s.side == own.side
+                    && ((s.item == own.item && (s.coord - coord).abs() < SLOT)
+                        || (s.item != own.item && d.contains(own.item, s.item) && (s.coord - coord).abs() < 1.0))
             })
         };
         if !d.nodes[own.item].children.is_empty() && taken(&slots, own.coord) {
@@ -306,8 +320,14 @@ fn tree(d: &Diagram, g: &Layout, table: &Slots, owner: usize) -> Option<Tree> {
 
 /// Soft strips that keep other connectors from running along a tree's lines.
 fn tree_strips(trees: &[Tree]) -> Strips {
-    let segments: Vec<(Point, Point)> = trees.iter().flat_map(|t| t.paths.iter().flat_map(|p| p.windows(2).map(|w| (w[0], w[1])))).collect();
-    let strip = |&(a, b): &(Point, Point)| Rect { x: a.0.min(b.0) - 4.0, y: a.1.min(b.1) - 4.0, w: (a.0 - b.0).abs() + 8.0, h: (a.1 - b.1).abs() + 8.0 };
+    let segments: Vec<(Point, Point)> =
+        trees.iter().flat_map(|t| t.paths.iter().flat_map(|p| p.windows(2).map(|w| (w[0], w[1])))).collect();
+    let strip = |&(a, b): &(Point, Point)| Rect {
+        x: a.0.min(b.0) - 4.0,
+        y: a.1.min(b.1) - 4.0,
+        w: (a.0 - b.0).abs() + 8.0,
+        h: (a.1 - b.1).abs() + 8.0,
+    };
     Strips {
         horizontal: segments.iter().filter(|(a, b)| a.1 == b.1).map(strip).collect(),
         vertical: segments.iter().filter(|(a, b)| a.0 == b.0).map(strip).collect(),
@@ -330,7 +350,8 @@ fn connection(d: &Diagram, g: &Layout, table: &Slots, slides: &[(f64, f64)], avo
         let at = table.ends[e][index];
         let slot = &table.slots[at];
         // The enclosing end of a nested relation faces into the package.
-        let inward = d.nests(&d.edges[e]) && !d.nodes[slot.item].children.is_empty() && d.contains(slot.item, if index == 0 { b } else { a });
+        let inward =
+            d.nests(&d.edges[e]) && !d.nodes[slot.item].children.is_empty() && d.contains(slot.item, if index == 0 { b } else { a });
         // A head or a circle-plus needs a straight run longer than itself.
         let decoration = match (index, d.edges[e].line, d.edges[e].head) {
             (0, Line::Containment, _) => 2.0 * ANCHOR_RADIUS,
@@ -418,7 +439,11 @@ pub fn arranged(d: &Diagram) -> Layout {
     };
     let [columned, plain] = super::layout::layouts(d).map(|l| aligned(d, l));
     let (c, p) = (score(&columned), score(&plain));
-    if c.flaws() <= p.flaws() && c.bends < p.bends { columned } else { plain }
+    if c.flaws() <= p.flaws() && c.bends < p.bends {
+        columned
+    } else {
+        plain
+    }
 }
 
 /// Grows end boxes where that lets a relation run straight (`core::grow`).
@@ -438,7 +463,19 @@ pub fn route(d: &Diagram, g: &Layout) -> Routes {
     let avoid = tree_strips(&trees);
     let ranges = slide_ranges(&table.slots, router::SLIDE_GAP, |n, side| side_range(g, d, n, side, CORNER_INSET));
     // An end alone on its side stays at its middle.
-    let slides: Vec<(f64, f64)> = table.slots.iter().zip(ranges).enumerate().map(|(i, (slot, range))| if lone(&table.slots, i) && d.edges[table.holders[i].0].line != Line::NoteLink { (slot.coord, slot.coord) } else { clear_of_step(d, g, slot, range) }).collect();
+    let slides: Vec<(f64, f64)> = table
+        .slots
+        .iter()
+        .zip(ranges)
+        .enumerate()
+        .map(|(i, (slot, range))| {
+            if lone(&table.slots, i) && d.edges[table.holders[i].0].line != Line::NoteLink {
+                (slot.coord, slot.coord)
+            } else {
+                clear_of_step(d, g, slot, range)
+            }
+        })
+        .collect();
     let problem = Problem {
         bounds: g.rects[1..].to_vec(),
         walls: (1..d.nodes.len()).flat_map(|n| node_obstacles(d, g, n)).collect(),
@@ -452,7 +489,8 @@ pub fn route(d: &Diagram, g: &Layout) -> Routes {
     for (e, path) in routed.chain(from_trees) {
         // Note links are routed, so other lines keep clear of them, but drawn
         // straight (`geometry::note_link`).
-        edges[e] = if d.edges[e].line == Line::NoteLink { note_link(g.rects[d.edges[e].from], g.rects[d.edges[e].to]).to_vec() } else { path };
+        edges[e] =
+            if d.edges[e].line == Line::NoteLink { note_link(g.rects[d.edges[e].from], g.rects[d.edges[e].to]).to_vec() } else { path };
     }
     let failed = solution.failed.into_iter().map(|i| free[i]).collect();
     Routes { edges, failed }

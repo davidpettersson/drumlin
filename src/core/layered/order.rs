@@ -92,7 +92,12 @@ fn rank_crossings(links: &[(usize, usize)], rank_of: &[usize], p: &[usize], r: u
     touching
         .iter()
         .enumerate()
-        .map(|(i, &(a, b))| touching[i + 1..].iter().filter(|&&(e, f)| rank_of[a] == rank_of[e] && (p[a] as i64 - p[e] as i64) * (p[b] as i64 - p[f] as i64) < 0).count())
+        .map(|(i, &(a, b))| {
+            touching[i + 1..]
+                .iter()
+                .filter(|&&(e, f)| rank_of[a] == rank_of[e] && (p[a] as i64 - p[e] as i64) * (p[b] as i64 - p[f] as i64) < 0)
+                .count()
+        })
         .sum()
 }
 
@@ -106,7 +111,13 @@ pub(super) fn rank_index(ranks: &[Vec<usize>], total: usize) -> Vec<usize> {
 /// Swaps neighbours within each rank while that lowers crossings (Gansner et
 /// al.'s `transpose`). With `flip`, equal counts swap too. Pairs held by an
 /// order constraint never swap.
-fn transpose(mut ranks: Vec<Vec<usize>>, links: &[(usize, usize)], total: usize, pinned: &dyn Fn(usize, usize) -> bool, flip: bool) -> Vec<Vec<usize>> {
+fn transpose(
+    mut ranks: Vec<Vec<usize>>,
+    links: &[(usize, usize)],
+    total: usize,
+    pinned: &dyn Fn(usize, usize) -> bool,
+    flip: bool,
+) -> Vec<Vec<usize>> {
     let rank_of = rank_index(&ranks, total);
     let mut p = positions(&ranks, total);
     let mut up: Vec<Vec<usize>> = vec![Vec::new(); total];
@@ -170,7 +181,8 @@ fn depth_first_order(layers: &Layers) -> Vec<Vec<usize>> {
                 continue;
             }
             visit.push(x);
-            let mut next: Vec<usize> = layers.links.iter().filter(|&&(a, b)| a == x && rank_of[b] > rank_of[a] && !seen[b]).map(|&(_, b)| b).collect();
+            let mut next: Vec<usize> =
+                layers.links.iter().filter(|&&(a, b)| a == x && rank_of[b] > rank_of[a] && !seen[b]).map(|&(_, b)| b).collect();
             next.dedup();
             stack.extend(next.into_iter().rev());
         }
@@ -233,7 +245,13 @@ fn move_next_to(ranks: Vec<Vec<usize>>, moved: usize, anchor: usize, slot: Place
             if row.contains(&moved) && row.contains(&anchor) {
                 row.retain(|&x| x != moved);
                 let at = row.iter().position(|&x| x == anchor).unwrap();
-                row.insert(match slot { Place::Before => at, Place::After => at + 1 }, moved);
+                row.insert(
+                    match slot {
+                        Place::Before => at,
+                        Place::After => at + 1,
+                    },
+                    moved,
+                );
             }
             row
         })
@@ -262,9 +280,11 @@ fn apply_order_constraints(order: Vec<Vec<usize>>, local: &Local, total: usize) 
 /// Parallel edges between the same two items put a before-side label first, so
 /// the two lines run close together with their labels on the outside.
 pub(super) fn order_label_sides(order: Vec<Vec<usize>>, layers: &Layers) -> Vec<Vec<usize>> {
-    let swaps = layers.labels.iter().flat_map(|a| layers.labels.iter().map(move |b| (a, b))).filter(|(a, b)| {
-        a.rank == b.rank && a.side == LabelSide::Before && b.side == LabelSide::After && a.ends == b.ends
-    });
+    let swaps = layers
+        .labels
+        .iter()
+        .flat_map(|a| layers.labels.iter().map(move |b| (a, b)))
+        .filter(|(a, b)| a.rank == b.rank && a.side == LabelSide::Before && b.side == LabelSide::After && a.ends == b.ends);
     swaps.fold(order, |mut order, (a, b)| {
         let row = &mut order[a.rank];
         let (i, j) = (row.iter().position(|&x| x == a.item).unwrap(), row.iter().position(|&x| x == b.item).unwrap());

@@ -30,7 +30,12 @@ pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::met
     let leaf = |n: usize| n > 0 && d.nodes[n].children.is_empty();
     let containers: Vec<usize> = (1..d.nodes.len()).filter(|&n| !leaf(n)).collect();
     let tab = |n: usize| layout::tab_size(&d.nodes[n]);
-    let tabs = containers.iter().map(|&n| Rect { x: g.rects[n].x, y: g.rects[n].y, w: tab(n).0.max(crate::core::text::name_width(&d.nodes[n].name)), h: tab(n).1 });
+    let tabs = containers.iter().map(|&n| Rect {
+        x: g.rects[n].x,
+        y: g.rects[n].y,
+        w: tab(n).0.max(crate::core::text::name_width(&d.nodes[n].name)),
+        h: tab(n).1,
+    });
     let bodies = containers.iter().map(|&n| Rect { y: g.rects[n].y + tab(n).1, h: g.rects[n].h - tab(n).1, ..g.rects[n] });
     let heads = (0..d.edges.len()).filter_map(|e| match d.edges[e].head {
         model::Head::Open => Some((e, 10.0, 4.5)),

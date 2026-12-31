@@ -19,7 +19,9 @@ use super::model::*;
 use super::render::{all_labels, connection_points, PlacedLabel};
 use super::routing::{route, Routes};
 use crate::core::geometry::{Direction, Point, Rect};
-use crate::core::metrics::{self, bends, crossings_between, mark_touches, measure, merged_ends, path_touches, read_labels, rect_to_line, rects_meet, Scene, FAR};
+use crate::core::metrics::{
+    self, bends, crossings_between, mark_touches, measure, merged_ends, path_touches, read_labels, rect_to_line, rects_meet, Scene, FAR,
+};
 use crate::core::svg::{Anchor, Mark};
 use crate::core::text::{small_width, SMALL};
 
@@ -95,7 +97,10 @@ fn scene_with(d: &Diagram, g: &Geometry, r: &Routes, labels: &[PlacedLabel]) -> 
     let composite = |n: usize| !d.nodes[n].children.is_empty() && d.nodes[n].kind == Kind::State;
     let shown = |n: usize| !matches!(d.nodes[n].kind, Kind::Root | Kind::Region) && !composite(n);
     let headers = (1..d.nodes.len()).filter(|&n| composite(n)).map(|n| Rect { h: header_height(&d.nodes[n]), ..g.rects[n] });
-    let heads = (0..d.edges.len()).filter(|&e| d.edges[e].line != Line::NoteLink && d.edges[e].from != d.edges[e].to).map(|e| (e, 10.0, 4.5)).chain((0..g.loops.len()).map(|i| (d.edges.len() + i, 10.0, 4.5)));
+    let heads = (0..d.edges.len())
+        .filter(|&e| d.edges[e].line != Line::NoteLink && d.edges[e].from != d.edges[e].to)
+        .map(|e| (e, 10.0, 4.5))
+        .chain((0..g.loops.len()).map(|i| (d.edges.len() + i, 10.0, 4.5)));
     let mut scene = crate::diagrams::connectors::scene(crate::diagrams::connectors::Drawn {
         heads: heads.collect(),
         lines: r.edges.iter().cloned().chain(g.loops.iter().map(|l| l.points.clone())).collect(),
@@ -153,7 +158,9 @@ fn place_one(d: &Diagram, g: &Geometry, s: &Scene, e: usize) -> Option<PlacedLab
         let (a, b) = (w[0], w[1]);
         let length = (a.0 - b.0).abs() + (a.1 - b.1).abs();
         let vertical = a.0 == b.0;
-        [0.5, 0.35, 0.65, 0.2, 0.8].into_iter().flat_map(move |f: f64| [false, true].into_iter().map(move |second| (k, a, b, length, vertical, f, second)))
+        [0.5, 0.35, 0.65, 0.2, 0.8]
+            .into_iter()
+            .flat_map(move |f: f64| [false, true].into_iter().map(move |second| (k, a, b, length, vertical, f, second)))
     });
     let scored = options.filter_map(|(k, a, b, length, vertical, f, second)| {
         // The label stays beside its segment: no longer than the segment along it.
@@ -186,16 +193,21 @@ fn place_one(d: &Diagram, g: &Geometry, s: &Scene, e: usize) -> Option<PlacedLab
         let score = side + (f - 0.5).abs() * 40.0 - length.min(240.0) * 0.5 - (other - near).min(40.0) * 0.5;
         Some((score, label))
     });
-    scored.fold(None, |best: Option<(f64, PlacedLabel)>, (score, label)| match best {
-        Some(b) if b.0 <= score => Some(b),
-        _ => Some((score, label)),
-    }).map(|(_, label)| label)
+    scored
+        .fold(None, |best: Option<(f64, PlacedLabel)>, (score, label)| match best {
+            Some(b) if b.0 <= score => Some(b),
+            _ => Some((score, label)),
+        })
+        .map(|(_, label)| label)
 }
 
 /// Places the labels of `freed` one by one, each clear of those before it.
 /// Returns the placed labels and the edges whose label found no place.
 fn place(d: &Diagram, g: &Geometry, r: &Routes, freed: &[usize]) -> (Vec<PlacedLabel>, Vec<usize>) {
-    let fixed: Vec<PlacedLabel> = all_labels(d, g, r, &[]).into_iter().filter(|l| !freed.contains(&l.edge) && (g.labels[l.edge].is_some() || d.edges[l.edge].from == d.edges[l.edge].to)).collect();
+    let fixed: Vec<PlacedLabel> = all_labels(d, g, r, &[])
+        .into_iter()
+        .filter(|l| !freed.contains(&l.edge) && (g.labels[l.edge].is_some() || d.edges[l.edge].from == d.edges[l.edge].to))
+        .collect();
     let start = scene_with(d, g, r, &fixed);
     let (_, placed, homeless) = freed.iter().fold((start, Vec::new(), Vec::new()), |(mut s, mut placed, mut homeless), &e| {
         match place_one(d, g, &s, e) {
@@ -225,20 +237,30 @@ fn flaws(d: &Diagram, drawn: &Drawn) -> (metrics::Metrics, usize, usize, metrics
 fn better(d: &Diagram, trial: &Drawn, base: &Drawn) -> bool {
     let (tm, tmerged, tfailed, tl) = flaws(d, trial);
     let (bm, bmerged, bfailed, bl) = flaws(d, base);
-    let lines = tm.crossings <= bm.crossings && tm.overlaps <= bm.overlaps && tm.bends < bm.bends && tmerged <= bmerged && tfailed <= bfailed;
-    let labels = tl.on_lines <= bl.on_lines && tl.on_shapes <= bl.on_shapes && tl.on_labels <= bl.on_labels && tl.ambiguous <= bl.ambiguous && tl.far <= bl.far;
+    let lines =
+        tm.crossings <= bm.crossings && tm.overlaps <= bm.overlaps && tm.bends < bm.bends && tmerged <= bmerged && tfailed <= bfailed;
+    let labels = tl.on_lines <= bl.on_lines
+        && tl.on_shapes <= bl.on_shapes
+        && tl.on_labels <= bl.on_labels
+        && tl.ambiguous <= bl.ambiguous
+        && tl.far <= bl.far;
     lines && labels && cramped(d, trial) <= cramped(d, base)
 }
 
 /// Arrowheads on a run too short for them (`ends::cramped`).
 fn cramped(d: &Diagram, drawn: &Drawn) -> usize {
-    let kept: Vec<Vec<Point>> = (0..d.edges.len()).filter(|&e| d.edges[e].line == Line::Transition && d.edges[e].from != d.edges[e].to).map(|e| drawn.routes.edges[e].clone()).collect();
+    let kept: Vec<Vec<Point>> = (0..d.edges.len())
+        .filter(|&e| d.edges[e].line == Line::Transition && d.edges[e].from != d.edges[e].to)
+        .map(|e| drawn.routes.edges[e].clone())
+        .collect();
     crate::core::ends::cramped(&kept, &vec![(0.0, 10.0); kept.len()]).len()
 }
 
 /// Lines with a reserved label that bend.
 pub fn jogging(d: &Diagram, g: &Geometry, routes: &Routes) -> Vec<usize> {
-    (0..d.edges.len()).filter(|&e| g.labels[e].is_some() && !d.is_local(&d.edges[e]) && d.edges[e].from != d.edges[e].to && bends(&routes.edges[e]) > 0).collect()
+    (0..d.edges.len())
+        .filter(|&e| g.labels[e].is_some() && !d.is_local(&d.edges[e]) && d.edges[e].from != d.edges[e].to && bends(&routes.edges[e]) > 0)
+        .collect()
 }
 
 /// Routes the diagram, freeing the labels of jogging lines where that is
@@ -256,7 +278,8 @@ pub fn settle(d: &Diagram, g: Geometry) -> Drawn {
         let routes = route(d, &geometry);
         let (placed, homeless) = place(d, &geometry, &routes, &freed);
         let base_paths = &base.routes.edges;
-        let no_gain = |e: usize| bends(&routes.edges[e]) >= bends(&base_paths[e]) || crossings_of(&routes.edges, e) > crossings_of(base_paths, e);
+        let no_gain =
+            |e: usize| bends(&routes.edges[e]) >= bends(&base_paths[e]) || crossings_of(&routes.edges, e) > crossings_of(base_paths, e);
         let pinned: Vec<usize> = freed.iter().copied().filter(|&e| homeless.contains(&e) || no_gain(e)).collect();
         if pinned.is_empty() {
             let trial = Drawn { geometry, routes, placed };

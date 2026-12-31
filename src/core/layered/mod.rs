@@ -129,15 +129,24 @@ pub enum Constraint {
     AcrossBefore(usize, usize),
     SameRank(usize, usize),
     /// `moved` goes immediately after `anchor` if they share a rank.
-    Adjacent { moved: usize, anchor: usize },
+    Adjacent {
+        moved: usize,
+        anchor: usize,
+    },
     /// Like `Adjacent`, and `moved` also sits at the minimum distance from
     /// `anchor`, instead of wherever median placement would leave it.
-    Beside { moved: usize, anchor: usize },
+    Beside {
+        moved: usize,
+        anchor: usize,
+    },
     /// `note` annotates `anchor`: it takes no part in ranking, ordering or
     /// placement, and goes beside its anchor afterwards, in its rank, on the
     /// side that is free (Drawing principles, Flow: notes come last). Any other
     /// constraint on `note` is ignored.
-    Note { note: usize, anchor: usize },
+    Note {
+        note: usize,
+        anchor: usize,
+    },
     /// The node is a decision: one of its outgoing edges always continues its
     /// column, even when no branch is longer (Flow: keep a column).
     Pivot(usize),
@@ -170,7 +179,17 @@ pub struct Spacing {
 
 impl Default for Spacing {
     fn default() -> Spacing {
-        Spacing { rank_gap: 64.0, item_gap: 40.0, dummy_gap: 16.0, margin_clearance: 24.0, stagger_overlap: 24.0, stagger_limit: 320.0, size_step: 16.0, label_gap: 24.0, columns: true }
+        Spacing {
+            rank_gap: 64.0,
+            item_gap: 40.0,
+            dummy_gap: 16.0,
+            margin_clearance: 24.0,
+            stagger_overlap: 24.0,
+            stagger_limit: 320.0,
+            size_step: 16.0,
+            label_gap: 24.0,
+            columns: true,
+        }
     }
 }
 
@@ -261,7 +280,10 @@ fn flatten(tree: &Arranged, origin: (f64, f64)) -> Vec<(usize, Rect)> {
 
 fn flatten_labels(tree: &Arranged, origin: (f64, f64)) -> Vec<(usize, LabelSpot)> {
     let (x, y) = (origin.0 + tree.at.0, origin.1 + tree.at.1);
-    let shift = |spot: &LabelSpot| LabelSpot { anchor: (spot.anchor.0 + x, spot.anchor.1 + y), rect: Rect { x: spot.rect.x + x, y: spot.rect.y + y, ..spot.rect } };
+    let shift = |spot: &LabelSpot| LabelSpot {
+        anchor: (spot.anchor.0 + x, spot.anchor.1 + y),
+        rect: Rect { x: spot.rect.x + x, y: spot.rect.y + y, ..spot.rect },
+    };
     let own = tree.labels.iter().map(|(edge, spot)| (*edge, shift(spot)));
     own.chain(tree.children.iter().flat_map(|child| flatten_labels(child, (x, y)))).collect()
 }
@@ -280,7 +302,8 @@ fn arrange(graph: &Graph, children: &[Vec<usize>], node: usize) -> Arranged {
     // Labelled containers get a rank between every two ranks of items, for the labels.
     let stretch = if local.edges.iter().any(|edge| edge.label.is_some()) { 2 } else { 1 };
     let ranked: Vec<usize> = ranks(graph.strategy.ranking, &local).into_iter().map(|rank| rank * stretch).collect();
-    let item_rank: Vec<usize> = (0..local.count).map(|x| local.notes.iter().find(|&&(n, _)| n == x).map_or(ranked[x], |&(_, anchor)| ranked[anchor])).collect();
+    let item_rank: Vec<usize> =
+        (0..local.count).map(|x| local.notes.iter().find(|&&(n, _)| n == x).map_or(ranked[x], |&(_, anchor)| ranked[anchor])).collect();
     let layers = without_notes(insert_dummies(&local, &item_rank), &local);
     let order = reduce_crossings(&layers, &local);
     let order = order_label_sides(order, &layers);

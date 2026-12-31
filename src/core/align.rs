@@ -51,15 +51,27 @@ pub struct Align {
 const ROUNDS: usize = 24;
 
 fn across(direction: Direction, r: &Rect) -> (f64, f64) {
-    if direction == Direction::Right { (r.y, r.bottom()) } else { (r.x, r.right()) }
+    if direction == Direction::Right {
+        (r.y, r.bottom())
+    } else {
+        (r.x, r.right())
+    }
 }
 
 fn along(direction: Direction, r: &Rect) -> (f64, f64) {
-    if direction == Direction::Right { (r.x, r.right()) } else { (r.y, r.bottom()) }
+    if direction == Direction::Right {
+        (r.x, r.right())
+    } else {
+        (r.y, r.bottom())
+    }
 }
 
 fn shifted(direction: Direction, r: Rect, d: f64) -> Rect {
-    if direction == Direction::Right { Rect { y: r.y + d, ..r } } else { Rect { x: r.x + d, ..r } }
+    if direction == Direction::Right {
+        Rect { y: r.y + d, ..r }
+    } else {
+        Rect { x: r.x + d, ..r }
+    }
 }
 
 fn ancestry(a: &Align, n: usize) -> Vec<usize> {
@@ -110,7 +122,13 @@ pub fn families(direction: Direction, rects: &[Rect], links: &[(usize, usize)], 
 /// through a container is one chain, so its length counts across the border.
 /// A member that is reached only through a port never wins a tie by the
 /// chain-through rule: equal lines into a port stay a balanced fan.
-pub fn families_through(direction: Direction, rects: &[Rect], links: &[(usize, usize)], lone: &[(usize, usize)], bridged: &[(usize, usize)]) -> Vec<(usize, Vec<usize>)> {
+pub fn families_through(
+    direction: Direction,
+    rects: &[Rect],
+    links: &[(usize, usize)],
+    lone: &[(usize, usize)],
+    bridged: &[(usize, usize)],
+) -> Vec<(usize, Vec<usize>)> {
     grouped(direction, rects, links, lone, bridged, true)
 }
 
@@ -120,7 +138,14 @@ pub fn balanced(direction: Direction, rects: &[Rect], links: &[(usize, usize)]) 
     grouped(direction, rects, links, &[], &[], false)
 }
 
-fn grouped(direction: Direction, rects: &[Rect], links: &[(usize, usize)], lone: &[(usize, usize)], bridged: &[(usize, usize)], led: bool) -> Vec<(usize, Vec<usize>)> {
+fn grouped(
+    direction: Direction,
+    rects: &[Rect],
+    links: &[(usize, usize)],
+    lone: &[(usize, usize)],
+    bridged: &[(usize, usize)],
+    led: bool,
+) -> Vec<(usize, Vec<usize>)> {
     let before = |p: &Rect, c: &Rect| if direction == Direction::Right { c.x >= p.right() } else { c.y >= p.bottom() };
     let group = |n: usize, outgoing: bool| {
         let mut found: Vec<usize> = links
@@ -133,7 +158,8 @@ fn grouped(direction: Direction, rects: &[Rect], links: &[(usize, usize)], lone:
             .collect();
         found.sort_unstable();
         found.dedup();
-        let centre_on = (found.len() >= 2).then(|| if led { lead(direction, rects, links, lone, bridged, n, found, outgoing) } else { found })?;
+        let centre_on =
+            (found.len() >= 2).then(|| if led { lead(direction, rects, links, lone, bridged, n, found, outgoing) } else { found })?;
         // A lone connector to the leader lines it up already, at its ends,
         // which centring the boxes would undo when an end is off the middle.
         let pulled = matches!(centre_on[..], [c] if lone.contains(&(n, c)) || lone.contains(&(c, n)));
@@ -155,7 +181,8 @@ fn path_lengths(direction: Direction, rects: &[Rect], links: &[(usize, usize)], 
         by_start.reverse();
     }
     by_start.into_iter().fold(vec![1usize; rects.len()], |mut length, x| {
-        let onward = links.iter().flat_map(|&(a, b)| [(a == x).then_some(b), (b == x).then_some(a)]).flatten().filter(|&y| y != x && next(x, y));
+        let onward =
+            links.iter().flat_map(|&(a, b)| [(a == x).then_some(b), (b == x).then_some(a)]).flatten().filter(|&y| y != x && next(x, y));
         length[x] = 1 + onward.map(|y| length[y]).max().unwrap_or(0);
         length
     })
@@ -170,7 +197,16 @@ fn path_lengths(direction: Direction, rects: &[Rect], links: &[(usize, usize)], 
 /// their order across the flow (the first of two); else all of them, for a
 /// balanced fan.
 #[allow(clippy::too_many_arguments)]
-fn lead(direction: Direction, rects: &[Rect], links: &[(usize, usize)], lone: &[(usize, usize)], bridged: &[(usize, usize)], n: usize, members: Vec<usize>, outgoing: bool) -> Vec<usize> {
+fn lead(
+    direction: Direction,
+    rects: &[Rect],
+    links: &[(usize, usize)],
+    lone: &[(usize, usize)],
+    bridged: &[(usize, usize)],
+    n: usize,
+    members: Vec<usize>,
+    outgoing: bool,
+) -> Vec<usize> {
     let length = path_lengths(direction, rects, links, outgoing);
     let best = members.iter().map(|&c| length[c]).max().unwrap_or(0);
     let mut tied: Vec<usize> = members.iter().copied().filter(|&c| length[c] == best).collect();
@@ -196,7 +232,10 @@ fn lead(direction: Direction, rects: &[Rect], links: &[(usize, usize)], lone: &[
     // A container's lines meet its contents, not its middle, so no chain runs
     // through its centre.
     let r = rects[n];
-    let holds = rects.iter().enumerate().any(|(m, o)| m != n && o.x >= r.x && o.y >= r.y && o.right() <= r.right() && o.bottom() <= r.bottom() && (o.w < r.w || o.h < r.h));
+    let holds = rects
+        .iter()
+        .enumerate()
+        .any(|(m, o)| m != n && o.x >= r.x && o.y >= r.y && o.right() <= r.right() && o.bottom() <= r.bottom() && (o.w < r.w || o.h < r.h));
     if behind.len() != 1 || holds {
         return members;
     }
@@ -208,7 +247,11 @@ fn lead(direction: Direction, rects: &[Rect], links: &[(usize, usize)], lone: &[
 /// Box `s` with the notes tied to anything inside it.
 fn with_notes(a: &Align, s: usize) -> Vec<usize> {
     let within = |n: usize, root: usize| ancestry(a, n).contains(&root);
-    let notes = a.tied.iter().filter(|&&(note, anchor)| within(anchor, s) && a.parents[note] == a.parents[s] && !within(note, s)).map(|&(note, _)| note);
+    let notes = a
+        .tied
+        .iter()
+        .filter(|&&(note, anchor)| within(anchor, s) && a.parents[note] == a.parents[s] && !within(note, s))
+        .map(|&(note, _)| note);
     std::iter::once(s).chain(notes).collect()
 }
 
@@ -263,7 +306,9 @@ fn shift(a: &Align, rects: &[Rect], train: &[usize], d: f64) -> Option<Vec<Rect>
         let (old, new) = (rects[t], shifted(a.direction, rects[t], d));
         let apart = others.iter().all(|&o| {
             let side_by_side = gap(extent(t, &new), extent(o, &rects[o])) < 0.0;
-            !side_by_side || gap(across(a.direction, &new), across(a.direction, &rects[o])) >= a.gap.min(gap(across(a.direction, &old), across(a.direction, &rects[o])))
+            !side_by_side
+                || gap(across(a.direction, &new), across(a.direction, &rects[o]))
+                    >= a.gap.min(gap(across(a.direction, &old), across(a.direction, &rects[o])))
         });
         let inside = container == 0 || {
             let i = a.insets[container];
@@ -282,7 +327,13 @@ fn shift(a: &Align, rects: &[Rect], train: &[usize], d: f64) -> Option<Vec<Rect>
 fn step_in(lo: f64, hi: f64) -> Option<f64> {
     let first = (lo / GRID).ceil() * GRID;
     let last = (hi / GRID).floor() * GRID;
-    let nearest = if first > 0.0 { first } else if last < 0.0 { last } else { 0.0 };
+    let nearest = if first > 0.0 {
+        first
+    } else if last < 0.0 {
+        last
+    } else {
+        0.0
+    };
     (first <= last && nearest != 0.0).then_some(nearest)
 }
 
@@ -291,7 +342,8 @@ fn candidates(a: &Align, start: &[Rect], rects: &[Rect]) -> Vec<(usize, f64)> {
     let lines = a.pulls.iter().filter(|(x, y)| !meets(placed(a, start, rects, x), placed(a, start, rects, y))).flat_map(|(x, y)| {
         let (px, py) = (placed(a, start, rects, x), placed(a, start, rects, y));
         let pair = siblings(a, x.node, y.node);
-        let options = pair.map(|(sx, sy)| [step_in(py.0 - px.1, py.1 - px.0).map(|d| (sx, d)), step_in(px.0 - py.1, px.1 - py.0).map(|d| (sy, d))]);
+        let options =
+            pair.map(|(sx, sy)| [step_in(py.0 - px.1, py.1 - px.0).map(|d| (sx, d)), step_in(px.0 - py.1, px.1 - py.0).map(|d| (sy, d))]);
         options.into_iter().flatten().flatten()
     });
     let parents = a.families.iter().filter(|(p, children)| !centred_over(a.direction, rects, *p, children)).flat_map(|(p, children)| {
@@ -299,10 +351,12 @@ fn candidates(a: &Align, start: &[Rect], rects: &[Rect]) -> Vec<(usize, f64)> {
         centres_over(a.direction, rects, children).into_iter().map(move |t| (*p, snap(t - own))).filter(|&(_, d)| d != 0.0)
     });
     // A family led by one member also lines up by moving that member.
-    let leaders = a.families.iter().filter(|(p, children)| children.len() == 1 && !centred_over(a.direction, rects, *p, children)).map(|(p, children)| {
-        let centre = |n: usize| (across(a.direction, &rects[n]).0 + across(a.direction, &rects[n]).1) / 2.0;
-        (children[0], snap(centre(*p) - centre(children[0])))
-    });
+    let leaders = a.families.iter().filter(|(p, children)| children.len() == 1 && !centred_over(a.direction, rects, *p, children)).map(
+        |(p, children)| {
+            let centre = |n: usize| (across(a.direction, &rects[n]).0 + across(a.direction, &rects[n]).1) / 2.0;
+            (children[0], snap(centre(*p) - centre(children[0])))
+        },
+    );
     let mut all: Vec<(usize, f64)> = lines.chain(parents).chain(leaders.filter(|&(_, d)| d != 0.0)).collect();
     all.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
     all.dedup();
@@ -319,14 +373,23 @@ fn train(a: &Align, start: &[Rect], rects: &[Rect], s: usize, forward: bool) -> 
     let lined: Vec<(usize, usize)> = a
         .pulls
         .iter()
-        .filter(|(x, y)| meets(placed(a, start, rects, x), placed(a, start, rects, y)) && a.parents[x.node] == a.parents[s] && a.parents[y.node] == a.parents[s])
+        .filter(|(x, y)| {
+            meets(placed(a, start, rects, x), placed(a, start, rects, y))
+                && a.parents[x.node] == a.parents[s]
+                && a.parents[y.node] == a.parents[s]
+        })
         .map(|(x, y)| (x.node, y.node))
         .collect();
     let mut found = vec![s];
     let mut i = 0;
     while i < found.len() {
         let x = found[i];
-        let next: Vec<usize> = lined.iter().flat_map(|&(p, q)| [(p == x).then_some(q), (q == x).then_some(p)]).flatten().filter(|&y| onward(x, y) && !found.contains(&y)).collect();
+        let next: Vec<usize> = lined
+            .iter()
+            .flat_map(|&(p, q)| [(p == x).then_some(q), (q == x).then_some(p)])
+            .flatten()
+            .filter(|&y| onward(x, y) && !found.contains(&y))
+            .collect();
         found.extend(next);
         i += 1;
     }
@@ -338,25 +401,30 @@ fn train(a: &Align, start: &[Rect], rects: &[Rect], s: usize, forward: bool) -> 
 /// many and centres more parents.
 pub fn align(rects: Vec<Rect>, a: &Align) -> Vec<Rect> {
     let start = rects.clone();
-    (0..ROUNDS).try_fold(rects, |rects, _| {
-        let now = score(a, &start, &rects);
-        let trains = candidates(a, &start, &rects).into_iter().flat_map(|(s, d)| {
-            let mut options = if a.trains { vec![vec![s], train(a, &start, &rects, s, true), train(a, &start, &rects, s, false)] } else { vec![vec![s]] };
-            options.dedup();
-            options.into_iter().map(move |t| (t, d))
-        });
-        let tried = trains.filter_map(|(t, d)| {
-            let next = shift(a, &rects, &t, d)?;
-            let after = score(a, &start, &next);
-            (after > now).then(|| (after, d.abs(), moving(a, &rects, &t, d).len(), t[0], next))
-        });
-        let best = tried.min_by(|p, q| q.0.cmp(&p.0).then(p.1.total_cmp(&q.1)).then(p.2.cmp(&q.2)).then(p.3.cmp(&q.3)));
-        match best {
-            Some((_, _, _, _, next)) => Ok(next),
-            None => Err(rects),
-        }
-    })
-    .unwrap_or_else(|rects| rects)
+    (0..ROUNDS)
+        .try_fold(rects, |rects, _| {
+            let now = score(a, &start, &rects);
+            let trains = candidates(a, &start, &rects).into_iter().flat_map(|(s, d)| {
+                let mut options = if a.trains {
+                    vec![vec![s], train(a, &start, &rects, s, true), train(a, &start, &rects, s, false)]
+                } else {
+                    vec![vec![s]]
+                };
+                options.dedup();
+                options.into_iter().map(move |t| (t, d))
+            });
+            let tried = trains.filter_map(|(t, d)| {
+                let next = shift(a, &rects, &t, d)?;
+                let after = score(a, &start, &next);
+                (after > now).then(|| (after, d.abs(), moving(a, &rects, &t, d).len(), t[0], next))
+            });
+            let best = tried.min_by(|p, q| q.0.cmp(&p.0).then(p.1.total_cmp(&q.1)).then(p.2.cmp(&q.2)).then(p.3.cmp(&q.3)));
+            match best {
+                Some((_, _, _, _, next)) => Ok(next),
+                None => Err(rects),
+            }
+        })
+        .unwrap_or_else(|rects| rects)
 }
 
 /// `rects` with the root, box 0, grown to hold every top-level box, which
@@ -426,7 +494,12 @@ mod tests {
     #[test]
     fn the_member_on_the_longest_path_leads_a_family() {
         // 1 fans out to 2 and 3; 3 goes on to 4, so 3 continues the flow.
-        let rects = right(&[rect(0.0, 48.0, 100.0, 48.0), rect(200.0, 0.0, 100.0, 48.0), rect(200.0, 96.0, 100.0, 48.0), rect(400.0, 96.0, 100.0, 48.0)]);
+        let rects = right(&[
+            rect(0.0, 48.0, 100.0, 48.0),
+            rect(200.0, 0.0, 100.0, 48.0),
+            rect(200.0, 96.0, 100.0, 48.0),
+            rect(400.0, 96.0, 100.0, 48.0),
+        ]);
         let links = [(1, 2), (1, 3), (3, 4)];
         assert_eq!(families(Direction::Right, &rects, &links, &[]), vec![(1, vec![3])]);
         assert_eq!(balanced(Direction::Right, &rects, &links), vec![(1, vec![2, 3])]);
@@ -435,7 +508,12 @@ mod tests {
     #[test]
     fn a_chain_through_a_box_continues_into_the_first_of_equal_members() {
         // 1 feeds 2, which fans out to the equal leaves 3 (upper) and 4.
-        let rects = right(&[rect(0.0, 48.0, 100.0, 48.0), rect(200.0, 48.0, 100.0, 48.0), rect(400.0, 0.0, 100.0, 48.0), rect(400.0, 96.0, 100.0, 48.0)]);
+        let rects = right(&[
+            rect(0.0, 48.0, 100.0, 48.0),
+            rect(200.0, 48.0, 100.0, 48.0),
+            rect(400.0, 0.0, 100.0, 48.0),
+            rect(400.0, 96.0, 100.0, 48.0),
+        ]);
         let links = [(1, 2), (2, 3), (2, 4)];
         assert_eq!(families(Direction::Right, &rects, &links, &[]), vec![(2, vec![3])]);
     }
@@ -450,7 +528,13 @@ mod tests {
     #[test]
     fn a_container_stays_a_balanced_fan() {
         // 2 holds 5, so no chain runs through its middle.
-        let rects = right(&[rect(0.0, 48.0, 100.0, 48.0), rect(200.0, 0.0, 200.0, 160.0), rect(500.0, 0.0, 100.0, 48.0), rect(500.0, 112.0, 100.0, 48.0), rect(250.0, 50.0, 100.0, 48.0)]);
+        let rects = right(&[
+            rect(0.0, 48.0, 100.0, 48.0),
+            rect(200.0, 0.0, 200.0, 160.0),
+            rect(500.0, 0.0, 100.0, 48.0),
+            rect(500.0, 112.0, 100.0, 48.0),
+            rect(250.0, 50.0, 100.0, 48.0),
+        ]);
         let links = [(1, 2), (2, 3), (2, 4)];
         assert_eq!(families(Direction::Right, &rects, &links, &[]), vec![(2, vec![3, 4])]);
     }
@@ -467,7 +551,12 @@ mod tests {
     fn one_member_is_lined_up_and_the_other_sits_beside() {
         // Secure boot chain: 1 -> 2 -> {3, 4}; 2 lines up with 3, which moves
         // onto its line and pushes 4 along, rather than 2 leaving 1.
-        let rects = right(&[rect(0.0, 48.0, 100.0, 48.0), rect(200.0, 48.0, 100.0, 48.0), rect(400.0, 0.0, 100.0, 48.0), rect(400.0, 96.0, 100.0, 48.0)]);
+        let rects = right(&[
+            rect(0.0, 48.0, 100.0, 48.0),
+            rect(200.0, 48.0, 100.0, 48.0),
+            rect(400.0, 0.0, 100.0, 48.0),
+            rect(400.0, 96.0, 100.0, 48.0),
+        ]);
         let links = [(1, 2), (2, 3), (2, 4)];
         let point = |node: usize, at: f64| Reach { node, lo: at, hi: at };
         let mut a = room(vec![(point(1, 72.0), point(2, 72.0))], families(Direction::Right, &rects, &links, &[(1, 2)]), 5);
@@ -483,7 +572,12 @@ mod tests {
         // 1 and 2 should line up; 1 is lined up with 4 behind it and 2 with 3
         // beyond it. Moving either alone trades one straight line for
         // another; moving it with its lined-up partner straightens all three.
-        let rects = right(&[rect(200.0, 0.0, 100.0, 48.0), rect(400.0, 96.0, 100.0, 48.0), rect(600.0, 96.0, 100.0, 48.0), rect(0.0, 0.0, 100.0, 48.0)]);
+        let rects = right(&[
+            rect(200.0, 0.0, 100.0, 48.0),
+            rect(400.0, 96.0, 100.0, 48.0),
+            rect(600.0, 96.0, 100.0, 48.0),
+            rect(0.0, 0.0, 100.0, 48.0),
+        ]);
         let point = |node: usize, at: f64| Reach { node, lo: at, hi: at };
         let pulls = vec![(point(1, 24.0), point(2, 120.0)), (point(2, 120.0), point(3, 120.0)), (point(4, 24.0), point(1, 24.0))];
         let mut a = room(pulls, Vec::new(), 5);
@@ -494,17 +588,27 @@ mod tests {
         assert_eq!((centre(4), centre(1)), (centre(2), centre(3)));
     }
 
-
     #[test]
     fn a_chain_through_a_port_counts_across_the_border() {
         // 2 fans out to 3 and 4; 4 goes on through a port to 5 (bridged), so
         // 4 continues the flow. Two equal members reached through a port stay
         // a balanced fan.
-        let rects = right(&[rect(0.0, 48.0, 100.0, 48.0), rect(200.0, 48.0, 100.0, 48.0), rect(400.0, 0.0, 100.0, 48.0), rect(400.0, 96.0, 100.0, 48.0), rect(600.0, 96.0, 100.0, 48.0)]);
+        let rects = right(&[
+            rect(0.0, 48.0, 100.0, 48.0),
+            rect(200.0, 48.0, 100.0, 48.0),
+            rect(400.0, 0.0, 100.0, 48.0),
+            rect(400.0, 96.0, 100.0, 48.0),
+            rect(600.0, 96.0, 100.0, 48.0),
+        ]);
         let links = [(1, 2), (2, 3), (2, 4), (4, 5)];
         assert_eq!(families_through(Direction::Right, &rects, &links, &[], &[(4, 5)]), vec![(2, vec![4])]);
         let fan = [(1, 3), (2, 3), (3, 4)];
-        let rects = right(&[rect(0.0, 0.0, 100.0, 48.0), rect(0.0, 96.0, 100.0, 48.0), rect(200.0, 48.0, 100.0, 48.0), rect(400.0, 48.0, 100.0, 48.0)]);
+        let rects = right(&[
+            rect(0.0, 0.0, 100.0, 48.0),
+            rect(0.0, 96.0, 100.0, 48.0),
+            rect(200.0, 48.0, 100.0, 48.0),
+            rect(400.0, 48.0, 100.0, 48.0),
+        ]);
         assert_eq!(families_through(Direction::Right, &rects, &fan, &[], &[(1, 3), (2, 3)]), vec![(3, vec![1, 2])]);
     }
 }

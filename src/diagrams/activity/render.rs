@@ -18,14 +18,19 @@ fn class(style: Style, role: Role) -> String {
 }
 
 fn outline(points: &[Point]) -> String {
-    let body: Vec<String> = points.iter().enumerate().map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, n(p.0), n(p.1))).collect();
+    let body: Vec<String> =
+        points.iter().enumerate().map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, n(p.0), n(p.1))).collect();
     format!("{} Z", body.join(" "))
 }
 
 fn centre_text(lines: &[String], r: Rect) -> Vec<Mark> {
     let block = lines.len() as f64 * NAME_LINE;
     let first = r.y + (r.h - block) / 2.0 + 12.0;
-    lines.iter().enumerate().map(|(i, line)| text(r.x + r.w / 2.0, first + i as f64 * NAME_LINE, line, TextStyle::Name, Anchor::Middle)).collect()
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| text(r.x + r.w / 2.0, first + i as f64 * NAME_LINE, line, TextStyle::Name, Anchor::Middle))
+        .collect()
 }
 
 /// A rectangle with a point on its right: a send signal action (Figure 16.18).
@@ -57,7 +62,17 @@ fn draw_node(node: &Node, style: Style) -> Vec<Mark> {
         NodeKind::Stop => vec![circle((cx, cy), outer, shape), circle((cx, cy), outer - 3.5, solid)],
         NodeKind::End => {
             let d = outer * std::f64::consts::FRAC_1_SQRT_2;
-            let cross = format!("M{} {} L{} {} M{} {} L{} {}", n(cx - d), n(cy - d), n(cx + d), n(cy + d), n(cx - d), n(cy + d), n(cx + d), n(cy - d));
+            let cross = format!(
+                "M{} {} L{} {} M{} {} L{} {}",
+                n(cx - d),
+                n(cy - d),
+                n(cx + d),
+                n(cy + d),
+                n(cx - d),
+                n(cy + d),
+                n(cx + d),
+                n(cy - d)
+            );
             vec![circle((cx, cy), outer, shape), path(&cross, line)]
         }
         NodeKind::Decision | NodeKind::Merge => {
@@ -96,7 +111,11 @@ pub fn render(d: &Diagram, g: &Layout) -> String {
     let style = d.style;
     let bands: Vec<Mark> = g.bands.iter().flat_map(|band| draw_band(band, style)).collect();
     let edges: Vec<Mark> = g.edges.iter().flat_map(|edge| draw_edge(edge, style)).collect();
-    let links: Vec<Mark> = g.links.iter().map(|&[a, b]| path(&format!("M{} {} L{} {}", n(a.0), n(a.1), n(b.0), n(b.1)), style.class(Role::DashedLine))).collect();
+    let links: Vec<Mark> = g
+        .links
+        .iter()
+        .map(|&[a, b]| path(&format!("M{} {} L{} {}", n(a.0), n(a.1), n(b.0), n(b.1)), style.class(Role::DashedLine)))
+        .collect();
     let nodes: Vec<Mark> = g.nodes.iter().flat_map(|node| draw_node(node, style)).collect();
     let notes: Vec<Mark> = g.notes.iter().flat_map(|note| note_wrapped(note.rect, &note.text, note.wrap, style)).collect();
     let labels: Vec<Mark> = g.labels.iter().flat_map(draw_label).collect();

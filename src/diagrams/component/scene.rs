@@ -31,14 +31,17 @@ pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::met
     let parts = render::parts(&d, &g, &r);
     let leaf = |n: usize| n > 0 && d.nodes[n].children.is_empty();
     let leaves: Vec<Rect> = (0..d.nodes.len()).filter(|&n| leaf(n)).map(|n| g.rects[n]).collect();
-    let in_leaf = |m: &crate::core::svg::Mark| m.ink().is_some_and(|i| leaves.iter().any(|l| l.x <= i.x && i.right() <= l.right() && l.y <= i.y && i.bottom() <= l.bottom()));
+    let in_leaf = |m: &crate::core::svg::Mark| {
+        m.ink().is_some_and(|i| leaves.iter().any(|l| l.x <= i.x && i.right() <= l.right() && l.y <= i.y && i.bottom() <= l.bottom()))
+    };
     let names = parts.nodes.iter().filter(|m| m.ink().is_some() && !in_leaf(m)).cloned();
     let ports = r.ports.iter().map(|p| Rect { x: p.center.0 - 6.0, y: p.center.1 - 6.0, w: 12.0, h: 12.0 });
     let containers = (1..d.nodes.len()).filter(|&n| !leaf(n)).map(|n| {
         let top = if d.nodes[n].kind == model::Kind::Package { layout::PACKAGE_TAB } else { 0.0 };
         Rect { y: g.rects[n].y + top, h: g.rects[n].h - top, ..g.rects[n] }
     });
-    let plain = |e: usize| matches!(d.edges[e].kind, model::EdgeKind::Solid | model::EdgeKind::Dashed) && d.edges[e].head == model::Head::Open;
+    let plain =
+        |e: usize| matches!(d.edges[e].kind, model::EdgeKind::Solid | model::EdgeKind::Dashed) && d.edges[e].head == model::Head::Open;
     Ok(crate::diagrams::connectors::scene(crate::diagrams::connectors::Drawn {
         heads: (0..d.edges.len()).filter(|&e| plain(e)).map(|e| (e, 10.0, 4.5)).collect(),
         lines: r.edges.clone(),
@@ -55,7 +58,8 @@ pub fn figure(source: &str, chosen: Option<Engine>) -> Res<crate::core::ends::Fi
     use model::{EdgeKind, End, Head, Kind};
     let (d, g, r) = drawing(source, chosen)?;
     let kept: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].kind != EdgeKind::NoteLink).collect();
-    let head = |e: usize| if matches!(d.edges[e].kind, EdgeKind::Solid | EdgeKind::Dashed) && d.edges[e].head == Head::Open { 10.0 } else { 0.0 };
+    let head =
+        |e: usize| if matches!(d.edges[e].kind, EdgeKind::Solid | EdgeKind::Dashed) && d.edges[e].head == Head::Open { 10.0 } else { 0.0 };
     let body = |n: usize| {
         let top = if d.nodes[n].kind == Kind::Package { layout::PACKAGE_TAB } else { 0.0 };
         crate::core::geometry::Rect { y: g.rects[n].y + top, h: g.rects[n].h - top, ..g.rects[n] }

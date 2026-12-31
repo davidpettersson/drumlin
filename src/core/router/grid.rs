@@ -177,13 +177,26 @@ impl Seen {
         self.words[cell / 64] |= 1 << (cell % 64);
     }
     fn touches(&self, &(ix, iy, in_x): &Lane) -> bool {
-        let holds = |x: usize, y: usize| { let c = x * self.ny + y; self.words.get(c / 64).is_some_and(|w| w >> (c % 64) & 1 == 1) };
+        let holds = |x: usize, y: usize| {
+            let c = x * self.ny + y;
+            self.words.get(c / 64).is_some_and(|w| w >> (c % 64) & 1 == 1)
+        };
         holds(ix, iy) || if in_x { holds(ix + 1, iy) } else { holds(ix, iy + 1) }
     }
 }
 
 /// A* between two stems, returning the grid path and the lanes it occupies.
-fn search(grid: &Grid, from: &Terminal, to: &Terminal, connection: &Connection, used: &Lanes, crossable: &Lanes, scratch: &mut Scratch, tests: &mut Tests, seen: &mut Seen) -> Option<(Vec<Point>, Vec<Lane>)> {
+fn search(
+    grid: &Grid,
+    from: &Terminal,
+    to: &Terminal,
+    connection: &Connection,
+    used: &Lanes,
+    crossable: &Lanes,
+    scratch: &mut Scratch,
+    tests: &mut Tests,
+    seen: &mut Seen,
+) -> Option<(Vec<Point>, Vec<Lane>)> {
     let (nx, ny) = (grid.xs.len(), grid.ys.len());
     let (start_dir, goal_dir) = (dir_of(from.outward), dir_of(to.outward.opposite()));
     let state = |ix: usize, iy: usize, dir: usize| (ix * ny + iy) * 4 + dir;
@@ -271,7 +284,8 @@ fn search(grid: &Grid, from: &Terminal, to: &Terminal, connection: &Connection, 
         }
     }
     let end = finish?;
-    let mut cells: Vec<usize> = std::iter::successors(Some(end), |&cell| (previous[cell] != usize::MAX).then_some(previous[cell])).collect();
+    let mut cells: Vec<usize> =
+        std::iter::successors(Some(end), |&cell| (previous[cell] != usize::MAX).then_some(previous[cell])).collect();
     cells.reverse();
     let point_of = |cell: usize| (grid.xs[cell / 4 / ny], grid.ys[cell / 4 % ny]);
     let lanes = cells
@@ -313,7 +327,11 @@ pub(super) fn simplify(points: Vec<Point>) -> Vec<Point> {
         })
     };
     let next = once(&points);
-    if next.len() == points.len() { next } else { simplify(next) }
+    if next.len() == points.len() {
+        next
+    } else {
+        simplify(next)
+    }
 }
 
 /// Distance from `from` to `to` along `from`'s outward direction, when the
@@ -342,7 +360,11 @@ fn settle_stems(connection: &Connection) -> Settled {
     let lane = |a: f64, b: f64| {
         let (lo, hi) = if a < b { (a + from.reach(), b - to.reach()) } else { (b + to.reach(), a - from.reach()) };
         let (middle, lo, hi) = (snap((a + b) / 2.0), snap_up(lo, GRID), (hi / GRID).floor() * GRID);
-        if lo <= hi { middle.clamp(lo, hi) } else { middle }
+        if lo <= hi {
+            middle.clamp(lo, hi)
+        } else {
+            middle
+        }
     };
     match facing_distance(&from, &to) {
         Some(along) if along < NARROW && from.outward.is_vertical_edge() => {
@@ -507,16 +529,19 @@ pub(super) fn route_afresh(problem: &Problem) -> Solution {
                 lanes[o].iter().chain(&stubs[o]).for_each(|&lane| crossable.insert(lane));
             }
             let tests = tests[e].get_or_insert_with(|| Tests::new(&grid));
-            let (points, found) = search(&grid, from, to, &problem.connections[e], &used, &crossable, &mut scratch, tests, &mut looked).inspect(|_| lost[e] = false).unwrap_or_else(|| {
-                lost[e] = true;
-                if round == ROUNDS - 1 {
-                    failed.push(e);
-                }
-                (vec![from.stem, to.stem], Vec::new())
-            });
+            let (points, found) = search(&grid, from, to, &problem.connections[e], &used, &crossable, &mut scratch, tests, &mut looked)
+                .inspect(|_| lost[e] = false)
+                .unwrap_or_else(|| {
+                    lost[e] = true;
+                    if round == ROUNDS - 1 {
+                        failed.push(e);
+                    }
+                    (vec![from.stem, to.stem], Vec::new())
+                });
             let full = std::iter::once(from.point).chain(points).chain(std::iter::once(to.point)).collect();
             paths[e] = simplify(full);
-            let changed: Vec<Lane> = lanes[e].iter().filter(|l| !found.contains(l)).chain(found.iter().filter(|l| !lanes[e].contains(l))).copied().collect();
+            let changed: Vec<Lane> =
+                lanes[e].iter().filter(|l| !found.contains(l)).chain(found.iter().filter(|l| !lanes[e].contains(l))).copied().collect();
             let first = stubs[e].is_empty() && round == 0;
             lanes[e] = found;
             stubs[e] = run_lanes(&grid, from.point, from.stem).into_iter().chain(run_lanes(&grid, to.stem, to.point)).collect();
@@ -539,7 +564,11 @@ pub(super) fn route_afresh(problem: &Problem) -> Solution {
         0 => paths,
         before => {
             let again = nudge(problem, paths.clone(), fixed);
-            if overlaps(&again) < before { again } else { paths }
+            if overlaps(&again) < before {
+                again
+            } else {
+                paths
+            }
         }
     };
     Solution { paths, failed }

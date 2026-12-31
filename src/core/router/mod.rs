@@ -89,7 +89,15 @@ impl Terminal {
     /// principles, Lines: leave room for the head). Nudging keeps every stem.
     pub fn reaching(self, run: f64) -> Terminal {
         let (dx, dy) = self.outward.out();
-        let out = |p: f64, s: f64, d: f64| if d > 0.0 { s.max(((p + run) / GRID).ceil() * GRID) } else if d < 0.0 { s.min(((p - run) / GRID).floor() * GRID) } else { s };
+        let out = |p: f64, s: f64, d: f64| {
+            if d > 0.0 {
+                s.max(((p + run) / GRID).ceil() * GRID)
+            } else if d < 0.0 {
+                s.min(((p - run) / GRID).floor() * GRID)
+            } else {
+                s
+            }
+        };
         Terminal { stem: (out(self.point.0, self.stem.0, dx), out(self.point.1, self.stem.1, dy)), ..self }
     }
 
@@ -122,8 +130,10 @@ pub fn room_strips(shapes: Vec<(Rect, f64)>) -> Strips {
     // edge counts as running in the band.
     let bands = |(r, clear): (Rect, f64)| {
         let (tall, wide) = (r.h + 2.0 * clear, r.w + 2.0 * clear);
-        let vertical = [Rect { x: r.x - clear, y: r.y - clear, w: clear, h: tall }, Rect { x: r.right(), y: r.y - clear, w: clear, h: tall }];
-        let horizontal = [Rect { x: r.x - clear, y: r.y - clear, w: wide, h: clear }, Rect { x: r.x - clear, y: r.bottom(), w: wide, h: clear }];
+        let vertical =
+            [Rect { x: r.x - clear, y: r.y - clear, w: clear, h: tall }, Rect { x: r.right(), y: r.y - clear, w: clear, h: tall }];
+        let horizontal =
+            [Rect { x: r.x - clear, y: r.y - clear, w: wide, h: clear }, Rect { x: r.x - clear, y: r.bottom(), w: wide, h: clear }];
         (vertical, horizontal)
     };
     let all: Vec<([Rect; 2], [Rect; 2])> = shapes.into_iter().map(bands).collect();
@@ -136,7 +146,8 @@ pub fn room_strips(shapes: Vec<(Rect, f64)>) -> Strips {
 pub fn boundary_strips(containers: impl IntoIterator<Item = (Rect, f64)>) -> Strips {
     let boxes: Vec<(Rect, f64)> = containers.into_iter().collect();
     let vertical = boxes.iter().flat_map(|&(r, _)| [r.x, r.right()].map(|x| Rect { x: x - 10.0, y: r.y - 10.0, w: 20.0, h: r.h + 20.0 }));
-    let horizontal = boxes.iter().flat_map(|&(r, top)| [top, r.bottom()].map(|y| Rect { x: r.x - 10.0, y: y - 10.0, w: r.w + 20.0, h: 20.0 }));
+    let horizontal =
+        boxes.iter().flat_map(|&(r, top)| [top, r.bottom()].map(|y| Rect { x: r.x - 10.0, y: y - 10.0, w: r.w + 20.0, h: 20.0 }));
     Strips { horizontal: horizontal.collect(), vertical: vertical.collect() }
 }
 

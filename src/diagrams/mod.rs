@@ -4,17 +4,17 @@
 //! One module per diagram kind. Each owns its grammar, model and notation.
 
 pub mod activity;
-pub mod component;
-pub mod package;
-pub mod sequence;
-pub mod state;
 mod box_grammar;
 mod boxes;
+pub mod component;
 mod connectors;
 pub mod engine;
-pub mod style;
+pub mod package;
 #[cfg(test)]
 mod quality;
+pub mod sequence;
+pub mod state;
+pub mod style;
 
 /// Reports each connector, by index, that the router found no clear way for.
 /// It is still drawn, directly, so this is the one `warning:` drumlin prints.

@@ -4,8 +4,8 @@
 //! Resolved state machine model. All references are indices.
 
 use crate::core::geometry::Direction;
-use crate::diagrams::engine::Engine;
 use crate::core::text::{width, wrap, Weight, SMALL};
+use crate::diagrams::engine::Engine;
 
 pub use crate::diagrams::boxes::Hint;
 
@@ -31,7 +31,18 @@ pub enum Kind {
 impl Kind {
     /// Drawn as a fixed small symbol, where all lines on a side meet at one point.
     pub fn is_point(self) -> bool {
-        matches!(self, Kind::Initial | Kind::Final | Kind::Choice | Kind::Junction | Kind::Shallow | Kind::Deep | Kind::Terminate | Kind::EntryPoint | Kind::ExitPoint)
+        matches!(
+            self,
+            Kind::Initial
+                | Kind::Final
+                | Kind::Choice
+                | Kind::Junction
+                | Kind::Shallow
+                | Kind::Deep
+                | Kind::Terminate
+                | Kind::EntryPoint
+                | Kind::ExitPoint
+        )
     }
 
     pub fn is_bar(self) -> bool {
@@ -79,10 +90,19 @@ impl Label {
         if width(&whole, SMALL, Weight::Regular) <= wrap_at {
             return vec![whole];
         }
-        let head = [self.trigger.clone(), self.guard.as_ref().map(|g| format!("[{g}]"))].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let head =
+            [self.trigger.clone(), self.guard.as_ref().map(|g| format!("[{g}]"))].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let head_lines = if head.is_empty() { Vec::new() } else { wrap(&head, SMALL, wrap_at) };
         // The slash stays with the first word of the effect.
-        let effect_lines = self.effect.iter().flat_map(|e| wrap(e, SMALL, wrap_at - width("/ ", SMALL, Weight::Regular)).into_iter().enumerate().map(|(i, line)| if i == 0 { format!("/ {line}") } else { line }));
+        let effect_lines = self.effect.iter().flat_map(|e| {
+            wrap(e, SMALL, wrap_at - width("/ ", SMALL, Weight::Regular)).into_iter().enumerate().map(|(i, line)| {
+                if i == 0 {
+                    format!("/ {line}")
+                } else {
+                    line
+                }
+            })
+        });
         head_lines.into_iter().chain(effect_lines).collect()
     }
 }

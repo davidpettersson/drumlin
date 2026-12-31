@@ -49,13 +49,22 @@ fn drawn_clean(l: &Layout) {
         l.notes.iter().for_each(|n| assert!(!overlaps(t, &n.rect), "text {t:?} on note {:?}", n.rect));
         l.frames.iter().for_each(|f| {
             assert!(!overlaps(t, &f.tab), "text {t:?} on tab");
-            f.separators.iter().for_each(|&y| assert!(!(y > t.y + 0.5 && y < t.bottom() - 0.5 && t.right() > f.rect.x && t.x < f.rect.right()), "text {t:?} on separator {y}"));
+            f.separators.iter().for_each(|&y| {
+                assert!(
+                    !(y > t.y + 0.5 && y < t.bottom() - 0.5 && t.right() > f.rect.x && t.x < f.rect.right()),
+                    "text {t:?} on separator {y}"
+                )
+            });
         });
     });
     labels.iter().for_each(|t| {
         l.lifelines.iter().for_each(|life| {
             assert!(!overlaps(t, &life.head), "label {t:?} on head {:?}", life.head);
-            assert!(!(life.x > t.x + 1.0 && life.x < t.right() - 1.0 && t.y < life.bottom && t.bottom() > life.top), "label {t:?} crosses lifeline at {}", life.x);
+            assert!(
+                !(life.x > t.x + 1.0 && life.x < t.right() - 1.0 && t.y < life.bottom && t.bottom() > life.top),
+                "label {t:?} crosses lifeline at {}",
+                life.x
+            );
         });
     });
 }
@@ -63,7 +72,8 @@ fn drawn_clean(l: &Layout) {
 #[test]
 fn every_golden_case_draws_clean() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/sequence");
-    let cases: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "uml")).collect();
+    let cases: Vec<_> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "uml")).collect();
     assert!(cases.len() >= 15, "golden cases missing");
     for case in cases {
         let source = std::fs::read_to_string(&case).unwrap();
@@ -152,7 +162,8 @@ fn destruction_ends_the_lifeline() {
 
 #[test]
 fn deterministic() {
-    let src = "diagram sequence\nactor U as u\nparticipant P as p\nu -> p : x {\n  p -> p : y\n  return z\n}\nnote over u, p: hello there\n";
+    let src =
+        "diagram sequence\nactor U as u\nparticipant P as p\nu -> p : x {\n  p -> p : y\n  return z\n}\nnote over u, p: hello there\n";
     let a = format!("{:?}", layout(&parse(src).unwrap()));
     let b = format!("{:?}", layout(&parse(src).unwrap()));
     assert_eq!(a, b);
@@ -163,7 +174,9 @@ fn parse_one_line_block_and_trailing_brace() {
     let a = parse("diagram sequence\nparticipant a\nparticipant b\nalt \"x\" { a -> b : hi }\na -> b : go {\n  return done\n}\n").unwrap();
     assert_eq!(a.items.len(), 2);
     assert!(matches!(&a.items[1], Item::Call(m, body) if m.label.as_deref() == Some("go") && body.len() == 1));
-    assert!(matches!(&a.items[0], Item::Fragment(f) if matches!(&f.operands[0].body[0], Item::Message(m) if m.label.as_deref() == Some("hi"))));
+    assert!(
+        matches!(&a.items[0], Item::Fragment(f) if matches!(&f.operands[0].body[0], Item::Message(m) if m.label.as_deref() == Some("hi")))
+    );
 }
 
 #[test]
@@ -174,7 +187,8 @@ fn parse_inline_message_body_with_label() {
 
 #[test]
 fn return_takes_free_text_and_labels_keep_their_text() {
-    let a = parse("diagram sequence\nparticipant a\nparticipant b\na -> b : x() {\n  return f(x, y) # hint\n}\na -> b : issue #4 # note\n").unwrap();
+    let a = parse("diagram sequence\nparticipant a\nparticipant b\na -> b : x() {\n  return f(x, y) # hint\n}\na -> b : issue #4 # note\n")
+        .unwrap();
     let Item::Call(_, body) = &a.items[0] else { panic!() };
     assert!(matches!(&body[0], Item::Return(m) if m.label.as_deref() == Some("f(x, y)")));
     assert!(matches!(&a.items[1], Item::Message(m) if m.label.as_deref() == Some("issue #4")));
@@ -182,5 +196,6 @@ fn return_takes_free_text_and_labels_keep_their_text() {
 
 #[test]
 fn destroy_in_one_branch_allows_use_in_the_other() {
-    parse("diagram sequence\nparticipant a\nparticipant b\nalt \"x\" {\n  destroy b\n} else \"y\" {\n  a -> b : hi\n}\na -> b : still\n").unwrap();
+    parse("diagram sequence\nparticipant a\nparticipant b\nalt \"x\" {\n  destroy b\n} else \"y\" {\n  a -> b : hi\n}\na -> b : still\n")
+        .unwrap();
 }

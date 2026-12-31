@@ -56,7 +56,16 @@ pub(super) struct Common {
 
 impl Common {
     pub fn new(direction: Direction) -> Common {
-        Common { title: None, direction, engine: engine::DEFAULT, style: Style::default(), names: Names::new(), stack: vec![0], hints: Vec::new(), notes: Vec::new() }
+        Common {
+            title: None,
+            direction,
+            engine: engine::DEFAULT,
+            style: Style::default(),
+            names: Names::new(),
+            stack: vec![0],
+            hints: Vec::new(),
+            notes: Vec::new(),
+        }
     }
 
     /// The innermost open block.
@@ -212,8 +221,14 @@ mod tests {
         let line = toks("A B");
         let hint = |word: &str| placement(word, line[0].clone(), line[1].clone());
         let all = ["left-of", "right-of", "above", "below"].map(hint);
-        assert_eq!(pairs(&resolve_hints(Direction::Right, &names(), &all).unwrap()), ["Main(1, 2)", "Main(2, 1)", "Cross(1, 2)", "Cross(2, 1)"]);
-        assert_eq!(pairs(&resolve_hints(Direction::Down, &names(), &all).unwrap()), ["Cross(1, 2)", "Cross(2, 1)", "Main(1, 2)", "Main(2, 1)"]);
+        assert_eq!(
+            pairs(&resolve_hints(Direction::Right, &names(), &all).unwrap()),
+            ["Main(1, 2)", "Main(2, 1)", "Cross(1, 2)", "Cross(2, 1)"]
+        );
+        assert_eq!(
+            pairs(&resolve_hints(Direction::Down, &names(), &all).unwrap()),
+            ["Cross(1, 2)", "Cross(2, 1)", "Main(1, 2)", "Main(2, 1)"]
+        );
         assert!(PLACEMENTS.iter().all(|word| is_placement(word)) && !is_placement("align"));
     }
 
@@ -222,6 +237,9 @@ mod tests {
         let hints = resolve_hints(Direction::Down, &names(), &[align(&toks("align A B C"))]).unwrap();
         assert_eq!(pairs(&hints), ["SameRank(1, 2)", "SameRank(2, 3)"]);
         let raw = [align(&toks("align A X")), align(&toks("align Y A"))];
-        assert_eq!(resolve_hints(Direction::Down, &names(), &raw).map(|hints| pairs(&hints)), Err("1:9: error: unknown element `X`; did you mean `A`?".to_string()));
+        assert_eq!(
+            resolve_hints(Direction::Down, &names(), &raw).map(|hints| pairs(&hints)),
+            Err("1:9: error: unknown element `X`; did you mean `A`?".to_string())
+        );
     }
 }

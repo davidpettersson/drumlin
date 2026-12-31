@@ -24,7 +24,9 @@ fn body(node: &Node) -> Solid {
     let r = node.rect;
     match node.kind {
         NodeKind::Decision | NodeKind::Merge => Solid { rect: shrink_to(r, r.w / 2.0), across: false },
-        NodeKind::Start | NodeKind::Stop | NodeKind::End => Solid { rect: shrink_to(r, r.w * std::f64::consts::FRAC_1_SQRT_2), across: false },
+        NodeKind::Start | NodeKind::Stop | NodeKind::End => {
+            Solid { rect: shrink_to(r, r.w * std::f64::consts::FRAC_1_SQRT_2), across: false }
+        }
         NodeKind::Bar => Solid { rect: r, across: true },
         _ => Solid { rect: r, across: false },
     }
@@ -72,7 +74,8 @@ fn band_text(band: &Band) -> (Rect, Rect) {
 /// are left out, because a shorter branch must stretch to reach them.
 fn drop_length(e: &Edge, g: &Layout) -> Option<f64> {
     let [a, b] = e.points[..] else { return None };
-    let guarded = g.labels.iter().any(|l| l.rect.x > a.0 && l.rect.x - a.0 <= 8.0 && l.rect.y < a.1.max(b.1) && l.rect.bottom() > a.1.min(b.1));
+    let guarded =
+        g.labels.iter().any(|l| l.rect.x > a.0 && l.rect.x - a.0 <= 8.0 && l.rect.y < a.1.max(b.1) && l.rect.bottom() > a.1.min(b.1));
     let target = g.nodes.iter().find(|n| (n.rect.y - b.1).abs() < 0.5 && b.0 > n.rect.x && b.0 < n.rect.right());
     let stretches = target.is_none_or(|n| matches!(n.kind, NodeKind::Merge | NodeKind::Bar));
     (a.0 == b.0 && b.1 > a.1 && !guarded && !stretches).then_some(b.1 - a.1)

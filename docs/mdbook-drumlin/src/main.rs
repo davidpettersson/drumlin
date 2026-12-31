@@ -108,7 +108,9 @@ fn transform(content: &str, chapter: &str, errors: &mut Vec<String>, count: &mut
         if options.contains(&"error") {
             match drumlin::check(&source) {
                 Ok(()) => errors.push(format!("chapter `{chapter}`: an error example parsed successfully:\n{source}")),
-                Err(message) => out.push_str(&format!("{shown}<p class=\"drumlin-output\">drumlin says:</p>\n\n```text\n{message}\n```\n\n")),
+                Err(message) => {
+                    out.push_str(&format!("{shown}<p class=\"drumlin-output\">drumlin says:</p>\n\n```text\n{message}\n```\n\n"))
+                }
             }
             continue;
         }

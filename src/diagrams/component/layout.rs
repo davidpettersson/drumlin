@@ -24,7 +24,11 @@ pub const NAMED_SLOT: f64 = 32.0;
 /// The distance ends on `side` keep from each other: `NAMED_SLOT` on a left or
 /// right side where a line carries a name, else `SLOT`.
 pub fn end_pitch(side: Side, named: bool) -> f64 {
-    if named && side.is_vertical_edge() { NAMED_SLOT } else { SLOT }
+    if named && side.is_vertical_edge() {
+        NAMED_SLOT
+    } else {
+        SLOT
+    }
 }
 const HEADER: f64 = 48.0;
 /// Room for a socket, a dependency arrow and a lollipop, beyond the usual gap.
@@ -104,7 +108,8 @@ fn expected_side(d: &Diagram, n: usize, edge: &Edge) -> Option<Side> {
 /// its corners.
 fn side_needs(d: &Diagram, n: usize, side: Side, roomy: bool) -> f64 {
     let room = |label: &str| if side.is_vertical_edge() { SLOT } else { small_width(label) + 16.0 };
-    let stubs: Vec<f64> = d.stubs.iter().filter(|stub| stub.at == End::Node(n) && stub_side(d, stub) == side).map(|stub| room(&stub.interface)).collect();
+    let stubs: Vec<f64> =
+        d.stubs.iter().filter(|stub| stub.at == End::Node(n) && stub_side(d, stub) == side).map(|stub| room(&stub.interface)).collect();
     let ports: Vec<f64> = d.nodes[n].ports.iter().filter(|&&p| d.port_side(p) == side).map(|&p| room(&d.ports[p].name)).collect();
     let total: f64 = stubs.iter().chain(&ports).sum();
     let fixed = if total > 0.0 { total + 2.0 * SLOT_INSET } else { 0.0 };
@@ -147,10 +152,20 @@ pub fn insets(d: &Diagram, n: usize) -> Insets {
     // An arrow from inside that ends on a port needs room for its head and a
     // straight run before it, beyond the port's half width and the clearance.
     let headed = |side: Side| {
-        node.ports.iter().any(|&p| d.port_side(p) == side && d.edges.iter().any(|edge| edge.to == End::Port(p) && edge.head == Head::Open && d.owner(edge.from) != n && d.contains(n, d.owner(edge.from))))
+        node.ports.iter().any(|&p| {
+            d.port_side(p) == side
+                && d.edges.iter().any(|edge| {
+                    edge.to == End::Port(p) && edge.head == Head::Open && d.owner(edge.from) != n && d.contains(n, d.owner(edge.from))
+                })
+        })
     };
     let room = |side: Side, inset: f64| if headed(side) { inset.max(HEADED_PORT_INSET) } else { inset };
-    Insets { top: room(Side::Top, base.top), right: room(Side::Right, base.right), bottom: room(Side::Bottom, base.bottom), left: room(Side::Left, base.left) }
+    Insets {
+        top: room(Side::Top, base.top),
+        right: room(Side::Right, base.right),
+        bottom: room(Side::Bottom, base.bottom),
+        left: room(Side::Left, base.left),
+    }
 }
 
 /// Room a node takes before and after itself along the flow, for its stubs
@@ -190,7 +205,8 @@ fn edge_spec(d: &Diagram, edge: &Edge) -> layered::Edge {
 
 fn graph(d: &Diagram, roomy: bool) -> Graph {
     let is_note_link = |edge: &&Edge| edge.kind == EdgeKind::NoteLink;
-    let note_links = d.edges.iter().filter(is_note_link).map(|edge| Constraint::Adjacent { moved: d.owner(edge.from), anchor: d.owner(edge.to) });
+    let note_links =
+        d.edges.iter().filter(is_note_link).map(|edge| Constraint::Adjacent { moved: d.owner(edge.from), anchor: d.owner(edge.to) });
     Graph {
         direction: d.direction,
         nodes: (0..d.nodes.len()).map(|n| node_spec(d, n, roomy)).collect(),

@@ -49,7 +49,11 @@ fn component_labels(node: &Node, r: Rect) -> Vec<Mark> {
 
 /// The outline role of a node: a box that holds others is a container.
 fn outline(node: &Node) -> Role {
-    if node.children.is_empty() { Role::Box } else { Role::Container }
+    if node.children.is_empty() {
+        Role::Box
+    } else {
+        Role::Container
+    }
 }
 
 fn node_shape(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
@@ -89,12 +93,21 @@ fn draw_stub(placer: Placer, d: &Diagram, geometry: &StubGeom) -> (Placer, Vec<M
     let w = small_width(&stub.interface);
     let middle = (tip.0 + dx * 6.0, tip.1 + dy * 6.0);
     let (label, occupied) = if geometry.side.is_vertical_edge() {
-        (text(middle.0, middle.1 - 12.0, &stub.interface, TextStyle::Small, Anchor::Middle), Rect { x: middle.0 - w / 2.0, y: middle.1 - 24.0, w, h: 14.0 })
+        (
+            text(middle.0, middle.1 - 12.0, &stub.interface, TextStyle::Small, Anchor::Middle),
+            Rect { x: middle.0 - w / 2.0, y: middle.1 - 24.0, w, h: 14.0 },
+        )
     } else if geometry.name_beyond {
         let baseline = if dy < 0.0 { middle.1 - 12.0 } else { middle.1 + 20.0 };
-        (text(middle.0, baseline, &stub.interface, TextStyle::Small, Anchor::Middle), Rect { x: middle.0 - w / 2.0, y: baseline - 12.0, w, h: 14.0 })
+        (
+            text(middle.0, baseline, &stub.interface, TextStyle::Small, Anchor::Middle),
+            Rect { x: middle.0 - w / 2.0, y: baseline - 12.0, w, h: 14.0 },
+        )
     } else {
-        (text(middle.0 + 12.0, middle.1 + 4.0, &stub.interface, TextStyle::Small, Anchor::Start), Rect { x: middle.0 + 10.0, y: middle.1 - 7.0, w, h: 14.0 })
+        (
+            text(middle.0 + 12.0, middle.1 + 4.0, &stub.interface, TextStyle::Small, Anchor::Start),
+            Rect { x: middle.0 + 10.0, y: middle.1 - 7.0, w, h: 14.0 },
+        )
     };
     let marks = [vec![bound(vec![(tip.0 + dx * 12.0, tip.1 + dy * 12.0)]), line], glyph, vec![label]].concat();
     (placer.occupy(occupied), marks)
@@ -170,9 +183,12 @@ fn draw_wired(placer: Placer, points: &[Point], label: &str, direction: Directio
         let along = if lo < hi { (l * f).clamp(lo, hi) } else { l / 2.0 };
         (a.0 + dx * along, a.1 + dy * along)
     };
-    let fits = |c: Point, far: bool, step: f64| !placer.is_occupied(&label_box(c, far, step).inflate(6.0)) && !placer.is_on_name(&glyph_box(c));
+    let fits =
+        |c: Point, far: bool, step: f64| !placer.is_occupied(&label_box(c, far, step).inflate(6.0)) && !placer.is_on_name(&glyph_box(c));
     let spots = [0.5, 0.6, 0.4, 0.7, 0.3].map(at);
-    let tried = [(false, 0.0), (true, 0.0), (false, 16.0), (false, -16.0), (true, 16.0), (true, -16.0)].into_iter().flat_map(|(far, step)| spots.iter().map(move |&c| (c, far, step)));
+    let tried = [(false, 0.0), (true, 0.0), (false, 16.0), (false, -16.0), (true, 16.0), (true, -16.0)]
+        .into_iter()
+        .flat_map(|(far, step)| spots.iter().map(move |&c| (c, far, step)));
     let (c, far, step) = tried.into_iter().find(|&(c, far, step)| fits(c, far, step)).unwrap_or((at(0.5), false, 0.0));
     let socket_at = (c.0 - dx * half, c.1 - dy * half);
     let ball_at = (c.0 + dx * half, c.1 + dy * half);
@@ -231,7 +247,10 @@ fn draw_edge(placer: Placer, d: &Diagram, edge: &Edge, points: &[Point]) -> (Pla
 fn draw_port(d: &Diagram, port: &PortGeom) -> Vec<Mark> {
     let (x, y) = port.center;
     let (tx, ty, anchor, _) = port_label(d, port);
-    vec![rect(Rect { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }, &format!("class=\"{}\"", d.style.class(Role::Box))), text(tx, ty, &d.ports[port.port].name, TextStyle::Small, anchor)]
+    vec![
+        rect(Rect { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }, &format!("class=\"{}\"", d.style.class(Role::Box))),
+        text(tx, ty, &d.ports[port.port].name, TextStyle::Small, anchor),
+    ]
 }
 
 fn draw_edge_label(placer: Placer, edge: &Edge, points: &[Point]) -> (Placer, Vec<Mark>) {
@@ -246,10 +265,15 @@ fn draw_edge_label(placer: Placer, edge: &Edge, points: &[Point]) -> (Placer, Ve
 /// Everything fixed before movable labels: leaf boxes, lines, container
 /// outlines and port names.
 fn fixed_occupancy(d: &Diagram, g: &Layout, r: &Routes) -> Placer {
-    let leaves = d.nodes.iter().zip(&g.rects).filter(|(node, _)| node.children.is_empty() && node.kind != Kind::Root).map(|(_, &rect)| rect);
+    let leaves =
+        d.nodes.iter().zip(&g.rects).filter(|(node, _)| node.children.is_empty() && node.kind != Kind::Root).map(|(_, &rect)| rect);
     let port_names = r.ports.iter().map(|port| port_label(d, port).3);
     // A package's name tab is drawn like a box, so labels keep off it too.
-    let tabs = (1..d.nodes.len()).filter(|&n| d.nodes[n].kind == Kind::Package).map(|n| Rect { h: PACKAGE_TAB, w: name_width(&d.nodes[n].name) + 24.0, ..g.rects[n] });
+    let tabs = (1..d.nodes.len()).filter(|&n| d.nodes[n].kind == Kind::Package).map(|n| Rect {
+        h: PACKAGE_TAB,
+        w: name_width(&d.nodes[n].name) + 24.0,
+        ..g.rects[n]
+    });
     let placer = Placer::default().occupy_all(leaves).occupy_all(port_names).occupy_all(tabs);
     let outlines = (1..d.nodes.len()).filter(|&n| !d.nodes[n].children.is_empty()).map(|n| {
         let top = if d.nodes[n].kind == Kind::Package { PACKAGE_TAB } else { 0.0 };

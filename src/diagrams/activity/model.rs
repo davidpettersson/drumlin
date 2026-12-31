@@ -30,10 +30,19 @@ pub enum Kind {
     Accept(String),
     Object(String),
     /// A decision. `subject` is shown as a «decisionInput» note (Figure 15.33).
-    Decision { subject: Option<String>, arms: Vec<Arm> },
+    Decision {
+        subject: Option<String>,
+        arms: Vec<Arm>,
+    },
     Fork(Vec<Vec<Stmt>>),
-    While { guard: String, body: Vec<Stmt> },
-    Repeat { body: Vec<Stmt>, guard: String },
+    While {
+        guard: String,
+        body: Vec<Stmt>,
+    },
+    Repeat {
+        body: Vec<Stmt>,
+        guard: String,
+    },
 }
 
 #[derive(Debug)]

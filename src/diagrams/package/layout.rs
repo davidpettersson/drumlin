@@ -72,10 +72,20 @@ fn leaf_size(node: &Node) -> Size {
 /// Extra room on a container's far side for relations drawn to its inside, so
 /// their keyword labels fit between the nested element and the boundary.
 fn inward_room(d: &Diagram, n: usize) -> f64 {
-    let labels = d.edges.iter().filter(|edge| d.nests(edge) && (edge.from == n || edge.to == n)).map(|edge| edge.label.as_ref().map_or(16.0, |l| small_width(l) + 16.0));
+    let labels = d
+        .edges
+        .iter()
+        .filter(|edge| d.nests(edge) && (edge.from == n || edge.to == n))
+        .map(|edge| edge.label.as_ref().map_or(16.0, |l| small_width(l) + 16.0));
     match d.direction {
         Direction::Right => snap_up(labels.fold(0.0, f64::max), 8.0),
-        Direction::Down => if labels.count() > 0 { 16.0 } else { 0.0 },
+        Direction::Down => {
+            if labels.count() > 0 {
+                16.0
+            } else {
+                0.0
+            }
+        }
     }
 }
 
@@ -142,7 +152,8 @@ fn wrap_constraints(d: &Diagram, container: usize) -> Vec<Constraint> {
 }
 
 fn graph(d: &Diagram) -> Graph {
-    let note_links = d.edges.iter().filter(|edge| edge.line == Line::NoteLink).map(|edge| Constraint::Note { note: edge.from, anchor: edge.to });
+    let note_links =
+        d.edges.iter().filter(|edge| edge.line == Line::NoteLink).map(|edge| Constraint::Note { note: edge.from, anchor: edge.to });
     let wraps = (0..d.nodes.len()).flat_map(|n| wrap_constraints(d, n));
     Graph {
         direction: d.direction,

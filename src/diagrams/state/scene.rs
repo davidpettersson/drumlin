@@ -19,7 +19,8 @@ pub fn lines(source: &str, chosen: Option<Engine>) -> Res<Vec<Vec<crate::core::g
 /// The size measures: the routed lines' length and the drawn document's frame.
 pub fn size(source: &str, chosen: Option<Engine>) -> Res<crate::core::metrics::Size> {
     let (d, drawn) = drawing(source, chosen)?;
-    let frame = crate::core::svg::frame(&render::render(&d, &drawn.geometry, &drawn.routes, &drawn.placed)).expect("a document has a frame");
+    let frame =
+        crate::core::svg::frame(&render::render(&d, &drawn.geometry, &drawn.routes, &drawn.placed)).expect("a document has a frame");
     Ok(crate::core::metrics::size(&drawn.routes.edges, frame))
 }
 
@@ -35,7 +36,8 @@ pub fn label_scene(source: &str, chosen: Option<Engine>) -> Res<crate::core::met
 pub fn figure(source: &str, chosen: Option<Engine>) -> Res<crate::core::ends::Figure> {
     use model::{Kind, Line};
     let (d, drawn) = drawing(source, chosen)?;
-    let kept: Vec<usize> = (0..d.edges.len()).filter(|&e| d.edges[e].line == Line::Transition && d.edges[e].from != d.edges[e].to).collect();
+    let kept: Vec<usize> =
+        (0..d.edges.len()).filter(|&e| d.edges[e].line == Line::Transition && d.edges[e].from != d.edges[e].to).collect();
     let rect = |n: usize| match d.nodes[n].kind {
         Kind::Root | Kind::Region => Default::default(),
         _ => routing::visual(&d, &drawn.geometry, n),

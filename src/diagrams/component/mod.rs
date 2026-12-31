@@ -54,8 +54,8 @@ pub fn render(source: &str, chosen: Option<Engine>, style: Option<Style>) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::model::EdgeKind;
     use super::glyph::{glyph_run, glyph_segment};
+    use super::model::EdgeKind;
 
     use crate::core::geometry::Side::{self, Bottom, Left, Right, Top};
 
@@ -99,16 +99,28 @@ mod tests {
     /// connection points (one segment), with the other member of a fan beside.
     #[test]
     fn chains_run_straight_between_connection_points() {
-        let golden = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component").join(format!("{name}.uml"))).unwrap();
+        let golden = |name: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component").join(format!("{name}.uml")),
+            )
+            .unwrap()
+        };
         let (boot, server, kernel) = (golden("gallery-embedded-04"), golden("gallery-tools-02"), golden("gallery-systems-01"));
-        for (source, straight) in [(boot, vec!["ROM", "First Stage", "Second Stage", "Verifier"]), (server, vec!["Editor", "lsp", "Dispatcher", "Incremental Parser", "Symbol Index"]), (kernel, vec!["System Call Interface", "VFS", "Block Layer", "Device Drivers"])] {
+        for (source, straight) in [
+            (boot, vec!["ROM", "First Stage", "Second Stage", "Verifier"]),
+            (server, vec!["Editor", "lsp", "Dispatcher", "Incremental Parser", "Symbol Index"]),
+            (kernel, vec!["System Call Interface", "VFS", "Block Layer", "Device Drivers"]),
+        ] {
             let (d, _, r) = super::drawing(&source, None).unwrap();
             let named = |e: &super::model::End| match *e {
                 super::model::End::Node(n) => d.nodes[n].name.clone(),
                 super::model::End::Port(p) => d.ports[p].name.clone(),
             };
             for pair in straight.windows(2) {
-                let e = d.edges.iter().position(|edge| (named(&edge.from), named(&edge.to)) == (pair[0].to_string(), pair[1].to_string()) || (named(&edge.from), named(&edge.to)) == (pair[1].to_string(), pair[0].to_string()));
+                let e = d.edges.iter().position(|edge| {
+                    (named(&edge.from), named(&edge.to)) == (pair[0].to_string(), pair[1].to_string())
+                        || (named(&edge.from), named(&edge.to)) == (pair[1].to_string(), pair[0].to_string())
+                });
                 let e = e.unwrap_or_else(|| panic!("no connector {} to {}", pair[0], pair[1]));
                 assert_eq!(r.edges[e].len(), 2, "{} to {} jogs: {:?}", pair[0], pair[1], r.edges[e]);
             }
@@ -128,7 +140,6 @@ mod tests {
         assert!(above >= 24.0, "the line runs {above}px above Job: {:?}", r.edges[e]);
     }
 
-
     /// No line doubles back into a box, and a box spreads its ends
     /// over free sides before it crowds one (Drawing principles, Lines: never
     /// double back into a box; use a free side before you share one). In
@@ -136,15 +147,41 @@ mod tests {
     /// Generator on the right, outside the solid chain, which stays straight.
     #[test]
     fn lines_meet_the_side_they_come_from() {
-        let golden = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component").join(format!("{name}.uml"))).unwrap();
-        for name in ["example-simple", "gallery-tools-01", "gallery-systems-04", "language-interfaces-04", "gallery-services-01", "gallery-services-04"] {
+        let golden = |name: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component").join(format!("{name}.uml")),
+            )
+            .unwrap()
+        };
+        for name in [
+            "example-simple",
+            "gallery-tools-01",
+            "gallery-systems-04",
+            "language-interfaces-04",
+            "gallery-services-01",
+            "gallery-services-04",
+        ] {
             let (d, g, r) = super::drawing(&golden(name), None).unwrap();
-            let leaves: Vec<crate::core::geometry::Rect> = (1..d.nodes.len()).filter(|&n| d.nodes[n].children.is_empty()).map(|n| g.rects[n]).collect();
+            let leaves: Vec<crate::core::geometry::Rect> =
+                (1..d.nodes.len()).filter(|&n| d.nodes[n].children.is_empty()).map(|n| g.rects[n]).collect();
             let back = crate::core::ends::doubled_back(&leaves, &r.edges);
             assert!(back.is_empty(), "{name}: lines double back at {back:?}");
             // At most one line end per side of a box while a side of it is free.
-            for (n, rect) in g.rects.iter().enumerate().skip(1).filter(|&(n, _)| d.nodes[n].children.is_empty() && d.nodes[n].kind == super::model::Kind::Component) {
-                let ends: Vec<crate::core::geometry::Side> = r.edges.iter().zip(&d.edges).filter(|(_, e)| e.kind != EdgeKind::NoteLink).flat_map(|(p, _)| [p[0], p[p.len() - 1]]).filter_map(|q| side_of(rect, q)).collect();
+            for (n, rect) in g
+                .rects
+                .iter()
+                .enumerate()
+                .skip(1)
+                .filter(|&(n, _)| d.nodes[n].children.is_empty() && d.nodes[n].kind == super::model::Kind::Component)
+            {
+                let ends: Vec<crate::core::geometry::Side> = r
+                    .edges
+                    .iter()
+                    .zip(&d.edges)
+                    .filter(|(_, e)| e.kind != EdgeKind::NoteLink)
+                    .flat_map(|(p, _)| [p[0], p[p.len() - 1]])
+                    .filter_map(|q| side_of(rect, q))
+                    .collect();
                 let crowded = [Left, Right, Top, Bottom].iter().any(|s| ends.iter().filter(|e| *e == s).count() > 1);
                 let free = [Left, Right, Top, Bottom].iter().any(|s| !ends.contains(s));
                 if ["gallery-systems-04", "language-interfaces-04"].contains(&name) {
@@ -165,7 +202,12 @@ mod tests {
     /// straight connectors, with Pricing Engine beside.
     #[test]
     fn the_spine_runs_straight_through_ports() {
-        let golden = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component").join(format!("{name}.uml"))).unwrap();
+        let golden = |name: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component").join(format!("{name}.uml")),
+            )
+            .unwrap()
+        };
         let (d, _, r) = super::drawing(&golden("example-orders"), None).unwrap();
         let named = |e: &super::model::End| match *e {
             super::model::End::Node(n) => d.nodes[n].name.clone(),
@@ -174,7 +216,9 @@ mod tests {
         let chain = ["Web Gateway", "api", "API Handler", "Outbox", "events", "Event Bus"];
         let mut level = None;
         for pair in chain.windows(2) {
-            let e = d.edges.iter().position(|edge| [named(&edge.from), named(&edge.to)] == [pair[0], pair[1]] || [named(&edge.from), named(&edge.to)] == [pair[1], pair[0]]);
+            let e = d.edges.iter().position(|edge| {
+                [named(&edge.from), named(&edge.to)] == [pair[0], pair[1]] || [named(&edge.from), named(&edge.to)] == [pair[1], pair[0]]
+            });
             let e = e.unwrap_or_else(|| panic!("no connector {} to {}", pair[0], pair[1]));
             let path = &r.edges[e];
             assert_eq!(path.len(), 2, "{} to {} jogs: {path:?}", pair[0], pair[1]);
@@ -192,11 +236,17 @@ mod tests {
         let (d, g, r) = super::drawing(source, None).unwrap();
         for n in 1..d.nodes.len() {
             let rect = g.rects[n];
-            let mut at: Vec<f64> = r.edges.iter().flat_map(|p| [p[0], p[p.len() - 1]]).filter(|q| side_of(&rect, *q).is_some()).map(|q| q.1).collect();
+            let mut at: Vec<f64> =
+                r.edges.iter().flat_map(|p| [p[0], p[p.len() - 1]]).filter(|q| side_of(&rect, *q).is_some()).map(|q| q.1).collect();
             at.sort_by(f64::total_cmp);
             assert_eq!(at.len(), 3);
             assert!(at[0] - rect.y >= 16.0 && rect.bottom() - at[2] >= 16.0, "{}: ends near a corner: {at:?} in {rect:?}", d.nodes[n].name);
-            assert!(at.windows(2).all(|w| w[1] - w[0] >= super::layout::NAMED_SLOT), "{}: named lines closer than {}: {at:?}", d.nodes[n].name, super::layout::NAMED_SLOT);
+            assert!(
+                at.windows(2).all(|w| w[1] - w[0] >= super::layout::NAMED_SLOT),
+                "{}: named lines closer than {}: {at:?}",
+                d.nodes[n].name,
+                super::layout::NAMED_SLOT
+            );
         }
     }
 
@@ -205,7 +255,9 @@ mod tests {
     /// Path to Memtable is straight, `insert` enters above it).
     #[test]
     fn the_straight_line_keeps_its_side() {
-        let golden = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component/gallery-systems-02.uml")).unwrap();
+        let golden =
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/component/gallery-systems-02.uml"))
+                .unwrap();
         let (d, _, r) = super::drawing(&golden, None).unwrap();
         let probe = d.edges.iter().position(|e| e.label.as_deref() == Some("probe")).unwrap();
         assert_eq!(r.edges[probe].len(), 2, "probe jogs: {:?}", r.edges[probe]);

@@ -55,7 +55,8 @@ fn node_shape(node: &Node, r: Rect, style: Style) -> Vec<Mark> {
         Kind::Note => note(r, &node.name, style),
         Kind::Class | Kind::Interface | Kind::Enum => {
             let lettering = if is_abstract(node) { TextStyle::NameItalic } else { TextStyle::Name };
-            [vec![rect(r, &format!("class=\"{}\"", style.class(Role::Box)))], centred_labels(r, keywords(node), &node.name, lettering)].concat()
+            [vec![rect(r, &format!("class=\"{}\"", style.class(Role::Box)))], centred_labels(r, keywords(node), &node.name, lettering)]
+                .concat()
         }
     }
 }
@@ -125,7 +126,8 @@ fn container_marks(d: &Diagram, g: &Layout, n: usize) -> Vec<Rect> {
 
 /// Everything fixed before labels: leaf boxes, container outlines and lines.
 fn fixed_occupancy(d: &Diagram, g: &Layout, r: &Routes) -> Placer {
-    let leaves = d.nodes.iter().zip(&g.rects).filter(|(node, _)| node.children.is_empty() && node.kind != Kind::Root).map(|(_, &rect)| rect);
+    let leaves =
+        d.nodes.iter().zip(&g.rects).filter(|(node, _)| node.children.is_empty() && node.kind != Kind::Root).map(|(_, &rect)| rect);
     let outlines = (1..d.nodes.len()).filter(|&n| !d.nodes[n].children.is_empty()).flat_map(|n| container_marks(d, g, n));
     let placer = Placer::default().occupy_all(leaves).occupy_all(outlines);
     r.edges.iter().filter(|points| points.len() >= 2).fold(placer, |placer, points| placer.avoid_polyline(points))
@@ -135,11 +137,15 @@ fn fixed_occupancy(d: &Diagram, g: &Layout, r: &Routes) -> Placer {
 pub fn edge_labels(d: &Diagram, g: &Layout, r: &Routes) -> Vec<Vec<Mark>> {
     let placer = fixed_occupancy(d, g, r);
     let step = |placer: Placer, (edge, points): (&Edge, &Vec<Point>)| draw_edge_label(placer, edge, points);
-    d.edges.iter().zip(&r.edges).fold((placer, Vec::new()), |(placer, mut all), item| {
-        let (placer, marks) = step(placer, item);
-        all.push(marks);
-        (placer, all)
-    }).1
+    d.edges
+        .iter()
+        .zip(&r.edges)
+        .fold((placer, Vec::new()), |(placer, mut all), item| {
+            let (placer, marks) = step(placer, item);
+            all.push(marks);
+            (placer, all)
+        })
+        .1
 }
 
 pub fn render(d: &Diagram, g: &Layout, r: &Routes) -> String {

@@ -19,11 +19,11 @@
 //! beside the default's; `lettering_text_fits_its_boxes` checks that no text
 //! run in a lettering drawing sticks out of its box or note.
 
+use super::engine::{self, Engine};
 use crate::core::ends::{count, Counts};
 use crate::core::flow::{flow, passes, Flow};
 use crate::core::geometry::{Point, Rect};
 use crate::core::metrics::{assess, measure, merged_ends, read_labels, Metrics, Quality, Reading, Size};
-use super::engine::{self, Engine};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -53,7 +53,11 @@ type Totals = Vec<(String, usize, usize)>;
 
 /// One message per total above its budget.
 fn over_budget(totals: &Totals) -> Vec<String> {
-    totals.iter().filter(|(_, value, limit)| value > limit).map(|(name, value, limit)| format!("{name} rose to {value} (budget {limit})")).collect()
+    totals
+        .iter()
+        .filter(|(_, value, limit)| value > limit)
+        .map(|(name, value, limit)| format!("{name} rose to {value} (budget {limit})"))
+        .collect()
 }
 
 fn assert_within(totals: Totals) {
@@ -70,14 +74,16 @@ fn explained_engine() -> Option<Engine> {
 
 fn sources(kind: &str) -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(kind);
-    let mut found: Vec<PathBuf> = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "uml")).collect();
+    let mut found: Vec<PathBuf> =
+        fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "uml")).collect();
     found.sort();
     found
 }
 
 /// One row per golden file: `(kind/name, metrics, merged ends)`.
 fn rows(chosen: Option<Engine>) -> Vec<(String, Metrics, usize)> {
-    let kinds: [(&str, Lines); 3] = [("component", super::component::lines), ("package", super::package::lines), ("state", super::state::lines)];
+    let kinds: [(&str, Lines); 3] =
+        [("component", super::component::lines), ("package", super::package::lines), ("state", super::state::lines)];
     kinds
         .iter()
         .flat_map(|&(kind, lines)| {
@@ -99,8 +105,19 @@ fn lines_table(chosen: Option<Engine>) -> Totals {
     }
     let total: Metrics = rows.iter().map(|(_, m, _)| *m).sum();
     let merged: usize = rows.iter().map(|(_, _, merged)| merged).sum();
-    println!("TOTAL crossings {} overlaps {} bends {} merged {merged} over {} diagrams", total.crossings, total.overlaps, total.bends, rows.len());
-    let fields = [("crossings", total.crossings, CROSSINGS_BUDGET), ("overlaps", total.overlaps, OVERLAPS_BUDGET), ("bends", total.bends, BENDS_BUDGET), ("merged ends", merged, MERGED_BUDGET)];
+    println!(
+        "TOTAL crossings {} overlaps {} bends {} merged {merged} over {} diagrams",
+        total.crossings,
+        total.overlaps,
+        total.bends,
+        rows.len()
+    );
+    let fields = [
+        ("crossings", total.crossings, CROSSINGS_BUDGET),
+        ("overlaps", total.overlaps, OVERLAPS_BUDGET),
+        ("bends", total.bends, BENDS_BUDGET),
+        ("merged ends", merged, MERGED_BUDGET),
+    ];
     fields.into_iter().map(|(name, value, limit)| (name.to_string(), value, limit)).collect()
 }
 
@@ -116,8 +133,30 @@ type Scenes = fn(&str) -> crate::syntax::Res<crate::core::metrics::Scene>;
 /// over execution bars. Activity: one crossing in `edge-stacked-lanes`, and
 /// uneven drops after a branch whose siblings end, under a risen note, and
 /// between a while loop's merge and decision.
-const SEQUENCE_BUDGET: Quality = Quality { crossings: 0, overlaps: 0, bends: 0, through: 0, shapes: 11, label_lines: 0, label_shapes: 0, label_labels: 0, overflow: 0, uneven: 0 };
-const ACTIVITY_BUDGET: Quality = Quality { crossings: 1, overlaps: 0, bends: 93, through: 0, shapes: 0, label_lines: 0, label_shapes: 0, label_labels: 0, overflow: 0, uneven: 9 };
+const SEQUENCE_BUDGET: Quality = Quality {
+    crossings: 0,
+    overlaps: 0,
+    bends: 0,
+    through: 0,
+    shapes: 11,
+    label_lines: 0,
+    label_shapes: 0,
+    label_labels: 0,
+    overflow: 0,
+    uneven: 0,
+};
+const ACTIVITY_BUDGET: Quality = Quality {
+    crossings: 1,
+    overlaps: 0,
+    bends: 93,
+    through: 0,
+    shapes: 0,
+    label_lines: 0,
+    label_shapes: 0,
+    label_labels: 0,
+    overflow: 0,
+    uneven: 9,
+};
 
 fn scene_rows(kind: &str, scene: Scenes) -> Vec<(String, Quality)> {
     sources(kind)
@@ -150,7 +189,8 @@ fn within(kind: &str, total: Quality, budget: Quality) {
 
 #[test]
 fn sequence_and_activity_stay_within_budget() {
-    let kinds: [(&str, Scenes, Quality); 2] = [("sequence", super::sequence::scene, SEQUENCE_BUDGET), ("activity", super::activity::scene, ACTIVITY_BUDGET)];
+    let kinds: [(&str, Scenes, Quality); 2] =
+        [("sequence", super::sequence::scene, SEQUENCE_BUDGET), ("activity", super::activity::scene, ACTIVITY_BUDGET)];
     for (kind, scene, budget) in kinds {
         let rows = scene_rows(kind, scene);
         println!("{:36} cross over bends thru shape lab-line lab-shape lab-lab overflow uneven", "");
@@ -203,7 +243,10 @@ fn labels_table(chosen: Option<Engine>) -> Totals {
             .collect();
         println!("{:40} count on-line on-shape on-label ambiguous far distance", "");
         for (name, q) in rows.iter().filter(|(_, q)| q.count > 0) {
-            println!("{name:40} {:5} {:7} {:8} {:8} {:9} {:3} {:8}", q.count, q.on_lines, q.on_shapes, q.on_labels, q.ambiguous, q.far, q.distance);
+            println!(
+                "{name:40} {:5} {:7} {:8} {:8} {:9} {:3} {:8}",
+                q.count, q.on_lines, q.on_shapes, q.on_labels, q.ambiguous, q.far, q.distance
+            );
         }
         let total: Reading = rows.iter().map(|(_, q)| *q).sum();
         println!("TOTAL labels {kind} {total:?}");
@@ -354,7 +397,11 @@ const ACTIVITY_FLOW_BUDGET: (usize, usize) = (0, 0);
 
 /// The source with every note statement left out.
 fn without_notes(source: &str) -> String {
-    source.lines().filter(|l| !(l.trim_start().starts_with("note ") || l.trim_start().starts_with("note:"))).collect::<Vec<&str>>().join("\n")
+    source
+        .lines()
+        .filter(|l| !(l.trim_start().starts_with("note ") || l.trim_start().starts_with("note:")))
+        .collect::<Vec<&str>>()
+        .join("\n")
 }
 
 /// Boxes moved by more than half a grid step against the rest: each box's
@@ -362,7 +409,12 @@ fn without_notes(source: &str) -> String {
 /// note beside the whole drawing causes without distorting it. Empty boxes are
 /// left out. `vertical` false compares only across the page.
 fn moved(with: &[Rect], without: &[Rect], vertical: bool) -> usize {
-    let pairs: Vec<(f64, f64)> = with.iter().zip(without).filter(|(_, b)| b.w > 0.0).map(|(a, b)| (a.center().0 - b.center().0, a.center().1 - b.center().1)).collect();
+    let pairs: Vec<(f64, f64)> = with
+        .iter()
+        .zip(without)
+        .filter(|(_, b)| b.w > 0.0)
+        .map(|(a, b)| (a.center().0 - b.center().0, a.center().1 - b.center().1))
+        .collect();
     if pairs.is_empty() {
         return 0;
     }
@@ -456,7 +508,9 @@ fn activity_flow(source: &str) -> (usize, usize) {
 fn activity_flow_stays_within_budget() {
     let rows: Vec<(String, (usize, usize))> = sources("activity")
         .into_iter()
-        .map(|path| (format!("activity/{}", path.file_stem().unwrap().to_string_lossy()), activity_flow(&fs::read_to_string(&path).unwrap())))
+        .map(|path| {
+            (format!("activity/{}", path.file_stem().unwrap().to_string_lossy()), activity_flow(&fs::read_to_string(&path).unwrap()))
+        })
         .collect();
     println!("{:40} turned notes", "");
     for (name, (t, n)) in rows.iter().filter(|(_, (t, n))| t + n > 0) {
@@ -548,7 +602,8 @@ fn size_table(kinds: &[(&str, usize, usize, usize)], chosen: Option<Engine>) -> 
         }
         let (length, area) = rows.iter().fold((0, 0), |(l, a), (_, s)| (l + s.length, a + s.area));
         let wide = rows.iter().filter(|(_, s)| s.width > COLUMN).count();
-        let widest = rows.iter().max_by_key(|(_, s)| s.width).map(|(name, s)| format!("{name} {}x{}", s.width, s.height)).unwrap_or_default();
+        let widest =
+            rows.iter().max_by_key(|(_, s)| s.width).map(|(name, s)| format!("{name} {}x{}", s.width, s.height)).unwrap_or_default();
         println!("TOTAL size {kind} length {length} area {area} wider than {COLUMN} {wide} of {} widest {widest}", rows.len());
         let fields = [("line length", length, length_budget), ("area", area, area_budget), ("drawings too wide", wide, wide_budget)];
         totals.extend(fields.into_iter().map(|(name, value, limit)| (format!("{kind}: {name}"), value, limit)));
@@ -576,10 +631,19 @@ fn explain_size() {
     let (kind, file) = name.split_once('/').map_or((name.as_str(), None), |(kind, file)| (kind, Some(file)));
     let rows = size_rows(kind, explained_engine());
     for (row, s) in rows.iter().filter(|(row, _)| file.is_none_or(|_| *row == name)) {
-        println!("{row:40} length {:6}  frame {:5} x {:5}  area {:8}  aspect {:.2}{}", s.length, s.width, s.height, s.area, s.width as f64 / s.height.max(1) as f64, if s.width > COLUMN { "  wider than the column" } else { "" });
+        println!(
+            "{row:40} length {:6}  frame {:5} x {:5}  area {:8}  aspect {:.2}{}",
+            s.length,
+            s.width,
+            s.height,
+            s.area,
+            s.width as f64 / s.height.max(1) as f64,
+            if s.width > COLUMN { "  wider than the column" } else { "" }
+        );
     }
     let Some(file) = file else { return };
-    let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(kind).join(format!("{file}.uml"))).unwrap();
+    let source =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(kind).join(format!("{file}.uml"))).unwrap();
     let lines = match kind {
         "component" => super::component::lines(&source, explained_engine()),
         "package" => super::package::lines(&source, explained_engine()),
@@ -588,7 +652,12 @@ fn explain_size() {
         _ => super::activity::scene(&source).map(|s| s.lines),
     };
     for (i, line) in lines.unwrap().iter().enumerate() {
-        println!("{i:3}: length {:7.1}  from {:?} to {:?}", crate::core::metrics::length(line), line.first().unwrap(), line.last().unwrap());
+        println!(
+            "{i:3}: length {:7.1}  from {:?} to {:?}",
+            crate::core::metrics::length(line),
+            line.first().unwrap(),
+            line.last().unwrap()
+        );
     }
 }
 
@@ -605,11 +674,19 @@ fn network_simplex_draws_shorter_lines_where_the_engines_differ() {
     for source in [flat.as_str(), nested] {
         let (longest, simplex) = (drawn(source, "longest-path"), drawn(source, "network-simplex"));
         println!("longest-path {longest:?}\nnetwork-simplex {simplex:?}");
-        assert!(simplex.length < longest.length, "line length {} under network-simplex, {} under longest-path", simplex.length, longest.length);
+        assert!(
+            simplex.length < longest.length,
+            "line length {} under network-simplex, {} under longest-path",
+            simplex.length,
+            longest.length
+        );
         assert_eq!(super::component::size(source, None).unwrap(), longest, "the default engine is longest path");
     }
     let (longest, simplex) = (drawn(nested, "longest-path"), drawn(nested, "network-simplex"));
-    assert!(simplex.width < longest.width && simplex.area < longest.area, "nested: {simplex:?} under network-simplex, {longest:?} under longest-path");
+    assert!(
+        simplex.width < longest.width && simplex.area < longest.area,
+        "nested: {simplex:?} under network-simplex, {longest:?} under longest-path"
+    );
 }
 
 /// The tables measured per layout engine: every measure of component, package
@@ -620,14 +697,19 @@ const ENGINE_TABLES: [fn(Option<Engine>) -> Totals; 5] = [lines_table, labels_ta
 fn compared_engines(names: &str) -> Vec<Engine> {
     match names.trim() {
         "all" => engine::ENGINES.to_vec(),
-        names => names.split(',').map(str::trim).map(|name| engine::named(name).unwrap_or_else(|| panic!("{}", engine::unknown(name)))).collect(),
+        names => {
+            names.split(',').map(str::trim).map(|name| engine::named(name).unwrap_or_else(|| panic!("{}", engine::unknown(name)))).collect()
+        }
     }
 }
 
 /// The summary: one row per measure, one column per engine, then the budget.
 fn summary(engines: &[Engine], totals: &[Totals]) -> Vec<String> {
-    let header = engines.iter().fold(format!("{:44}", "measure"), |line, engine| format!("{line} {:>16}", engine.name)) + &format!(" {:>8}", "budget");
-    let rows = totals[0].iter().enumerate().map(|(i, (name, _, limit))| totals.iter().fold(format!("{name:44}"), |line, t| format!("{line} {:>16}", t[i].1)) + &format!(" {limit:>8}"));
+    let header = engines.iter().fold(format!("{:44}", "measure"), |line, engine| format!("{line} {:>16}", engine.name))
+        + &format!(" {:>8}", "budget");
+    let rows = totals[0].iter().enumerate().map(|(i, (name, _, limit))| {
+        totals.iter().fold(format!("{name:44}"), |line, t| format!("{line} {:>16}", t[i].1)) + &format!(" {limit:>8}")
+    });
     std::iter::once(header).chain(rows).collect()
 }
 
@@ -663,7 +745,8 @@ fn engine_names_select_engines_for_comparison() {
 
 /// The sequence and activity totals as `Totals`, against their budgets.
 fn scene_table() -> Totals {
-    let kinds: [(&str, Scenes, Quality); 2] = [("sequence", super::sequence::scene, SEQUENCE_BUDGET), ("activity", super::activity::scene, ACTIVITY_BUDGET)];
+    let kinds: [(&str, Scenes, Quality); 2] =
+        [("sequence", super::sequence::scene, SEQUENCE_BUDGET), ("activity", super::activity::scene, ACTIVITY_BUDGET)];
     kinds
         .into_iter()
         .flat_map(|(kind, scene, budget)| {
@@ -803,8 +886,12 @@ fn misfits(svg: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|run| {
             let (cx, cy) = (run.ink.x + run.ink.w / 2.0, run.ink.y + run.ink.h / 2.0);
-            let holder = boxes.iter().filter(|b| cx > b.x && cx < b.right() && cy > b.y && cy < b.bottom()).min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))?;
-            let fits = run.ink.x >= holder.x && run.ink.right() <= holder.right() && run.ink.y >= holder.y && run.ink.bottom() <= holder.bottom();
+            let holder = boxes
+                .iter()
+                .filter(|b| cx > b.x && cx < b.right() && cy > b.y && cy < b.bottom())
+                .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))?;
+            let fits =
+                run.ink.x >= holder.x && run.ink.right() <= holder.right() && run.ink.y >= holder.y && run.ink.bottom() <= holder.bottom();
             (!fits).then(|| format!("{:?} {:?} in {:?}", run.text, run.ink, holder))
         })
         .collect()
@@ -824,7 +911,8 @@ fn lettering_text_fits_its_boxes() {
             let (plain, lettered) = (crate::render(&source).unwrap(), crate::render_with(&source, &lettering).unwrap());
             runs += text_runs(&lettered).len();
             let letters = |svg: &str| {
-                let mut all: Vec<char> = text_runs(svg).iter().flat_map(|run| run.text.chars().filter(|c| !c.is_whitespace()).collect::<Vec<char>>()).collect();
+                let mut all: Vec<char> =
+                    text_runs(svg).iter().flat_map(|run| run.text.chars().filter(|c| !c.is_whitespace()).collect::<Vec<char>>()).collect();
                 all.sort_unstable();
                 all
             };

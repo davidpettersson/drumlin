@@ -137,5 +137,8 @@ fn the_default_engine_option_draws_like_no_option() {
     let source = "diagram state\n[*] --> A\nA --> B";
     assert_eq!(drumlin::render_with(source, &options), drumlin::render(source));
     let unknown = "diagram state\nlayout dot\n[*] --> A";
-    assert_eq!(drumlin::render_with(unknown, &options).unwrap_err(), "2:8: error: unknown layout engine `dot`; the engines are `longest-path`, `network-simplex`");
+    assert_eq!(
+        drumlin::render_with(unknown, &options).unwrap_err(),
+        "2:8: error: unknown layout engine `dot`; the engines are `longest-path`, `network-simplex`"
+    );
 }

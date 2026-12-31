@@ -80,7 +80,15 @@ impl Frame {
     /// are the two boxes of each line.
     pub fn room(&self, rects: &[Rect], growable: Vec<bool>, ends: Vec<(usize, usize)>) -> Room {
         let within = self.parents.iter().map(|parent| parent.map_or(rects[0], |p| content(rects[p], self.insets[p], 8.0)));
-        Room { direction: self.direction, growable, parents: self.parents.clone(), within: within.collect(), keep_out: Vec::new(), via: vec![None; ends.len()], ends }
+        Room {
+            direction: self.direction,
+            growable,
+            parents: self.parents.clone(),
+            within: within.collect(),
+            keep_out: Vec::new(),
+            via: vec![None; ends.len()],
+            ends,
+        }
     }
 }
 
@@ -101,7 +109,13 @@ pub(super) fn fans(room: &Align, rects: &[Rect], links: &[(usize, usize)]) -> Al
 /// in the way. Lining up leaders must also add no bends; a fan may, to meet the
 /// middles. `led_fits` is the kind's own condition on the leaders,
 /// and `fan_first` settles which of two good ones is drawn.
-pub(super) fn keep_aligned(start: (Layout, Standing), led: (Layout, Standing), fan: (Layout, Standing), led_fits: bool, fan_first: impl FnOnce(&Layout, &Layout) -> bool) -> Layout {
+pub(super) fn keep_aligned(
+    start: (Layout, Standing),
+    led: (Layout, Standing),
+    fan: (Layout, Standing),
+    led_fits: bool,
+    fan_first: impl FnOnce(&Layout, &Layout) -> bool,
+) -> Layout {
     // Compared as a tuple: failures first, then crossings.
     let graver = |s: &Standing| (s.failed, s.crossings);
     let holds = |s: &Standing| graver(s) <= graver(&start.1);

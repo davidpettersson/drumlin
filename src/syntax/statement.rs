@@ -83,8 +83,13 @@ mod tests {
     fn a_header_gives_its_title_or_names_the_problem() {
         assert_eq!(header_title(&toks("diagram state \"Door\""), "state"), Ok(Some("Door".to_string())));
         assert_eq!(header_title(&toks("diagram state"), "state"), Ok(None));
-        assert_eq!(header_title(&toks("diagram package"), "state"), Err("1:1: error: the `diagram` header must be the first statement".to_string()));
-        assert!(header_title(&toks("diagram timing"), "state").unwrap_err().starts_with("1:1: error: diagram kind `timing` is not implemented"));
+        assert_eq!(
+            header_title(&toks("diagram package"), "state"),
+            Err("1:1: error: the `diagram` header must be the first statement".to_string())
+        );
+        assert!(header_title(&toks("diagram timing"), "state")
+            .unwrap_err()
+            .starts_with("1:1: error: diagram kind `timing` is not implemented"));
         assert_eq!(header_title(&toks("diagram {"), "state"), Err("1:1: error: expected a diagram kind".to_string()));
     }
 

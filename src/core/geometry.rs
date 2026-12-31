@@ -49,7 +49,15 @@ impl Rect {
 /// span are joined across the middle of what they share.
 pub fn note_link(note: Rect, target: Rect) -> [Point; 2] {
     let shared = |a0: f64, a1: f64, b0: f64, b1: f64| (a0.max(b0) < a1.min(b1)).then(|| (a0.max(b0) + a1.min(b1)) / 2.0);
-    let facing = |a0: f64, a1: f64, b0: f64, b1: f64| if a1 <= b0 { (a1, b0) } else if b1 <= a0 { (a0, b1) } else { ((a0 + a1) / 2.0, (b0 + b1) / 2.0) };
+    let facing = |a0: f64, a1: f64, b0: f64, b1: f64| {
+        if a1 <= b0 {
+            (a1, b0)
+        } else if b1 <= a0 {
+            (a0, b1)
+        } else {
+            ((a0 + a1) / 2.0, (b0 + b1) / 2.0)
+        }
+    };
     match (shared(note.y, note.bottom(), target.y, target.bottom()), shared(note.x, note.right(), target.x, target.right())) {
         (Some(y), _) => {
             let (a, b) = facing(note.x, note.right(), target.x, target.right());
@@ -60,7 +68,10 @@ pub fn note_link(note: Rect, target: Rect) -> [Point; 2] {
             [(x, a), (x, b)]
         }
         (None, None) => {
-            let corner = (if note.right() <= target.x { note.right() } else { note.x }, if note.bottom() <= target.y { note.bottom() } else { note.y });
+            let corner = (
+                if note.right() <= target.x { note.right() } else { note.x },
+                if note.bottom() <= target.y { note.bottom() } else { note.y },
+            );
             [corner, (corner.0.clamp(target.x, target.right()), corner.1.clamp(target.y, target.bottom()))]
         }
     }
@@ -103,7 +114,11 @@ pub fn side_point(r: Rect, side: Side, coord: f64) -> Point {
 /// The position of `point` along `side`: y for left and right, x for top and
 /// bottom.
 pub fn along_side(point: Point, side: Side) -> f64 {
-    if side.is_vertical_edge() { point.1 } else { point.0 }
+    if side.is_vertical_edge() {
+        point.1
+    } else {
+        point.0
+    }
 }
 
 /// The middle of `side` of `r`, whose top boundary lies at `top` (below a tab,

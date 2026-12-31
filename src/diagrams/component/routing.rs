@@ -14,7 +14,10 @@ use crate::core::glyphs::ARROWHEAD;
 use crate::core::grow::{self, Room};
 use crate::core::layered::Layout;
 use crate::core::metrics::{measure, Standing};
-use crate::core::router::{self, boundary_strips, facing, lone, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
+use crate::core::router::{
+    self, boundary_strips, facing, lone, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips,
+    Terminal,
+};
 use crate::core::text::{name_width, small_width};
 use crate::diagrams::boxes::{self, Frame};
 
@@ -36,7 +39,10 @@ pub struct Routes {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Holder {
     /// `end` is 0 for the edge's `from` and 1 for its `to`.
-    Edge { edge: usize, end: usize },
+    Edge {
+        edge: usize,
+        end: usize,
+    },
     Stub,
     Port(usize),
 }
@@ -56,7 +62,11 @@ fn is_package(d: &Diagram, n: usize) -> bool {
 
 fn body_top(d: &Diagram, g: &Layout, n: usize) -> f64 {
     let r = g.rects[n];
-    if is_package(d, n) { r.y + PACKAGE_TAB } else { r.y }
+    if is_package(d, n) {
+        r.y + PACKAGE_TAB
+    } else {
+        r.y
+    }
 }
 
 /// The point of a slot on its box. A package's top side is below its tab.
@@ -86,7 +96,11 @@ fn tab_clear(g: &Layout, d: &Diagram, node: usize, side: Side, hi: f64, lo: f64)
     package_parent.map_or(lo, |parent| {
         let p = g.rects[parent];
         let tab_right = p.x + name_width(&d.nodes[parent].name) + 24.0;
-        if g.rects[node].y - (p.y + PACKAGE_TAB) <= 32.0 && tab_right + 16.0 < hi { lo.max(tab_right + 16.0) } else { lo }
+        if g.rects[node].y - (p.y + PACKAGE_TAB) <= 32.0 && tab_right + 16.0 < hi {
+            lo.max(tab_right + 16.0)
+        } else {
+            lo
+        }
     })
 }
 
@@ -117,65 +131,87 @@ fn edge_sides(d: &Diagram, g: &Layout, edge: &Edge) -> (Side, Side) {
 /// facing side.
 fn secondary_sides(d: &Diagram, g: &Layout) -> Vec<(Side, Side)> {
     let facing: Vec<(Side, Side)> = d.edges.iter().map(|edge| edge_sides(d, g, edge)).collect();
-    let mut taken: Vec<(usize, Side)> = d.stubs.iter().filter_map(|stub| match stub.at {
-        End::Node(n) => Some((n, stub_side(d, stub))),
-        End::Port(_) => None,
-    }).chain(d.ports.iter().enumerate().map(|(p, port)| (port.owner, d.port_side(p)))).collect();
+    let mut taken: Vec<(usize, Side)> = d
+        .stubs
+        .iter()
+        .filter_map(|stub| match stub.at {
+            End::Node(n) => Some((n, stub_side(d, stub))),
+            End::Port(_) => None,
+        })
+        .chain(d.ports.iter().enumerate().map(|(p, port)| (port.owner, d.port_side(p))))
+        .collect();
     for (edge, &(a, b)) in d.edges.iter().zip(&facing) {
-        if let End::Node(n) = edge.from { taken.push((n, a)); }
-        if let End::Node(n) = edge.to { taken.push((n, b)); }
+        if let End::Node(n) = edge.from {
+            taken.push((n, a));
+        }
+        if let End::Node(n) = edge.to {
+            taken.push((n, b));
+        }
     }
     let leaf = |n: usize| d.nodes[n].kind == Kind::Component && d.nodes[n].children.is_empty();
-    (0..d.edges.len()).map(|e| {
-        let edge = &d.edges[e];
-        let (End::Node(from), End::Node(to)) = (edge.from, edge.to) else { return facing[e] };
-        if edge.kind != EdgeKind::Dashed || from == to {
-            return facing[e];
-        }
-        let (ca, cb) = (g.rects[from].center(), g.rects[to].center());
-        let between = Rect { x: ca.0.min(cb.0), y: ca.1.min(cb.1), w: (ca.0 - cb.0).abs().max(1.0), h: (ca.1 - cb.1).abs().max(1.0) };
-        // A box linked to either end belongs to its fan or chain; a line past
-        // a box it has nothing to do with is the one that must go round.
-        let linked = |n: usize| d.edges.iter().any(|other| [(other.from, other.to), (other.to, other.from)].iter().any(|&(x, y)| d.owner(x) == n && (d.owner(y) == from || d.owner(y) == to)));
-        let blocked = (1..d.nodes.len()).any(|n| n != from && n != to && leaf(n) && !linked(n) && g.rects[n].intersects(&between));
-        // Only boxes that overlap across the flow: their line would run
-        // straight if nothing stood between, so it must go round one side.
-        let (ra, rb) = (g.rects[from], g.rects[to]);
-        let overlap = match d.direction {
-            Direction::Down => ra.x < rb.right() && rb.x < ra.right(),
-            Direction::Right => ra.y < rb.bottom() && rb.y < ra.bottom(),
-        };
-        if !blocked || !overlap {
-            return facing[e];
-        }
-        let count = |taken: &[(usize, Side)], n: usize, side: Side| taken.iter().filter(|&&t| t == (n, side)).count();
-        let moved = |n: usize, side: Side, far: usize, taken: &[(usize, Side)]| -> Option<Side> {
-            if !leaf(n) || count(taken, n, side) < 2 {
-                return None;
+    (0..d.edges.len())
+        .map(|e| {
+            let edge = &d.edges[e];
+            let (End::Node(from), End::Node(to)) = (edge.from, edge.to) else { return facing[e] };
+            if edge.kind != EdgeKind::Dashed || from == to {
+                return facing[e];
             }
-            let (own, other) = (g.rects[n], g.rects[far]);
-            let (low, high, before) = if side.is_vertical_edge() { (Side::Top, Side::Bottom, other.bottom() <= own.y) } else { (Side::Left, Side::Right, other.right() <= own.x) };
-            let order = if before { [low, high] } else { [high, low] };
-            order.into_iter().find(|&s| count(taken, n, s) == 0)
-        };
-        let (a, b) = facing[e];
-        if let Some(s) = moved(from, a, to, &taken) {
-            let k = taken.iter().position(|&t| t == (from, a)).expect("taken");
-            taken[k] = (from, s);
-            (s, b)
-        } else if let Some(s) = moved(to, b, from, &taken) {
-            let k = taken.iter().position(|&t| t == (to, b)).expect("taken");
-            taken[k] = (to, s);
-            (a, s)
-        } else {
-            facing[e]
-        }
-    }).collect()
+            let (ca, cb) = (g.rects[from].center(), g.rects[to].center());
+            let between = Rect { x: ca.0.min(cb.0), y: ca.1.min(cb.1), w: (ca.0 - cb.0).abs().max(1.0), h: (ca.1 - cb.1).abs().max(1.0) };
+            // A box linked to either end belongs to its fan or chain; a line past
+            // a box it has nothing to do with is the one that must go round.
+            let linked = |n: usize| {
+                d.edges.iter().any(|other| {
+                    [(other.from, other.to), (other.to, other.from)]
+                        .iter()
+                        .any(|&(x, y)| d.owner(x) == n && (d.owner(y) == from || d.owner(y) == to))
+                })
+            };
+            let blocked = (1..d.nodes.len()).any(|n| n != from && n != to && leaf(n) && !linked(n) && g.rects[n].intersects(&between));
+            // Only boxes that overlap across the flow: their line would run
+            // straight if nothing stood between, so it must go round one side.
+            let (ra, rb) = (g.rects[from], g.rects[to]);
+            let overlap = match d.direction {
+                Direction::Down => ra.x < rb.right() && rb.x < ra.right(),
+                Direction::Right => ra.y < rb.bottom() && rb.y < ra.bottom(),
+            };
+            if !blocked || !overlap {
+                return facing[e];
+            }
+            let count = |taken: &[(usize, Side)], n: usize, side: Side| taken.iter().filter(|&&t| t == (n, side)).count();
+            let moved = |n: usize, side: Side, far: usize, taken: &[(usize, Side)]| -> Option<Side> {
+                if !leaf(n) || count(taken, n, side) < 2 {
+                    return None;
+                }
+                let (own, other) = (g.rects[n], g.rects[far]);
+                let (low, high, before) = if side.is_vertical_edge() {
+                    (Side::Top, Side::Bottom, other.bottom() <= own.y)
+                } else {
+                    (Side::Left, Side::Right, other.right() <= own.x)
+                };
+                let order = if before { [low, high] } else { [high, low] };
+                order.into_iter().find(|&s| count(taken, n, s) == 0)
+            };
+            let (a, b) = facing[e];
+            if let Some(s) = moved(from, a, to, &taken) {
+                let k = taken.iter().position(|&t| t == (from, a)).expect("taken");
+                taken[k] = (from, s);
+                (s, b)
+            } else if let Some(s) = moved(to, b, from, &taken) {
+                let k = taken.iter().position(|&t| t == (to, b)).expect("taken");
+                taken[k] = (to, s);
+                (a, s)
+            } else {
+                facing[e]
+            }
+        })
+        .collect()
 }
 
 /// Creates one slot per port, node stub and node-attached edge end.
 fn allocate(d: &Diagram, g: &Layout) -> Slots {
-    let port_slots = d.ports.iter().enumerate().map(|(p, port)| (Slot::centred(port.owner, d.port_side(p), g.rects[port.owner]), Holder::Port(p)));
+    let port_slots =
+        d.ports.iter().enumerate().map(|(p, port)| (Slot::centred(port.owner, d.port_side(p), g.rects[port.owner]), Holder::Port(p)));
     let (mut slots, mut holders): (Vec<Slot>, Vec<Holder>) = port_slots.unzip();
     let port_slot: Vec<usize> = (0..d.ports.len()).collect();
     let stub_slot: Vec<Option<usize>> = d
@@ -260,7 +296,9 @@ fn leaving_sides(d: &Diagram, table: &Slots) -> Vec<(usize, Side)> {
         let ends = [(edge.from, a, edge.to), (edge.to, b, edge.from)];
         ends.into_iter().flat_map(move |(end, slot, other)| {
             let side = table.slots[slot].side;
-            std::iter::successors(d.nodes[d.owner(end)].parent, move |&p| d.nodes[p].parent).filter(move |&p| p != 0 && !d.contains(p, d.owner(other))).map(move |p| (p, side))
+            std::iter::successors(d.nodes[d.owner(end)].parent, move |&p| d.nodes[p].parent)
+                .filter(move |&p| p != 0 && !d.contains(p, d.owner(other)))
+                .map(move |p| (p, side))
         })
     });
     let mut found: Vec<(usize, Side)> = crossing.collect();
@@ -316,7 +354,9 @@ fn centre_groups(d: &Diagram, g: &Layout, table: &Slots, slots: Vec<Slot>, wante
     };
     // A port follows its inner ends, so only lines between boxes count.
     let to_box = |i: usize| matches!(table.holders[i], Holder::Edge { edge, end } if matches!(if end == 0 { d.edges[edge].to } else { d.edges[edge].from }, End::Node(_)));
-    let straight = |group: &[(usize, f64)], slots: &[Slot]| group.iter().filter(|&&(i, _)| to_box(i) && (slots[i].coord - wanted(slots, i)).abs() < 0.5).count();
+    let straight = |group: &[(usize, f64)], slots: &[Slot]| {
+        group.iter().filter(|&&(i, _)| to_box(i) && (slots[i].coord - wanted(slots, i)).abs() < 0.5).count()
+    };
     let all = with(&slots, &vec![true; groups.len()]);
     let mut chosen: Vec<bool> = groups.iter().map(|group| straight(group, &all) >= straight(group, &slots)).collect();
     // A group that counted on a neighbour that stays as settled is judged again.
@@ -337,14 +377,20 @@ fn centre_groups(d: &Diagram, g: &Layout, table: &Slots, slots: Vec<Slot>, wante
 fn settle(d: &Diagram, g: &Layout, table: Slots) -> Slots {
     let leaving = leaving_sides(d, &table);
     let wanted = |slots: &[Slot], i: usize| match table.holders[i] {
-        _ if alone_on_side(&table, d, slots, &leaving, i) && !matches!(table.holders[i], Holder::Port(p) if delegates(d, p)) => middle(g, d, slots[i].item, slots[i].side),
+        _ if alone_on_side(&table, d, slots, &leaving, i) && !matches!(table.holders[i], Holder::Port(p) if delegates(d, p)) => {
+            middle(g, d, slots[i].item, slots[i].side)
+        }
         Holder::Edge { edge, end } => along_side(side_point(g, d, &slots[table.ends[edge][1 - end]]), slots[i].side),
         // A stub yields the middle of a side to the lines that share it, going
         // to the end its name faces (above the ball on a left or right side,
         // right of it on a top or bottom side), so the name keeps out of their way.
         Holder::Stub if slots.iter().enumerate().any(|(j, s)| j != i && s.item == slots[i].item && s.side == slots[i].side) => {
             let (lo, hi) = side_range(g, d, slots[i].item, slots[i].side, SLOT_INSET);
-            if slots[i].side.is_vertical_edge() { lo } else { hi }
+            if slots[i].side.is_vertical_edge() {
+                lo
+            } else {
+                hi
+            }
         }
         Holder::Stub => slots[i].coord,
         Holder::Port(p) => port_target(d, g, &table, slots, i, p),
@@ -356,7 +402,10 @@ fn settle(d: &Diagram, g: &Layout, table: Slots) -> Slots {
         let i = table.port_slot[p];
         let (lo, hi) = side_range(g, d, slots[i].item, slots[i].side, SLOT_INSET);
         let target = snap(port_target(d, g, &table, &slots, i, p)).clamp(lo, hi.max(lo));
-        let free = slots.iter().enumerate().all(|(j, s)| j == i || s.item != slots[i].item || s.side != slots[i].side || (s.coord - target).abs() >= SLOT);
+        let free = slots
+            .iter()
+            .enumerate()
+            .all(|(j, s)| j == i || s.item != slots[i].item || s.side != slots[i].side || (s.coord - target).abs() >= SLOT);
         if free {
             slots[i].coord = target;
         }
@@ -367,7 +416,9 @@ fn settle(d: &Diagram, g: &Layout, table: Slots) -> Slots {
         .edges
         .iter()
         .zip(&table.ends)
-        .filter(|(edge, &[i, j])| is_plain(edge) && !alone_on_side(&table, d, &table.slots, &leaving, i) && !alone_on_side(&table, d, &table.slots, &leaving, j))
+        .filter(|(edge, &[i, j])| {
+            is_plain(edge) && !alone_on_side(&table, d, &table.slots, &leaving, i) && !alone_on_side(&table, d, &table.slots, &leaving, j)
+        })
         .fold(followed, |slots, (_, &[i, j])| straighten(slots, i, j, &g.rects, SLOT));
     Slots { slots, ..table }
 }
@@ -419,7 +470,11 @@ fn terminals(d: &Diagram, g: &Layout, table: &Slots, slides: &[(f64, f64)], e: u
     if (far.stem.0 - near.stem.0) * dx + (far.stem.1 - near.stem.1) * dy < 0.0 {
         return (plain[0], plain[1]);
     }
-    if index == 0 { (near, far) } else { (far, near) }
+    if index == 0 {
+        (near, far)
+    } else {
+        (far, near)
+    }
 }
 
 /// A terminal for an edge end, whose first run reaches at least `run`. An end on
@@ -442,7 +497,9 @@ fn terminal(d: &Diagram, g: &Layout, table: &Slots, slides: &[(f64, f64)], e: us
             // would pull it out of the fan. Moving an end off a crowded side
             // leaves that side tidier.
             let other = table.ends[e][1 - index];
-            let free = d.nodes[n].children.is_empty() && !(lone(&table.slots, slot) && !lone(&table.slots, other)) && d.edges[e].kind != EdgeKind::NoteLink;
+            let free = d.nodes[n].children.is_empty()
+                && !(lone(&table.slots, slot) && !lone(&table.slots, other))
+                && d.edges[e].kind != EdgeKind::NoteLink;
             // Every end knows its box, so an end left alone can return to the
             // middle. It may move only to a side that holds no stub or port.
             let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom].map(|side| free && !fixtures(d, n).contains(&side));
@@ -454,7 +511,10 @@ fn terminal(d: &Diagram, g: &Layout, table: &Slots, slides: &[(f64, f64)], e: us
 /// Whether an end may move to another side of its box to turn a Z into an L:
 /// plain leaf components, whose sides hold no stub or port.
 fn movable(d: &Diagram, n: usize) -> bool {
-    d.nodes[n].kind == Kind::Component && d.nodes[n].children.is_empty() && d.nodes[n].ports.is_empty() && !d.stubs.iter().any(|stub| d.owner(stub.at) == n)
+    d.nodes[n].kind == Kind::Component
+        && d.nodes[n].children.is_empty()
+        && d.nodes[n].ports.is_empty()
+        && !d.stubs.iter().any(|stub| d.owner(stub.at) == n)
 }
 
 /// The sides of node `n` that hold a stub or a port.
@@ -492,7 +552,8 @@ fn stub_obstacles(d: &Diagram, geometry: &StubGeom) -> [Rect; 2] {
     let reach = STUB + stub_port_label(d, stub);
     let tip = (base.0 + dx * reach, base.1 + dy * reach);
     let far = (tip.0 + dx * 14.0, tip.1 + dy * 14.0);
-    let line = Rect { x: base.0.min(far.0) - 8.0, y: base.1.min(far.1) - 8.0, w: (base.0 - far.0).abs() + 16.0, h: (base.1 - far.1).abs() + 16.0 };
+    let line =
+        Rect { x: base.0.min(far.0) - 8.0, y: base.1.min(far.1) - 8.0, w: (base.0 - far.0).abs() + 16.0, h: (base.1 - far.1).abs() + 16.0 };
     let label = small_width(&stub.interface);
     let ball = (tip.0 + dx * 6.0, tip.1 + dy * 6.0);
     // The name's box overlaps the line's, so no connector squeezes between a
@@ -534,14 +595,21 @@ fn connection(d: &Diagram, g: &Layout, table: &Slots, slides: &[(f64, f64)], stu
     // way (Drawing principles, Lines: give long lines room).
     let at_side = |end: End| matches!(end, End::Node(_));
     let ends_on = |n: usize| (n == a && at_side(d.edges[e].from)) || (n == b && at_side(d.edges[e].to));
-    let beside = solid.iter().copied().filter(|&n| !d.nodes[n].children.is_empty() && !ends_on(n)).map(|n| (g.rects[n], crate::core::flow::CONTAINER_CLEARANCE));
+    let beside = solid
+        .iter()
+        .copied()
+        .filter(|&n| !d.nodes[n].children.is_empty() && !ends_on(n))
+        .map(|n| (g.rects[n], crate::core::flow::CONTAINER_CLEARANCE));
     let room = room_strips(beside.collect());
     let strips = boundary_strips(containers.iter().map(|&n| (g.rects[n], body_top(d, g, n))));
     Connection {
         from,
         to,
         obstacles: stubs.iter().copied().chain(walls).chain(tabs).chain(names).collect(),
-        strips: Strips { vertical: strips.vertical.into_iter().chain(room.vertical).collect(), horizontal: strips.horizontal.into_iter().chain(room.horizontal).collect() },
+        strips: Strips {
+            vertical: strips.vertical.into_iter().chain(room.vertical).collect(),
+            horizontal: strips.horizontal.into_iter().chain(room.horizontal).collect(),
+        },
     }
 }
 
@@ -556,7 +624,8 @@ fn port_geometry(d: &Diagram, g: &Layout, table: &Slots) -> Vec<PortGeom> {
 /// or at ports.
 pub fn aligned(d: &Diagram, g: Layout) -> Layout {
     let room = alignment(d, &g, false);
-    let links: Vec<(usize, usize)> = d.edges.iter().filter(|e| e.kind != EdgeKind::NoteLink).map(|e| (d.owner(e.from), d.owner(e.to))).collect();
+    let links: Vec<(usize, usize)> =
+        d.edges.iter().filter(|e| e.kind != EdgeKind::NoteLink).map(|e| (d.owner(e.from), d.owner(e.to))).collect();
     let fallback = boxes::fans(&room, &g.rects, &links);
     let standing = |l: &Layout| {
         let r = routed(d, l, false);
@@ -576,12 +645,16 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
     // A tie in bends is broken after box growth, which may still straighten a
     // line that one of them left with a jog (the leaders on a further tie).
     let grown_bends = |l: &Layout| measure(&routed(d, &grown(d, l.clone()), false).edges).bends;
-    let straighter = |led: &Layout, fan: &Layout| b.bends < a.bends || (a.bends == b.bends && led.rects != fan.rects && grown_bends(fan) < grown_bends(led));
+    let straighter = |led: &Layout, fan: &Layout| {
+        b.bends < a.bends || (a.bends == b.bends && led.rects != fan.rects && grown_bends(fan) < grown_bends(led))
+    };
     // An end crowded at a corner reads worse than a bend
     // (Drawing principles, When rules conflict: unambiguous reading first), so
     // leaders may not bring ends nearer the corners either (Lines: keep ends
     // off corners).
-    boxes::keep_aligned((g, start.0), (led, a), (fan, b), crowd_led <= start.1, |led, fan| crowd_fan < crowd_led || (crowd_fan == crowd_led && straighter(led, fan)))
+    boxes::keep_aligned((g, start.0), (led, a), (fan, b), crowd_led <= start.1, |led, fan| {
+        crowd_fan < crowd_led || (crowd_fan == crowd_led && straighter(led, fan))
+    })
 }
 
 /// The boxes a delegating port joins: the one box inside its owner that its
@@ -602,7 +675,11 @@ fn port_partner(d: &Diagram, p: usize, inside: bool) -> Option<usize> {
         .collect();
     found.sort_unstable();
     found.dedup();
-    if let [only] = found[..] { Some(only) } else { None }
+    if let [only] = found[..] {
+        Some(only)
+    } else {
+        None
+    }
 }
 
 /// The links between boxes that alignment follows, with every port that
@@ -659,14 +736,19 @@ fn alignment(d: &Diagram, g: &Layout, onward: bool) -> Align {
                     })
                     .filter(|&n| n != slot.item && d.contains(slot.item, n))
                     .collect();
-                if let [only] = inner[..] { only } else { slot.item }
+                if let [only] = inner[..] {
+                    only
+                } else {
+                    slot.item
+                }
             }
             _ => slot.item,
         };
         (alone && across(slot.side)).then_some(Reach { node, lo: slot.coord, hi: slot.coord })
     };
     let apart = |a: usize, b: usize| !d.contains(a, b) && !d.contains(b, a);
-    let mut pulls: Vec<(Reach, Reach)> = kept.iter().filter_map(|&e| Some((reach(e, 0)?, reach(e, 1)?))).filter(|(a, b)| apart(a.node, b.node)).collect();
+    let mut pulls: Vec<(Reach, Reach)> =
+        kept.iter().filter_map(|&e| Some((reach(e, 0)?, reach(e, 1)?))).filter(|(a, b)| apart(a.node, b.node)).collect();
     let lone: Vec<(usize, usize)> = pulls.iter().map(|(a, b)| (a.node, b.node)).collect();
     // A line that leaves a delegating port carries the spine on beyond its
     // container (Drawing principles, Flow: keep the spine on one line). Where
@@ -682,7 +764,8 @@ fn alignment(d: &Diagram, g: &Layout, onward: bool) -> Align {
             Reach { node: slot.item, lo, hi }
         })
     };
-    let spine_port = |e: usize, index: usize| matches!(if index == 0 { d.edges[e].from } else { d.edges[e].to }, End::Port(p) if delegates(d, p));
+    let spine_port =
+        |e: usize, index: usize| matches!(if index == 0 { d.edges[e].from } else { d.edges[e].to }, End::Port(p) if delegates(d, p));
     for &e in kept.iter().filter(|_| onward) {
         for index in [0, 1] {
             if !spine_port(e, index) {
@@ -740,7 +823,11 @@ pub fn arranged(d: &Diagram) -> Layout {
     }
     let roomy = arranged_with(d, true);
     let (a, fewer) = standing(&roomy);
-    if fewer < crowd && a.no_worse(&b) { roomy } else { tight }
+    if fewer < crowd && a.no_worse(&b) {
+        roomy
+    } else {
+        tight
+    }
 }
 
 /// Connector ends at a box's side that sit nearer a corner than `SLOT_INSET`,
@@ -776,22 +863,37 @@ fn crowding(d: &Diagram, g: &Layout, paths: &[Vec<Point>]) -> (usize, usize) {
         }
     }
     let corners = ends.iter().filter(|&&(_, _, at, lo, hi)| at - lo < SLOT_INSET - 0.5 || hi - at < SLOT_INSET - 0.5).count();
-    let close = ends.iter().enumerate().flat_map(|(i, a)| ends[i + 1..].iter().map(move |b| (a, b))).filter(|(a, b)| a.0 == b.0 && a.1 == b.1 && (a.2 - b.2).abs() > 0.5 && (a.2 - b.2).abs() < SLOT - 0.5).count();
+    let close = ends
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| ends[i + 1..].iter().map(move |b| (a, b)))
+        .filter(|(a, b)| a.0 == b.0 && a.1 == b.1 && (a.2 - b.2).abs() > 0.5 && (a.2 - b.2).abs() < SLOT - 0.5)
+        .count();
     (corners, close)
 }
 
 fn arranged_with(d: &Diagram, roomy: bool) -> Layout {
-    let heads: Vec<(f64, f64)> = d.edges.iter().filter(|e| e.kind != EdgeKind::NoteLink).map(|e| (0.0, if matches!(e.kind, EdgeKind::Solid | EdgeKind::Dashed) && e.head == Head::Open { ARROWHEAD } else { 0.0 })).collect();
+    let heads: Vec<(f64, f64)> = d
+        .edges
+        .iter()
+        .filter(|e| e.kind != EdgeKind::NoteLink)
+        .map(|e| (0.0, if matches!(e.kind, EdgeKind::Solid | EdgeKind::Dashed) && e.head == Head::Open { ARROWHEAD } else { 0.0 }))
+        .collect();
     let score = |l: &Layout| {
         let r = routed(d, l, false);
-        let kept: Vec<Vec<Point>> = d.edges.iter().zip(&r.edges).filter(|(e, _)| e.kind != EdgeKind::NoteLink).map(|(_, p)| p.clone()).collect();
+        let kept: Vec<Vec<Point>> =
+            d.edges.iter().zip(&r.edges).filter(|(e, _)| e.kind != EdgeKind::NoteLink).map(|(_, p)| p.clone()).collect();
         let families = alignment(d, l, false).families;
         let uncentred = families.iter().filter(|(p, c)| !crate::core::ends::centred_over(d.direction, &l.rects, *p, c)).count();
         (Standing::of(&r.edges, &r.failed), uncentred, crate::core::ends::cramped(&kept, &heads).len())
     };
     let [columned, plain] = super::layout::layouts(d, roomy).map(|l| aligned(d, l));
     let (c, p) = (score(&columned), score(&plain));
-    if c.0.no_worse(&p.0) && c.0.bends < p.0.bends && c.1 <= p.1 && c.2 <= p.2 { columned } else { plain }
+    if c.0.no_worse(&p.0) && c.0.bends < p.0.bends && c.1 <= p.1 && c.2 <= p.2 {
+        columned
+    } else {
+        plain
+    }
 }
 
 /// Grows end boxes where that lets a connector run straight (`core::grow`).
@@ -800,11 +902,14 @@ fn arranged_with(d: &Diagram, roomy: bool) -> Layout {
 pub fn grown(d: &Diagram, g: Layout) -> Layout {
     let table = settled(d, &g);
     let stubs = (0..d.stubs.len()).flat_map(|i| stub_obstacles(d, &stub_geometry(d, &g, &table, i)));
-    let ports = port_geometry(d, &g, &table).into_iter().flat_map(|port| [Rect { x: port.center.0 - 8.0, y: port.center.1 - 8.0, w: 16.0, h: 16.0 }, port_label(d, &port).3]);
+    let ports = port_geometry(d, &g, &table)
+        .into_iter()
+        .flat_map(|port| [Rect { x: port.center.0 - 8.0, y: port.center.1 - 8.0, w: 16.0, h: 16.0 }, port_label(d, &port).3]);
     let growable = (0..d.nodes.len()).map(|n| movable(d, n)).collect();
     let ends = d.edges.iter().map(|edge| (d.owner(edge.from), d.owner(edge.to))).collect();
     let room = Room { keep_out: stubs.chain(ports).collect(), ..frame(d).room(&g.rects, growable, ends) };
-    let rects = grow::grow(g.rects.clone(), &room, |rects| routed(d, &Layout { rects: rects.to_vec(), labels: g.labels.clone() }, false).edges);
+    let rects =
+        grow::grow(g.rects.clone(), &room, |rects| routed(d, &Layout { rects: rects.to_vec(), labels: g.labels.clone() }, false).edges);
     Layout { rects, ..g }
 }
 
@@ -842,7 +947,19 @@ fn routed(d: &Diagram, g: &Layout, roomy: bool) -> Routes {
     // An end alone on its side stays at its middle.
     let ranges = slide_ranges(&table.slots, router::SLIDE_GAP, |n, side| side_range(g, d, n, side, CORNER_INSET));
     let leaving = leaving_sides(d, &table);
-    let slides: Vec<(f64, f64)> = ranges.into_iter().enumerate().map(|(i, range)| if alone_on_side(&table, d, &table.slots, &leaving, i) { (table.slots[i].coord, table.slots[i].coord) } else { range }).collect();
+    let slides: Vec<(f64, f64)> = ranges
+        .into_iter()
+        .enumerate()
+        .map(
+            |(i, range)| {
+                if alone_on_side(&table, d, &table.slots, &leaving, i) {
+                    (table.slots[i].coord, table.slots[i].coord)
+                } else {
+                    range
+                }
+            },
+        )
+        .collect();
     let problem = |stems: &Stems| Problem {
         bounds: g.rects[1..].to_vec(),
         walls: (1..d.nodes.len()).flat_map(|n| node_obstacles(d, g, n)).collect(),
@@ -859,7 +976,8 @@ fn routed(d: &Diagram, g: &Layout, roomy: bool) -> Routes {
     // lines into crossing; such a stem is left out rather than the drawing
     // changed.
     let long: Vec<Option<usize>> = (0..d.edges.len()).map(|e| cramped(d, &first, e)).collect();
-    let ported = (0..d.edges.len()).any(|e| glyph_run(d.edges[e].kind) > 0.0 && (matches!(d.edges[e].from, End::Port(_)) || matches!(d.edges[e].to, End::Port(_))));
+    let ported = (0..d.edges.len())
+        .any(|e| glyph_run(d.edges[e].kind) > 0.0 && (matches!(d.edges[e].from, End::Port(_)) || matches!(d.edges[e].to, End::Port(_))));
     let stretched = long.iter().any(Option::is_some);
     let (ported, stretched) = (roomy && ported, roomy && stretched);
     let trials = [(ported, Stems { long: long.clone(), ports: true }), (stretched, Stems { long, ports: false })];

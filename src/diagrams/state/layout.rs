@@ -98,8 +98,14 @@ fn state_size(d: &Diagram, n: usize) -> Size {
     let incident = d.edges.iter().filter(|e| e.from != e.to && (e.from == n || e.to == n)).count() as f64;
     let room = (incident * 24.0 + 16.0).min(160.0);
     match d.direction {
-        Direction::Down => Size { w: snap_up(text_width(node).max(96.0).max(room), 16.0), h: snap_up(along_side(if node.activities.is_empty() { 40.0 } else { header_height(node) + 8.0 }), 16.0) },
-        Direction::Right => Size { w: snap_up(text_width(node).max(96.0).max(span), 16.0), h: snap_up(if node.activities.is_empty() { 40.0 } else { header_height(node) + 8.0 }, 16.0).max(snap_up(room, 16.0)) },
+        Direction::Down => Size {
+            w: snap_up(text_width(node).max(96.0).max(room), 16.0),
+            h: snap_up(along_side(if node.activities.is_empty() { 40.0 } else { header_height(node) + 8.0 }), 16.0),
+        },
+        Direction::Right => Size {
+            w: snap_up(text_width(node).max(96.0).max(span), 16.0),
+            h: snap_up(if node.activities.is_empty() { 40.0 } else { header_height(node) + 8.0 }, 16.0).max(snap_up(room, 16.0)),
+        },
     }
 }
 
@@ -121,8 +127,15 @@ pub fn insets(d: &Diagram, n: usize) -> Insets {
     let node = &d.nodes[n];
     match node.kind {
         Kind::Root => Insets::default(),
-        Kind::Region => Insets { top: if node.name.is_empty() { REGION_INSET } else { REGION_NAME + REGION_INSET }, right: REGION_INSET, bottom: REGION_INSET, left: REGION_INSET },
-        _ if d.regions(n).is_empty() => Insets { top: header_height(node) + 8.0, right: PADDING + local_label_room(d, n), bottom: PADDING, left: PADDING },
+        Kind::Region => Insets {
+            top: if node.name.is_empty() { REGION_INSET } else { REGION_NAME + REGION_INSET },
+            right: REGION_INSET,
+            bottom: REGION_INSET,
+            left: REGION_INSET,
+        },
+        _ if d.regions(n).is_empty() => {
+            Insets { top: header_height(node) + 8.0, right: PADDING + local_label_room(d, n), bottom: PADDING, left: PADDING }
+        }
         _ => Insets { top: header_height(node) + 8.0, right: REGION_INSET, bottom: REGION_INSET, left: REGION_INSET },
     }
 }
@@ -136,7 +149,11 @@ fn local_label_room(d: &Diagram, n: usize) -> f64 {
 
 fn node_spec(d: &Diagram, n: usize, minimum: Size) -> LayoutNode {
     let node = &d.nodes[n];
-    let base = if node.children.is_empty() { leaf_size(d, n) } else { Size { w: if node.kind == Kind::State { text_width(node) + 32.0 } else { 0.0 }, h: 0.0 } };
+    let base = if node.children.is_empty() {
+        leaf_size(d, n)
+    } else {
+        Size { w: if node.kind == Kind::State { text_width(node) + 32.0 } else { 0.0 }, h: 0.0 }
+    };
     let size = Size { w: base.w.max(minimum.w), h: base.h.max(minimum.h) };
     LayoutNode { parent: node.parent, size, insets: insets(d, n), margin: layered::Margin::default() }
 }
@@ -172,11 +189,17 @@ fn flow_constraints(d: &Diagram, n: usize) -> Vec<Constraint> {
     let kind = |c: usize| d.nodes[c].kind;
     let first = children.iter().copied().filter(|&c| matches!(kind(c), Kind::Initial | Kind::EntryPoint));
     let last = children.iter().copied().filter(|&c| kind(c) == Kind::ExitPoint);
-    let others = |c: usize| children.iter().copied().filter(move |&o| o != c && !matches!(kind(o), Kind::Initial | Kind::EntryPoint | Kind::ExitPoint | Kind::Note));
+    let others = |c: usize| {
+        children
+            .iter()
+            .copied()
+            .filter(move |&o| o != c && !matches!(kind(o), Kind::Initial | Kind::EntryPoint | Kind::ExitPoint | Kind::Note))
+    };
     let starts = first.flat_map(move |c| others(c).map(move |o| Constraint::Before(c, o)));
     let ends = last.flat_map(move |c| others(c).map(move |o| Constraint::Before(o, c)));
     let regions = d.regions(n);
-    let tiles: Vec<Constraint> = regions.windows(2).flat_map(|pair| [Constraint::SameRank(pair[0], pair[1]), Constraint::AcrossBefore(pair[0], pair[1])]).collect();
+    let tiles: Vec<Constraint> =
+        regions.windows(2).flat_map(|pair| [Constraint::SameRank(pair[0], pair[1]), Constraint::AcrossBefore(pair[0], pair[1])]).collect();
     starts.chain(ends).chain(tiles).collect()
 }
 
@@ -203,10 +226,15 @@ fn loop_box(d: &Diagram, n: usize) -> LoopBox {
 
 fn graph(d: &Diagram, minimums: &[Size], columns: bool) -> Graph {
     let count = d.nodes.len();
-    let boxes: Vec<LoopBox> = (1..count).filter(|&n| d.nodes[n].kind == Kind::State && !self_edges(d, n).is_empty()).map(|n| loop_box(d, n)).collect();
+    let boxes: Vec<LoopBox> =
+        (1..count).filter(|&n| d.nodes[n].kind == Kind::State && !self_edges(d, n).is_empty()).map(|n| loop_box(d, n)).collect();
     let box_nodes = boxes.iter().map(|b| LayoutNode { parent: d.nodes[b.state].parent, size: b.size, ..LayoutNode::default() });
-    let box_links = boxes.iter().enumerate().flat_map(|(i, b)| [Constraint::SameRank(count + i, b.state), Constraint::Beside { moved: count + i, anchor: b.state }]);
-    let note_links = d.edges.iter().filter(|edge| edge.line == Line::NoteLink).map(|edge| Constraint::Note { note: edge.from, anchor: edge.to });
+    let box_links = boxes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, b)| [Constraint::SameRank(count + i, b.state), Constraint::Beside { moved: count + i, anchor: b.state }]);
+    let note_links =
+        d.edges.iter().filter(|edge| edge.line == Line::NoteLink).map(|edge| Constraint::Note { note: edge.from, anchor: edge.to });
     let flows = (0..count).flat_map(|n| flow_constraints(d, n));
     let pivots = (0..count).filter(|&n| matches!(d.nodes[n].kind, Kind::Choice | Kind::Junction)).map(Constraint::Pivot);
     let bars = (0..count).filter(|&n| d.nodes[n].kind.is_bar()).map(Constraint::Spread);
@@ -214,7 +242,16 @@ fn graph(d: &Diagram, minimums: &[Size], columns: bool) -> Graph {
         direction: d.direction,
         nodes: (0..count).map(|n| node_spec(d, n, minimums[n])).chain(box_nodes).collect(),
         edges: (0..d.edges.len()).map(|e| edge_spec(d, e)).collect(),
-        constraints: d.hints.iter().map(boxes::hint_constraint).chain(flows).chain(note_links).chain(box_links).chain(pivots).chain(bars).collect(),
+        constraints: d
+            .hints
+            .iter()
+            .map(boxes::hint_constraint)
+            .chain(flows)
+            .chain(note_links)
+            .chain(box_links)
+            .chain(pivots)
+            .chain(bars)
+            .collect(),
         spacing: Spacing { item_gap: ITEM_GAP, dummy_gap: 24.0, label_gap: 32.0, columns, ..Spacing::default() },
         strategy: d.engine.strategy,
     }
@@ -319,8 +356,12 @@ pub fn name_place(d: &Diagram, rects: &[Rect], n: usize) -> (f64, Anchor) {
     let r = rects[n];
     let middle = r.center().0;
     let half = name_width(&d.nodes[n].name) / 2.0 + 16.0;
-    let clash = |c: usize| d.nodes[c].kind == Kind::EntryPoint && rects[c].center().1 <= r.y + 1.0 && (rects[c].center().0 - middle).abs() < half;
-    let aside = (d.direction == Direction::Down).then(|| d.nodes[n].children.iter().copied().find(|&c| clash(c))).flatten().and_then(|c| name_aside(d, n, r, rects[c]));
+    let clash =
+        |c: usize| d.nodes[c].kind == Kind::EntryPoint && rects[c].center().1 <= r.y + 1.0 && (rects[c].center().0 - middle).abs() < half;
+    let aside = (d.direction == Direction::Down)
+        .then(|| d.nodes[n].children.iter().copied().find(|&c| clash(c)))
+        .flatten()
+        .and_then(|c| name_aside(d, n, r, rects[c]));
     aside.unwrap_or((middle, Anchor::Middle))
 }
 
@@ -333,13 +374,19 @@ fn stretch_bars(d: &Diagram, spots: &[Option<LabelSpot>], rects: Vec<Rect>) -> V
             .iter()
             .enumerate()
             .filter(|(_, edge)| edge.from == bar || edge.to == bar)
-            .map(|(e, edge)| spots[e].map_or_else(|| cross(rects[if edge.from == bar { edge.to } else { edge.from }].center()), |spot| cross(spot.anchor)))
+            .map(|(e, edge)| {
+                spots[e]
+                    .map_or_else(|| cross(rects[if edge.from == bar { edge.to } else { edge.from }].center()), |spot| cross(spot.anchor))
+            })
             .collect();
         let r = rects[bar];
-        let (lo, hi) = peers.iter().fold(match d.direction {
-            Direction::Down => (r.x + 16.0, r.right() - 16.0),
-            Direction::Right => (r.y + 16.0, r.bottom() - 16.0),
-        }, |(lo, hi), &p| (lo.min(p), hi.max(p)));
+        let (lo, hi) = peers.iter().fold(
+            match d.direction {
+                Direction::Down => (r.x + 16.0, r.right() - 16.0),
+                Direction::Right => (r.y + 16.0, r.bottom() - 16.0),
+            },
+            |(lo, hi), &p| (lo.min(p), hi.max(p)),
+        );
         let stretched = match d.direction {
             Direction::Down => Rect { x: lo - 16.0, w: hi - lo + 32.0, ..r },
             Direction::Right => Rect { y: lo - 16.0, h: hi - lo + 32.0, ..r },
@@ -362,7 +409,14 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
     let edges = self_edges(d, n);
     let pitches: Vec<f64> = edges.iter().map(|&e| loop_pitch(&d.edges[e])).collect();
     let total: f64 = pitches.iter().sum();
-    let starts: Vec<f64> = pitches.iter().scan(0.0, |at, p| { let start = *at; *at += p; Some(start) }).collect();
+    let starts: Vec<f64> = pitches
+        .iter()
+        .scan(0.0, |at, p| {
+            let start = *at;
+            *at += p;
+            Some(start)
+        })
+        .collect();
     let count = edges.len();
     edges
         .iter()
@@ -382,7 +436,8 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
                 Direction::Right => {
                     let (bottom, x) = (r.bottom(), r.center().0 + centre);
                     let half = LOOP_SPAN / 2.0;
-                    let points = vec![(x - half, bottom), (x - half, bottom + LOOP_DEPTH), (x + half, bottom + LOOP_DEPTH), (x + half, bottom)];
+                    let points =
+                        vec![(x - half, bottom), (x - half, bottom + LOOP_DEPTH), (x + half, bottom + LOOP_DEPTH), (x + half, bottom)];
                     let below = bottom + LOOP_DEPTH + 6.0 + (count - 1 - i) as f64 * (LABEL_LINE + 2.0);
                     let label = Rect { x: x - half, y: below, w: size.w, h: size.h };
                     SelfLoop { edge: e, points, lines, label }
