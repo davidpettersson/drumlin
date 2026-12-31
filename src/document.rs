@@ -205,6 +205,23 @@ mod tests {
         assert_eq!((Ok(rendered.svg), rendered.warnings), (crate::render_with(source, &named), vec![]));
     }
 
+    /// With nothing to draw, the document is its margins and any title, in
+    /// every kind that may be empty and every style.
+    #[test]
+    fn an_empty_diagram_is_a_small_valid_document() {
+        let bare = ["", "diagram component", "diagram package", "diagram state"].map(String::from);
+        let titled = ["component", "package", "state"].map(|kind| format!("diagram {kind} \"Nothing yet\""));
+        for (source, has_title) in bare.iter().map(|s| (s, false)).chain(titled.iter().map(|s| (s, true))) {
+            for style in Style::ALL {
+                let svg = Document::parse(source).unwrap().render(&RenderOptions::default().with_style(style)).unwrap().svg;
+                let (w, h) = crate::core::svg::frame(&svg).unwrap();
+                assert!(!svg.contains("inf") && !svg.contains("NaN"), "{source} in {}: {svg}", style.name());
+                assert_eq!((w > 48.0, h), if has_title { (true, 80.0) } else { (false, 48.0) }, "{source} in {}", style.name());
+                assert_eq!(svg.contains("Nothing yet"), has_title, "{source} in {}", style.name());
+            }
+        }
+    }
+
     #[test]
     fn a_byte_order_mark_is_not_part_of_the_source() {
         let source = "diagram state\nstate A";
