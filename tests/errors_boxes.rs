@@ -174,6 +174,33 @@ const STATE: [(&str, &str); 57] = [
     ),
 ];
 
+/// Every statement ends where its grammar ends: what follows is an error, not
+/// quietly dropped.
+const EXTRA_WORDS: [(&str, &str); 22] = [
+    ("diagram component \"T\" component A", "1:23: error: unexpected `component`"),
+    ("diagram package \"T\" {\n}", "1:21: error: unexpected `{`"),
+    ("diagram state \"T\" state A", "1:19: error: unexpected `state`"),
+    ("diagram sequence \"T\" participant A", "1:22: error: unexpected `participant`"),
+    ("diagram activity \"T\" start", "1:22: error: unexpected `start`"),
+    ("diagram state My Door\nstate A", "1:18: error: unexpected `Door`"),
+    ("diagram state <<x>>\nstate A", "1:15: error: unexpected <<x>>"),
+    ("direction down x", "1:16: error: unexpected `x`"),
+    ("direction right: x", "1:16: error: unexpected label"),
+    ("layout longest-path x", "1:21: error: unexpected `x`"),
+    ("component A as a as b", "1:18: error: unexpected `as`"),
+    ("component A <<x>> <<y>>", "1:19: error: unexpected <<y>>"),
+    ("component A { x", "1:15: error: incomplete statement starting with `x`"),
+    ("component A { port p left right }", "1:27: error: unexpected `right`"),
+    ("component A\ncomponent B\nA left-of B left-of A", "3:13: error: unexpected `left-of`"),
+    ("component A\ncomponent B\nA --> B {\n}", "3:9: error: unexpected `{`"),
+    ("component A\nnote A A: x", "2:1: error: expected `note <target>: <text>`"),
+    ("diagram package\nclass A\nclass B\nA above B: x", "4:10: error: unexpected label"),
+    ("diagram state\nstate A\nstate B\nA below B C", "4:11: error: unexpected `C`"),
+    ("diagram state\nstate A\nstate B\nA[H] below B", "4:2: error: unexpected `[`"),
+    ("diagram state\nstate A {\n  exitpoint e: x\n}", "3:14: error: unexpected label"),
+    ("diagram state\nterminate t <<x>>", "2:13: error: unexpected <<x>>"),
+];
+
 fn check_all(cases: &[(&str, &str)]) {
     for (source, expected) in cases {
         assert_eq!(drumlin::check(source).unwrap_err(), *expected, "{source}");
@@ -183,6 +210,11 @@ fn check_all(cases: &[(&str, &str)]) {
 #[test]
 fn shared_statements() {
     check_all(&SYNTAX);
+}
+
+#[test]
+fn words_after_a_statement() {
+    check_all(&EXTRA_WORDS);
 }
 
 #[test]

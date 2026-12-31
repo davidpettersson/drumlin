@@ -108,12 +108,13 @@ impl Common {
 
 /// The flow of a `direction right` or `direction down` statement.
 pub(super) fn direction(toks: &[Tok]) -> Res<Direction> {
-    let head = &toks[0];
-    match toks.get(1).and_then(name_of).as_deref() {
-        Some("right") => Ok(Direction::Right),
-        Some("down") => Ok(Direction::Down),
-        _ => err(head, "expected `direction right` or `direction down`"),
-    }
+    let direction = match toks.get(1).and_then(name_of).as_deref() {
+        Some("right") => Direction::Right,
+        Some("down") => Direction::Down,
+        _ => return err(&toks[0], "expected `direction right` or `direction down`"),
+    };
+    syntax::reject_rest(&toks[2..])?;
+    Ok(direction)
 }
 
 /// Takes the block that a `}` closes off the stack. The root, at the bottom, is
@@ -199,7 +200,8 @@ mod tests {
     #[test]
     fn direction_reads_right_or_down() {
         assert_eq!(said(direction(&toks("direction right"))), Ok(Direction::Right));
-        assert_eq!(said(direction(&toks("direction down extra"))), Ok(Direction::Down));
+        assert_eq!(said(direction(&toks("direction down"))), Ok(Direction::Down));
+        assert_eq!(said(direction(&toks("direction down extra"))), Err("1:16: error: unexpected `extra`".to_string()));
         let expected = Err("1:1: error: expected `direction right` or `direction down`".to_string());
         assert_eq!(said(direction(&toks("direction up"))), expected);
         assert_eq!(said(direction(&toks("direction"))), expected);

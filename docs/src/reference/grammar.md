@@ -15,6 +15,7 @@ layout <engine>                   component, package and state diagrams
 
 - `#` and `//` start a comment. Outside a `<label>` or `<text>` it may touch the words around it.
 - Each statement occupies one line. A `{ ... }` body may share the line with its braces.
+  Words left over after a statement are an error.
 - A file with no `diagram` line is a component diagram.
 - A `<name>` is a bare word or a `"quoted string"`. Bare words may contain letters, digits, `_`, and
   single `-` or `.` between them.

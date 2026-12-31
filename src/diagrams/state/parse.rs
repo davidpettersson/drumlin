@@ -316,6 +316,9 @@ impl Parser {
                 let Some(right) = toks.get(taken + 1).cloned() else {
                     return err(middle, format!("expected a name after `{k}`"));
                 };
+                // A hint places a whole state, not its history: `A[H]` leaves `[H]`.
+                syntax::reject_rest(&toks[1..taken])?;
+                syntax::reject_rest(&toks[taken + 2..])?;
                 self.common.hints.push(box_grammar::placement(k, head.clone(), right));
                 Ok(())
             }

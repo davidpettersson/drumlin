@@ -265,15 +265,17 @@ pub struct DeclOptions {
     pub opens: bool,
 }
 
-/// Reads `as alias`, `<<stereotype>>` and a trailing `{`.
+/// Reads `as alias` and `<<stereotype>>`, each at most once, and a trailing `{`.
 pub fn decl_options(rest: &[Tok], options: DeclOptions) -> Res<DeclOptions> {
     match rest {
         [] => Ok(options),
-        [Tok { t: T::Ident(k), .. }, ..] if k == "as" => match rest.get(1).and_then(name_of) {
+        [Tok { t: T::Ident(k), .. }, ..] if k == "as" && options.alias.is_none() => match rest.get(1).and_then(name_of) {
             Some(alias) => decl_options(&rest[2..], DeclOptions { alias: Some(alias), ..options }),
             None => err(&rest[0], "expected an alias after `as`"),
         },
-        [Tok { t: T::Stereo(s), .. }, tail @ ..] => decl_options(tail, DeclOptions { stereotype: Some(s.clone()), ..options }),
+        [Tok { t: T::Stereo(s), .. }, tail @ ..] if options.stereotype.is_none() => {
+            decl_options(tail, DeclOptions { stereotype: Some(s.clone()), ..options })
+        }
         [Tok { t: T::Sym('{'), .. }] => Ok(DeclOptions { opens: true, ..options }),
         [tok, ..] => err(tok, format!("unexpected {}", describe(tok))),
     }

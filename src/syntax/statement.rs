@@ -32,7 +32,11 @@ pub fn reject_rest(rest: &[Tok]) -> Res<()> {
 pub fn header_title(toks: &[Tok], kind: &str) -> Res<Option<String>> {
     let head = &toks[0];
     match toks.get(1).and_then(name_of).as_deref() {
-        Some(word) if word == kind => Ok(toks.get(2).and_then(name_of)),
+        Some(word) if word == kind => {
+            let title = toks.get(2).and_then(name_of);
+            reject_rest(&toks[if title.is_some() { 3 } else { 2 }..])?;
+            Ok(title)
+        }
         Some(other) => Err(super::misplaced_kind(head, other)),
         None => err(head, "expected a diagram kind"),
     }
@@ -77,6 +81,11 @@ mod tests {
     fn a_header_gives_its_title_or_names_the_problem() {
         assert_eq!(said(header_title(&toks("diagram state \"Door\""), "state")), Ok(Some("Door".to_string())));
         assert_eq!(said(header_title(&toks("diagram state"), "state")), Ok(None));
+        assert_eq!(
+            said(header_title(&toks("diagram state \"Door\" state A"), "state")),
+            Err("1:22: error: unexpected `state`".to_string())
+        );
+        assert_eq!(said(header_title(&toks("diagram state {"), "state")), Err("1:15: error: unexpected `{`".to_string()));
         assert_eq!(
             said(header_title(&toks("diagram package"), "state")),
             Err("1:1: error: the `diagram` header must be the first statement".to_string())

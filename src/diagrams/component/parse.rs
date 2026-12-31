@@ -98,7 +98,7 @@ impl Parser {
         let mut side = None;
         while let [first, tail @ ..] = rest {
             let word = name_of(first).unwrap_or_default();
-            if let Some(named) = side_named(&word) {
+            if let Some(named) = side_named(&word).filter(|_| side.is_none()) {
                 side = Some(named);
                 rest = tail;
                 continue;
@@ -152,6 +152,7 @@ impl Parser {
                 Ok(())
             }
             T::Ident(k) if box_grammar::is_placement(k) => {
+                syntax::reject_rest(&toks[3..])?;
                 self.common.hints.push(box_grammar::placement(k, head.clone(), right.clone()));
                 Ok(())
             }
