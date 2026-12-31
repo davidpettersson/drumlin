@@ -104,6 +104,7 @@ note over <a>[, <b>]... : text        note left of <a>: text        note right o
 
 Participants must be declared before use. `;` separates statements outside labels. A
 space-separated `{` or `}` ends a label too; quote the label to keep it as text.
+Blocks nest at most 64 deep. `return`, `ref` and `note` open no block, so a `{` after one is an error.
 
 How-to: [Sequence diagrams](../diagrams/sequence/overview.md). Symbols:
 [Elements of sequence diagrams](../elements/sequence/overview.md). [Examples](../diagrams/sequence/examples.md).

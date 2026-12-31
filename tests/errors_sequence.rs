@@ -6,7 +6,7 @@
 
 /// Statements at fault, each after a header and the participants `A` and `B`,
 /// so the first of them is on line 4.
-const CASES: [(&str, &str); 84] = [
+const CASES: [(&str, &str); 87] = [
     // A message.
     ("A -> B now", "4:8: error: unexpected `now`"),
     ("[-> A now", "4:7: error: unexpected `now`"),
@@ -24,6 +24,9 @@ const CASES: [(&str, &str); 84] = [
     (", A", "4:1: error: unexpected `,`"),
     ("{", "4:1: error: unexpected `{`"),
     ("-> A", "4:1: error: unexpected `->`"),
+    // `return`, which takes free text but no block.
+    ("A -> B {\n  return {\n  }\n}", "5:10: error: unexpected `{`"),
+    ("A -> B {\n  return ok {\n  }\n}", "5:13: error: unexpected `{`"),
     // `create`.
     ("create C", "4:1: error: `create` outside a block has no sender; write `<sender> -> new <name>`"),
     ("A -> B {\n  create", "5:3: error: expected a name after `create`"),
@@ -69,6 +72,7 @@ const CASES: [(&str, &str); 84] = [
     ("ref over : x", "4:1: error: expected at least one participant after `over`"),
     ("ref over , : x", "4:1: error: expected at least one participant after `over`"),
     ("ref A : x", "4:1: error: expected `ref over <participant>[, <participant>]: <name>`"),
+    ("ref over A : x {\n}", "4:1: error: expected `ref over <participant>[, <participant>]: <name>`"),
     ("ref over A, Q : x", "4:13: error: unknown participant `Q`; did you mean `A`?; declare it with `participant` before its first use"),
     // A fragment.
     ("alt", "4:1: error: expected `{` after `alt`"),

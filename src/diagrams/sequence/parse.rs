@@ -416,10 +416,11 @@ impl<'a> Parser<'a> {
         let Some(call) = self.calls.last() else {
             return err(&toks[0], "`return` belongs inside a message block");
         };
-        let label = match toks.get(1) {
-            Some(Tok { t: T::Label(text), .. }) => Some(label_text(text)),
-            _ => None,
+        let (label, rest) = match &toks[1..] {
+            [Tok { t: T::Label(text), .. }, rest @ ..] => (Some(label_text(text)), rest),
+            rest => (None, rest),
         };
+        reject_rest(rest)?;
         Ok(Item::Return(Message { from: call.callee, to: call.caller, sort: Sort::Reply, label }))
     }
 
@@ -464,7 +465,7 @@ impl<'a> Parser<'a> {
     fn reference(&self, toks: &[Tok]) -> Res<Item> {
         let head = &toks[0];
         match trailer(&toks[1..]) {
-            ([Tok { t: T::Ident(k), .. }, list @ ..], Some(text), _) if k == "over" => {
+            ([Tok { t: T::Ident(k), .. }, list @ ..], Some(text), false) if k == "over" => {
                 Ok(Item::Ref(self.participant_list(list, head)?, text))
             }
             _ => err(head, "expected `ref over <participant>[, <participant>]: <name>`"),
