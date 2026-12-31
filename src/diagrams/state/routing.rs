@@ -11,12 +11,12 @@ use crate::core::align::{self, Align, Reach};
 use crate::core::ends::HEAD_ROOM;
 use crate::core::geometry::{self, along_side, note_link, to_flow, Direction, Point, Rect, Side};
 use crate::core::glyphs::ARROWHEAD;
-use crate::core::grow::{self, content, Room};
+use crate::core::grow::{self, Room};
 use crate::core::layered::LabelSpot;
 use crate::core::metrics::Standing;
 use crate::core::router::{self, boundary_strips, facing, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
 use crate::core::text::small_width;
-use crate::diagrams::boxes::CLEAR;
+use crate::diagrams::boxes::{Frame, CLEAR};
 
 /// The clear gap a line keeps beside a composite state.
 const CONTAINER_CLEARANCE: f64 = crate::core::flow::CONTAINER_CLEARANCE;
@@ -361,6 +361,15 @@ pub fn arranged(d: &Diagram) -> Geometry {
     if settled(&plain) < settled(&columned) { plain } else { columned }
 }
 
+fn frame(d: &Diagram) -> Frame {
+    Frame {
+        direction: d.direction,
+        parents: d.nodes.iter().map(|node| node.parent).collect(),
+        insets: (0..d.nodes.len()).map(|n| insets(d, n)).collect(),
+        notes: d.edges.iter().filter(|e| e.line == Line::NoteLink).map(|e| (e.from, e.to)).collect(),
+    }
+}
+
 /// Moves states across the flow so that a transition to or from an entry or
 /// exit point meets the state's middle (Drawing principles, Flow: keep the
 /// spine on one line; Lines: meet the middle): the box moves under the line,
@@ -422,18 +431,7 @@ pub fn points_lined_up(d: &Diagram, g: Geometry) -> Geometry {
     if goals == 0 {
         return g;
     }
-    let room = Align {
-        direction: d.direction,
-        parents: d.nodes.iter().map(|node| node.parent).collect(),
-        insets: (0..d.nodes.len()).map(|n| insets(d, n)).collect(),
-        margins: vec![(0.0, 0.0); d.nodes.len()],
-        gap: 40.0,
-        pulls,
-        families: Vec::new(),
-        tied: d.edges.iter().filter(|e| e.line == Line::NoteLink).map(|e| (e.from, e.to)).collect(),
-        trains: true,
-    };
-    let rects = align::align(g.rects.clone(), &room);
+    let rects = align::align(g.rects.clone(), &Align { pulls, ..frame(d).align() });
     if rects == g.rects {
         return g;
     }
@@ -448,14 +446,11 @@ pub fn grown(d: &Diagram, g: Geometry) -> Geometry {
     let looped = |n: usize| d.edges.iter().any(|edge| edge.from == n && edge.to == n);
     let reserved = g.labels.iter().flatten().map(|spot| spot.rect);
     let loops = g.loops.iter().flat_map(|l| [loop_box(&l.points), l.label]);
+    let growable = (0..d.nodes.len()).map(|n| d.nodes[n].kind == Kind::State && d.nodes[n].children.is_empty() && !looped(n)).collect();
     let room = Room {
-        direction: d.direction,
-        growable: (0..d.nodes.len()).map(|n| d.nodes[n].kind == Kind::State && d.nodes[n].children.is_empty() && !looped(n)).collect(),
-        parents: d.nodes.iter().map(|node| node.parent).collect(),
-        within: d.nodes.iter().map(|node| node.parent.map_or(g.rects[0], |p| content(g.rects[p], insets(d, p), 8.0))).collect(),
         keep_out: reserved.chain(loops).collect(),
-        ends: d.edges.iter().map(|edge| (edge.from, edge.to)).collect(),
         via: (0..d.edges.len()).map(|e| g.labels[e].filter(|_| !d.is_local(&d.edges[e])).map(|spot| spot.anchor)).collect(),
+        ..frame(d).room(&g.rects, growable, d.edges.iter().map(|edge| (edge.from, edge.to)).collect())
     };
     let geometry = |rects: Vec<Rect>| Geometry { loops: self_loops(d, &rects), rects, labels: g.labels.clone() };
     let rects = grow::grow(g.rects.clone(), &room, |rects| route(d, &geometry(rects.to_vec())).edges);

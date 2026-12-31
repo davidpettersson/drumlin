@@ -11,11 +11,11 @@ use crate::core::align::{self, Align, Reach};
 use crate::core::ends::HEAD_ROOM;
 use crate::core::geometry::{self, along_side, from_flow, note_link, side_middle, snap, to_flow, Direction, Point, Rect, Side};
 use crate::core::glyphs::{ARROWHEAD, TRIANGLE};
-use crate::core::grow::{self, content, Room};
+use crate::core::grow;
 use crate::core::layered::Layout;
 use crate::core::metrics::Standing;
 use crate::core::router::{self, boundary_strips, facing, lone, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
-use crate::diagrams::boxes;
+use crate::diagrams::boxes::{self, Frame};
 
 /// How near a corner nudging may slide an end: an arrow still meets the straight
 /// side, so it reads as attached to that side. Slots are first spread `INSET`
@@ -369,6 +369,15 @@ fn connection(d: &Diagram, g: &Layout, table: &Slots, slides: &[(f64, f64)], avo
     }
 }
 
+fn frame(d: &Diagram) -> Frame {
+    Frame {
+        direction: d.direction,
+        parents: d.nodes.iter().map(|node| node.parent).collect(),
+        insets: (0..d.nodes.len()).map(|n| insets(d, n)).collect(),
+        notes: d.edges.iter().filter(|edge| edge.line == Line::NoteLink).map(|edge| (edge.from, edge.to)).collect(),
+    }
+}
+
 /// Moves boxes across the flow so that lone relations meet the middles of
 /// their sides on one line and parents sit centred over their children
 /// (`core::align`). Only lone relations pull: both ends alone on their sides.
@@ -384,45 +393,16 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
     let pulls: Vec<(Reach, Reach)> = kept.iter().filter_map(|&e| Some((reach(e, 0)?, reach(e, 1)?))).collect();
     let lone: Vec<(usize, usize)> = pulls.iter().map(|(a, b)| (a.node, b.node)).collect();
     let links: Vec<(usize, usize)> = kept.iter().map(|&e| (d.edges[e].from, d.edges[e].to)).collect();
-    let tied = d.edges.iter().filter(|edge| edge.line == Line::NoteLink).map(|edge| (edge.from, edge.to)).collect();
-    let room = Align {
-        direction: d.direction,
-        families: align::families(d.direction, &g.rects, &links, &lone),
-        parents: d.nodes.iter().map(|node| node.parent).collect(),
-        insets: (0..d.nodes.len()).map(|n| insets(d, n)).collect(),
-        margins: vec![(0.0, 0.0); d.nodes.len()],
-        gap: crate::core::layered::Spacing::default().item_gap,
-        pulls,
-        tied,
-        trains: true,
-    };
-    // Alignment cannot see routes: keep it only when no route fails or crosses
-    // more. Families are lined up with their leaders, or else centred on all
-    // their members as balanced fans, whichever then routes with fewer bends
-    // (the fans on a tie, so a drawing changes only for straighter lines; the
-    // leaders only when they add no bends).
-    let fallback = Align { families: align::balanced(d.direction, &g.rects, &links), trains: false, ..room.clone() };
+    let room = Align { families: align::families(d.direction, &g.rects, &links, &lone), pulls, ..frame(d).align() };
     let standing = |l: &Layout| {
         let r = route(d, l);
         Standing::of(&r.edges, &r.failed)
     };
-    let start = standing(&g);
-    let tried = [room, fallback].map(|room| {
-        let moved = Layout { rects: align::with_root(align::align(g.rects.clone(), &room), &room.parents), ..g.clone() };
-        let s = standing(&moved);
-        (moved, s)
-    });
-    let [(led, a), (fan, b)] = tried;
-    // Lining up leaders must also not add bends overall; a balanced fan may
-    // add bends, to meet the middles.
-    let graver = |s: &Standing| (s.failed, s.crossings);
-    let holds = |s: &Standing| graver(s) <= graver(&start);
-    match (holds(&a) && a.bends <= start.bends, holds(&b)) {
-        (true, true) if b.bends <= a.bends => fan,
-        (true, _) => led,
-        (false, true) => fan,
-        (false, false) => g,
-    }
+    let [led, fan] = [boxes::moved(&g, &room), boxes::moved(&g, &boxes::fans(&room, &g.rects, &links))];
+    let (start, a, b) = (standing(&g), standing(&led), standing(&fan));
+    // The one with fewer bends, and the fans on a tie, so a drawing changes
+    // only for straighter lines.
+    boxes::keep_aligned((g, start), (led, a), (fan, b), true, |_, _| b.bends <= a.bends)
 }
 
 /// The aligned layout with chains in columns (Drawing principles, Flow: keep a
@@ -443,15 +423,8 @@ pub fn arranged(d: &Diagram) -> Layout {
 /// Grows end boxes where that lets a relation run straight (`core::grow`).
 /// Notes keep their size.
 pub fn grown(d: &Diagram, g: Layout) -> Layout {
-    let room = Room {
-        direction: d.direction,
-        growable: (0..d.nodes.len()).map(|n| n != 0 && d.nodes[n].children.is_empty() && d.nodes[n].kind != Kind::Note).collect(),
-        parents: d.nodes.iter().map(|node| node.parent).collect(),
-        within: d.nodes.iter().map(|node| node.parent.map_or(g.rects[0], |p| content(g.rects[p], insets(d, p), 8.0))).collect(),
-        keep_out: Vec::new(),
-        ends: d.edges.iter().map(|edge| (edge.from, edge.to)).collect(),
-        via: vec![None; d.edges.len()],
-    };
+    let growable = (0..d.nodes.len()).map(|n| n != 0 && d.nodes[n].children.is_empty() && d.nodes[n].kind != Kind::Note).collect();
+    let room = frame(d).room(&g.rects, growable, d.edges.iter().map(|edge| (edge.from, edge.to)).collect());
     let rects = grow::grow(g.rects.clone(), &room, |rects| route(d, &Layout { rects: rects.to_vec(), labels: g.labels.clone() }).edges);
     Layout { rects, ..g }
 }
