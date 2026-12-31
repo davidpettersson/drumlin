@@ -1,0 +1,8 @@
+diagram sequence "Long names"
+
+participant "Settlement subscription authorisation gateway" as gateway <<service>>
+participant "Warehouse replenishment orchestration" as stock
+actor "Regional customer care representative" as care
+
+care -> stock : check()
+stock ->> gateway : settle

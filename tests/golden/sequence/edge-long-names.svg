@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="drumlin pens" viewBox="-104 -56 475.53 240" width="475.53" height="240">
+<style>
+.drumlin.pens text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; fill: #22201c; font-weight: 400; }
+.drumlin.pens .title { font-size: 16px; font-weight: 600; }
+.drumlin.pens .name { font-size: 13px; font-weight: 600; }
+.drumlin.pens .italic { font-style: italic; }
+.drumlin.pens .small { font-size: 11px; }
+.drumlin.pens .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.drumlin.pens .tag { font-size: 10px; letter-spacing: 0.2px; fill: #5c574f; }
+.drumlin.pens .aside { fill: #5c574f; }
+.drumlin.pens .shape { fill: #fff; stroke: #22201c; stroke-width: 1.25; stroke-linejoin: miter; }
+.drumlin.pens .icon { fill: #fff; stroke: #22201c; stroke-width: 0.75; stroke-linejoin: miter; }
+.drumlin.pens .edge { fill: none; stroke: #22201c; stroke-width: 1.25; stroke-linecap: butt; stroke-linejoin: miter; }
+.drumlin.pens .head { stroke-linejoin: miter; stroke-miterlimit: 4; }
+.drumlin.pens .dashed { stroke-dasharray: 7 3; }
+.drumlin.pens .lifeline { fill: none; stroke: #22201c; stroke-width: 0.75; stroke-dasharray: 7 3; }
+.drumlin.pens .frame { fill: none; stroke: #22201c; stroke-width: 0.75; stroke-linejoin: miter; }
+.drumlin.pens .solid { fill: #22201c; stroke: none; }
+.drumlin.pens .heavy { stroke-width: 1.75; }
+.drumlin.pens .fine { stroke-width: 0.75; }
+</style>
+<rect x="-104" y="-56" width="475.53" height="240" fill="#fff"/>
+<text x="-80" y="-20" class="title">Long names</text>
+<path d="M0 80 L0 160" class="lifeline"/>
+<path d="M152 80 L152 160" class="lifeline"/>
+<path d="M288 80 L288 160" class="lifeline"/>
+<rect x="-80" y="0" width="160" height="80" class="shape"/>
+<text x="0" y="19" class="small tag" text-anchor="middle">«service»</text>
+<text x="0" y="35" class="name" text-anchor="middle">Settlement</text>
+<text x="0" y="51" class="name" text-anchor="middle">subscription</text>
+<text x="0" y="67" class="name" text-anchor="middle">authorisation gateway</text>
+<rect x="96" y="0" width="112" height="80" class="shape"/>
+<text x="152" y="28" class="name" text-anchor="middle">Warehouse</text>
+<text x="152" y="44" class="name" text-anchor="middle">replenishment</text>
+<text x="152" y="60" class="name" text-anchor="middle">orchestration</text>
+<circle cx="288" cy="16" r="6" class="shape"/>
+<path d="M288 22 L288 34 M276 26 L300 26 M288 34 L280 46 M288 34 L296 46" class="edge"/>
+<text x="288" y="60" class="name" text-anchor="middle">Regional customer</text>
+<text x="288" y="76" class="name" text-anchor="middle">care representative</text>
+<path d="M288 112 L152 112" class="edge"/>
+<path d="M162 107.5 L152 112 L162 116.5 Z" class="solid"/>
+<path d="M152 144 L0 144" class="edge"/>
+<path d="M10 139.5 L0 144 L10 148.5" class="edge head"/>
+<text x="220" y="107" class="small halo" text-anchor="middle">check()</text>
+<text x="76" y="139" class="small halo" text-anchor="middle">settle</text>
+</svg>

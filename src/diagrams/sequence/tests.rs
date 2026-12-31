@@ -4,6 +4,7 @@
 //! Invariants of the timeline. Golden files only guard regressions; these check
 //! the properties a careful drawing must have.
 
+use super::super::heads::name_lines;
 use super::super::parse::parse;
 use super::*;
 
@@ -198,4 +199,44 @@ fn return_takes_free_text_and_labels_keep_their_text() {
 fn destroy_in_one_branch_allows_use_in_the_other() {
     parse("diagram sequence\nparticipant a\nparticipant b\nalt \"x\" {\n  destroy b\n} else \"y\" {\n  a -> b : hi\n}\na -> b : still\n")
         .unwrap();
+}
+
+/// The bars on the lifeline at `x`, as (top, bottom), from the top down.
+fn bars_on(l: &Layout, x: f64) -> Vec<(f64, f64)> {
+    let mut bars: Vec<(f64, f64)> =
+        l.bars.iter().filter(|b| (b.rect.x + BAR_HALF - x).abs() < 0.5).map(|b| (b.rect.y, b.rect.bottom())).collect();
+    bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+    bars
+}
+
+#[test]
+fn a_bar_opened_after_another_branch_destroyed_its_lifeline_is_drawn() {
+    let l = sample("alt \"x\" {\n  destroy b\n} else \"y\" {\n  a -> b : go {\n    b -> c : on\n  }\n}\n");
+    let (cross, on) = (l.crosses[0].1, l.arrows[1].points[0].1);
+    assert_eq!(l.bars.len(), 1);
+    let (top, bottom) = bars_on(&l, l.lifelines[1].x)[0];
+    assert!(top > cross && bottom > on, "bar {top}..{bottom}, cross at {cross}, last message at {on}");
+}
+
+#[test]
+fn a_bar_runs_on_past_the_cross_of_another_branch_only_while_it_is_used() {
+    let used = sample("a -> b : go {\n  alt \"x\" {\n    destroy b\n  } else \"y\" {\n    b -> a : report\n  }\n}\n");
+    assert!(bars_on(&used, used.lifelines[1].x)[0].1 > used.arrows[1].points[0].1);
+    let unused = sample("a -> b : go {\n  b -> a : report\n  destroy b\n}\nc -> a : on\n");
+    assert_eq!(bars_on(&unused, unused.lifelines[1].x)[0].1, unused.crosses[0].1);
+}
+
+/// Heads are sized for the lines the name is drawn in, with the same air
+/// above and below whatever their number.
+#[test]
+fn a_head_holds_every_line_of_its_name() {
+    let names = ["Settlement replenishment provisioning scheduling", "Warehouse replenishment orchestration", "Web app", "UI"];
+    for (name, lines) in names.into_iter().zip([4, 3, 1, 1]) {
+        for (stereotype, keyword) in [("", 0.0), (" <<service>>", 14.0)] {
+            let diagram = parse(&format!("diagram sequence\nparticipant \"{name}\" as a{stereotype}\na -> a : x\n")).unwrap();
+            assert_eq!(name_lines(&diagram.participants[0]).len(), lines, "{name}");
+            let air = layout(&diagram).lifelines[0].head.h - lines as f64 * 16.0 - keyword;
+            assert!((18.0..26.0).contains(&air), "{name}{stereotype}: {air}px of air");
+        }
+    }
 }

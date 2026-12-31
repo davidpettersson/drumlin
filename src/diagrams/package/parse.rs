@@ -65,7 +65,7 @@ fn declare(mut draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
     draft.nodes[parent].children.push(index);
     draft.common.names.insert(id, index);
     if options.opens {
-        draft.common.stack.push(index);
+        draft.common.open(index, &toks[0])?;
     }
     Ok(draft)
 }
@@ -81,7 +81,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     match &middle.t {
         T::Arrow(arrow) => {
             let label = match toks.get(3) {
-                Some(Tok { t: T::Label(s), .. }) => Some(s.clone()),
+                Some(Tok { t: T::Label(s), .. }) => Some(syntax::label_text(s).to_string()),
                 Some(tok @ Tok { t: T::Stereo(s), .. }) => {
                     return err(
                         tok,

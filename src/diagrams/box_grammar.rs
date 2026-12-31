@@ -74,6 +74,13 @@ impl Common {
         *self.stack.last().unwrap()
     }
 
+    /// Opens the block of `node`, which the statement at `head` declares.
+    pub fn open(&mut self, node: usize, head: &Tok) -> Res<()> {
+        syntax::check_depth(self.stack.len() - 1, head)?;
+        self.stack.push(node);
+        Ok(())
+    }
+
     /// Reads a statement that means the same in every box-and-line kind.
     /// False when `toks` is not one, so the kind reads it.
     pub fn read(&mut self, toks: &[Tok], kind: &str) -> Res<bool> {
@@ -127,7 +134,7 @@ pub(super) fn note(toks: &[Tok]) -> Res<(Tok, String)> {
     let Some(Tok { t: T::Label(text), .. }) = toks.get(2) else {
         return err(head, "expected `note <target>: <text>`");
     };
-    Ok((target, text.clone()))
+    Ok((target, syntax::label_text(text).to_string()))
 }
 
 /// The error for a name that is not declared, at `tok`.
