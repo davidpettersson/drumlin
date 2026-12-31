@@ -111,7 +111,8 @@ component Server { provides IGreeting }
 drumlin uses nothing beyond the Rust standard library, so it compiles cleanly wherever Rust does. CI
 builds and tests it on Linux, macOS and Windows with warnings as errors, and builds the library for
 WebAssembly (`wasm32-unknown-unknown`). The library is the whole program: `drumlin::render` takes the
-source text and returns the SVG, with no file system, threads or network involved. That is how the
+source text and returns the SVG, with no file system, threads or network involved. `drumlin::Document`
+gives errors and warnings as data, with a code, a position and a suggestion. That is how the
 [playground](https://play.drumlin.ink) works: it loads drumlin compiled to WebAssembly and draws
 in the browser, with no server doing the rendering.
 
