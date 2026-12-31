@@ -125,12 +125,13 @@ Done --> [*]
 picks one column partner above and below each item and pulls partners onto one line ahead of anything
 else.
 
-- State diagrams keep their columns unless they route with more crossings, overlaps or failed lines
-  than the layout without them (in Door, the line back from `Closing` to `Closed` would cross `lock`). A
+- State diagrams keep their columns unless they route with worse flaws (failed lines, then crossings,
+  then overlaps; see [Comparing layouts](../internals/layout.md#comparing-layouts)) than the layout
+  without them (in Door, the line back from `Closing` to `Closed` would cross `lock`). A
   join bar, which has one line onward, passes the flow on into a column (Choice, fork, join: `Done` and the
   final state sit under the join); a fork bar starts none, so its branches stay symmetric.
-- Component and package diagrams take the columns only when they route with fewer bends and nothing
-  worse, so their own [alignment](../internals/layout.md#alignment) is kept elsewhere.
+- Component and package diagrams take the columns only when they route with fewer bends and no worse
+  flaws, so their own [alignment](../internals/layout.md#alignment) is kept elsewhere.
   [Line up the main branch](#line-up-the-main-branch) carries the column across containers.
 - The quality test counts boxes whose flow continues into a chain child with none in line.
 
@@ -230,9 +231,9 @@ Boot --> Image
 (continuity).
 
 **Status:** enforced in component and package diagrams ([Alignment](../internals/layout.md#alignment)).
-The layout with leaders lined up is kept only when it routes with no more failures, crossings and bends
-than the layout before alignment, and no more bends than the balanced fans of
-[Centre the parent](#centre-the-parent); otherwise the balanced fans are kept (Battery sensor node,
+The layout with leaders lined up is kept only when it routes with no worse flaws and no more bends than
+the layout before alignment ([Comparing layouts](../internals/layout.md#comparing-layouts)), and no more
+bends than the balanced fans of [Centre the parent](#centre-the-parent); otherwise the balanced fans are kept (Battery sensor node,
 Container runtime, Hexagonal service, Vehicle gateway). A container never leads by a chain through its
 middle. State diagrams keep columns in the layered placement instead ([Keep a column](#keep-a-column)).
 
@@ -252,8 +253,8 @@ state, `Ready`, the choice, `Done` and the final state belong on one vertical li
 
 **Source.** Brandes and Köpf 2001; Ware et al. 2002.
 
-**Status:** partial. Each of the following is kept only when it routes with no more failures, crossings
-and bends.
+**Status:** partial. Each of the following is kept only when it routes with no worse flaws and no more
+bends.
 
 - Component diagrams: alignment sees a chain through a port as one chain. A line to a port that
   delegates counts as a link to the box the port leads to, inside or outside (`bridged_links`). After the

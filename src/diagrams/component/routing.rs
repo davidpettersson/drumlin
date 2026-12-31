@@ -4,18 +4,19 @@
 //! Adapts a component diagram to the generic router: slot allocation for ports,
 //! stubs and edge ends, then terminals, obstacles and soft strips per connector.
 
+use super::glyph::{glyph_run, glyph_segment, port_label, PortGeom, StubGeom, CLEARANCE};
 use super::layout::{end_pitch, insets, stub_port_label, stub_side, PACKAGE_TAB, SLOT, STUB};
 use super::model::*;
-use super::render::{glyph_run, glyph_segment, CLEARANCE};
 use crate::core::align::{self, Align, Reach};
 use crate::core::ends::HEAD_ROOM;
 use crate::core::geometry::{self, along_side, note_link, side_middle, snap, Direction, Point, Rect, Side, GRID};
 use crate::core::glyphs::ARROWHEAD;
-use crate::core::grow::{self, content, Room};
+use crate::core::grow::{self, Room};
 use crate::core::layered::Layout;
+use crate::core::metrics::{measure, Standing};
 use crate::core::router::{self, boundary_strips, facing, lone, room_strips, settle_slots, slide_ranges, straighten, Body, Connection, Problem, Slot, Strips, Terminal};
 use crate::core::text::{name_width, small_width};
-use crate::diagrams::boxes;
+use crate::diagrams::boxes::{self, Frame};
 
 /// How far slots are first spread from a box's corners.
 const SLOT_INSET: f64 = 16.0;
@@ -23,22 +24,6 @@ const SLOT_INSET: f64 = 16.0;
 /// meets the straight side, so it reads as attached to that side.
 const CORNER_INSET: f64 = 8.0;
 const PORT_LIFT: f64 = 6.0;
-
-pub struct StubGeom {
-    pub stub: usize,
-    pub base: Point,
-    pub side: Side,
-    /// On a top or bottom side, the interface name goes beyond the ball,
-    /// centred on the line, instead of right of it, where the right would
-    /// cross the side of the container around the owner.
-    pub name_beyond: bool,
-}
-
-pub struct PortGeom {
-    pub port: usize,
-    pub center: Point,
-    pub side: Side,
-}
 
 pub struct Routes {
     pub edges: Vec<Vec<Point>>,
@@ -571,50 +556,32 @@ fn port_geometry(d: &Diagram, g: &Layout, table: &Slots) -> Vec<PortGeom> {
 /// or at ports.
 pub fn aligned(d: &Diagram, g: Layout) -> Layout {
     let room = alignment(d, &g, false);
-    // Alignment cannot see routes: keep it only when no route fails or crosses
-    // more. Families are lined up with their leaders, or else centred on all
-    // their members as balanced fans, whichever then routes with fewer bends
-    // (the leaders on a tie, and only when they add no bends).
     let links: Vec<(usize, usize)> = d.edges.iter().filter(|e| e.kind != EdgeKind::NoteLink).map(|e| (d.owner(e.from), d.owner(e.to))).collect();
-    let fallback = Align { families: align::balanced(d.direction, &g.rects, &links), trains: false, ..room.clone() };
+    let fallback = boxes::fans(&room, &g.rects, &links);
     let standing = |l: &Layout| {
         let r = routed(d, l, false);
-        let m = crate::core::metrics::measure(&r.edges);
-        ((r.failed.len(), m.crossings), m.bends, crowding(d, l, &r.edges).0)
+        (Standing::of(&r.edges, &r.failed), crowding(d, l, &r.edges).0)
     };
     let start = standing(&g);
     let tried = [room, fallback].map(|room| {
-        let moved = Layout { rects: align::with_root(align::align(g.rects.clone(), &room), &room.parents), ..g.clone() };
+        let moved = boxes::moved(&g, &room);
         // Then the lines that carry the spine on from a port line up with a
         // shared side beyond, where that breaks nothing lined up already.
         let onward = Align { families: room.families.clone(), trains: room.trains, ..alignment(d, &moved, true) };
-        let moved = if onward.pulls.len() > alignment(d, &moved, false).pulls.len() {
-            Layout { rects: align::with_root(align::align(moved.rects.clone(), &onward), &onward.parents), ..moved }
-        } else {
-            moved
-        };
+        let moved = if onward.pulls.len() > alignment(d, &moved, false).pulls.len() { boxes::moved(&moved, &onward) } else { moved };
         let s = standing(&moved);
         (moved, s)
     });
-    let [(led, a), (fan, b)] = tried;
+    let [(led, (a, crowd_led)), (fan, (b, crowd_fan))] = tried;
     // A tie in bends is broken after box growth, which may still straighten a
     // line that one of them left with a jog (the leaders on a further tie).
-    let grown_bends = |l: &Layout| crate::core::metrics::measure(&routed(d, &grown(d, l.clone()), false).edges).bends;
+    let grown_bends = |l: &Layout| measure(&routed(d, &grown(d, l.clone()), false).edges).bends;
+    let straighter = |led: &Layout, fan: &Layout| b.bends < a.bends || (a.bends == b.bends && led.rects != fan.rects && grown_bends(fan) < grown_bends(led));
     // An end crowded at a corner reads worse than a bend
-    // (Drawing principles, When rules conflict: unambiguous reading first).
-    let fan_first = |a: usize, b: usize| b < a || (a == b && led.rects != fan.rects && grown_bends(&fan) < grown_bends(&led));
-    let (crowd_led, crowd_fan) = (a.2, b.2);
-    let fan_first = |a: usize, b: usize| crowd_fan < crowd_led || (crowd_fan == crowd_led && fan_first(a, b));
-    // Lining up leaders must also not add bends overall; a balanced fan may
-    // add bends, to meet the middles.
-    // Nor may it bring ends nearer the corners (Drawing principles, Lines:
-    // keep ends off corners).
-    match (a.0 <= start.0 && a.1 <= start.1 && a.2 <= start.2, b.0 <= start.0) {
-        (true, true) if fan_first(a.1, b.1) => fan,
-        (true, _) => led,
-        (false, true) => fan,
-        (false, false) => g,
-    }
+    // (Drawing principles, When rules conflict: unambiguous reading first), so
+    // leaders may not bring ends nearer the corners either (Lines: keep ends
+    // off corners).
+    boxes::keep_aligned((g, start.0), (led, a), (fan, b), crowd_led <= start.1, |led, fan| crowd_fan < crowd_led || (crowd_fan == crowd_led && straighter(led, fan)))
 }
 
 /// The boxes a delegating port joins: the one box inside its owner that its
@@ -728,29 +695,32 @@ fn alignment(d: &Diagram, g: &Layout, onward: bool) -> Align {
             }
         }
     }
-    let parents: Vec<Option<usize>> = d.nodes.iter().map(|node| node.parent).collect();
     let links = bridged_links(d);
     let direct: Vec<(usize, usize)> = kept.iter().map(|&e| (d.owner(d.edges[e].from), d.owner(d.edges[e].to))).collect();
     let bridged: Vec<(usize, usize)> = links.iter().copied().filter(|l| !direct.contains(l)).collect();
-    let tied = d.edges.iter().filter(|edge| edge.kind == EdgeKind::NoteLink).map(|edge| (d.owner(edge.from), d.owner(edge.to))).collect();
     Align {
-        direction: d.direction,
         families: align::families_through(d.direction, &g.rects, &links, &lone, &bridged),
-        parents,
-        insets: (0..d.nodes.len()).map(|n| insets(d, n)).collect(),
         margins: (0..d.nodes.len()).map(|n| super::layout::margin_of(d, n)).collect(),
-        gap: crate::core::layered::Spacing::default().item_gap,
         pulls,
-        tied,
-        trains: true,
+        ..frame(d).align()
+    }
+}
+
+fn frame(d: &Diagram) -> Frame {
+    Frame {
+        direction: d.direction,
+        parents: d.nodes.iter().map(|node| node.parent).collect(),
+        insets: (0..d.nodes.len()).map(|n| insets(d, n)).collect(),
+        notes: d.edges.iter().filter(|edge| edge.kind == EdgeKind::NoteLink).map(|edge| (d.owner(edge.from), d.owner(edge.to))).collect(),
     }
 }
 
 /// The aligned layout with chains in columns (Drawing principles, Flow: keep a
 /// column) when it routes with fewer bends and no more failures, crossings,
-/// overlaps, uncentred parents or cramped heads than the layout without; otherwise the layout without. Long lines
-/// back past a column can need more room than the column leaves, and a column
-/// that straightens nothing is not worth moving boxes that were placed well.
+/// overlaps, uncentred parents or cramped heads than the layout without, each
+/// count on its own; otherwise the layout without. Long lines back past a column
+/// can need more room than the column leaves, and a column that straightens
+/// nothing is not worth moving boxes that were placed well.
 pub fn arranged(d: &Diagram) -> Layout {
     let tight = arranged_with(d, false);
     if !super::layout::ends_need_room(d) {
@@ -762,8 +732,7 @@ pub fn arranged(d: &Diagram) -> Layout {
     // no more failures, crossings, overlaps or bends.
     let standing = |l: &Layout| {
         let r = routed(d, l, false);
-        let m = crate::core::metrics::measure(&r.edges);
-        ([r.failed.len(), m.crossings, m.overlaps, m.bends], crowded(d, l, &r.edges))
+        (Standing::of(&r.edges, &r.failed), crowded(d, l, &r.edges))
     };
     let (b, crowd) = standing(&tight);
     if crowd == 0 {
@@ -771,7 +740,7 @@ pub fn arranged(d: &Diagram) -> Layout {
     }
     let roomy = arranged_with(d, true);
     let (a, fewer) = standing(&roomy);
-    if fewer < crowd && a.iter().zip(&b).all(|(x, y)| x <= y) { roomy } else { tight }
+    if fewer < crowd && a.no_worse(&b) { roomy } else { tight }
 }
 
 /// Connector ends at a box's side that sit nearer a corner than `SLOT_INSET`,
@@ -815,16 +784,14 @@ fn arranged_with(d: &Diagram, roomy: bool) -> Layout {
     let heads: Vec<(f64, f64)> = d.edges.iter().filter(|e| e.kind != EdgeKind::NoteLink).map(|e| (0.0, if matches!(e.kind, EdgeKind::Solid | EdgeKind::Dashed) && e.head == Head::Open { ARROWHEAD } else { 0.0 })).collect();
     let score = |l: &Layout| {
         let r = routed(d, l, false);
-        let m = crate::core::metrics::measure(&r.edges);
         let kept: Vec<Vec<Point>> = d.edges.iter().zip(&r.edges).filter(|(e, _)| e.kind != EdgeKind::NoteLink).map(|(_, p)| p.clone()).collect();
         let families = alignment(d, l, false).families;
         let uncentred = families.iter().filter(|(p, c)| !crate::core::ends::centred_over(d.direction, &l.rects, *p, c)).count();
-        ((r.failed.len(), m.crossings, m.overlaps, uncentred, crate::core::ends::cramped(&kept, &heads).len()), m.bends)
+        (Standing::of(&r.edges, &r.failed), uncentred, crate::core::ends::cramped(&kept, &heads).len())
     };
     let [columned, plain] = super::layout::layouts(d, roomy).map(|l| aligned(d, l));
     let (c, p) = (score(&columned), score(&plain));
-    let no_worse = c.0 .0 <= p.0 .0 && c.0 .1 <= p.0 .1 && c.0 .2 <= p.0 .2 && c.0 .3 <= p.0 .3 && c.0 .4 <= p.0 .4;
-    if no_worse && c.1 < p.1 { columned } else { plain }
+    if c.0.no_worse(&p.0) && c.0.bends < p.0.bends && c.1 <= p.1 && c.2 <= p.2 { columned } else { plain }
 }
 
 /// Grows end boxes where that lets a connector run straight (`core::grow`).
@@ -833,16 +800,10 @@ fn arranged_with(d: &Diagram, roomy: bool) -> Layout {
 pub fn grown(d: &Diagram, g: Layout) -> Layout {
     let table = settled(d, &g);
     let stubs = (0..d.stubs.len()).flat_map(|i| stub_obstacles(d, &stub_geometry(d, &g, &table, i)));
-    let ports = port_geometry(d, &g, &table).into_iter().flat_map(|port| [Rect { x: port.center.0 - 8.0, y: port.center.1 - 8.0, w: 16.0, h: 16.0 }, super::render::port_label(d, &port).3]);
-    let room = Room {
-        direction: d.direction,
-        growable: (0..d.nodes.len()).map(|n| movable(d, n)).collect(),
-        parents: d.nodes.iter().map(|node| node.parent).collect(),
-        within: d.nodes.iter().map(|node| node.parent.map_or(g.rects[0], |p| content(g.rects[p], insets(d, p), 8.0))).collect(),
-        keep_out: stubs.chain(ports).collect(),
-        ends: d.edges.iter().map(|edge| (d.owner(edge.from), d.owner(edge.to))).collect(),
-        via: vec![None; d.edges.len()],
-    };
+    let ports = port_geometry(d, &g, &table).into_iter().flat_map(|port| [Rect { x: port.center.0 - 8.0, y: port.center.1 - 8.0, w: 16.0, h: 16.0 }, port_label(d, &port).3]);
+    let growable = (0..d.nodes.len()).map(|n| movable(d, n)).collect();
+    let ends = d.edges.iter().map(|edge| (d.owner(edge.from), d.owner(edge.to))).collect();
+    let room = Room { keep_out: stubs.chain(ports).collect(), ..frame(d).room(&g.rects, growable, ends) };
     let rects = grow::grow(g.rects.clone(), &room, |rects| routed(d, &Layout { rects: rects.to_vec(), labels: g.labels.clone() }, false).edges);
     Layout { rects, ..g }
 }
@@ -902,16 +863,12 @@ fn routed(d: &Diagram, g: &Layout, roomy: bool) -> Routes {
     let stretched = long.iter().any(Option::is_some);
     let (ported, stretched) = (roomy && ported, roomy && stretched);
     let trials = [(ported, Stems { long: long.clone(), ports: true }), (stretched, Stems { long, ports: false })];
-    let standing = |s: &router::Solution| {
-        let m = crate::core::metrics::measure(&s.paths);
-        [s.failed.len(), m.crossings, m.overlaps, m.bends]
-    };
-    let plain = standing(&first);
+    let plain = Standing::of(&first.paths, &first.failed);
     let solution = trials
         .into_iter()
         .filter(|(useful, _)| *useful)
         .map(|(_, stems)| router::route(&problem(&stems)))
-        .find(|s| standing(s).iter().zip(&plain).all(|(b, a)| b <= a))
+        .find(|s| Standing::of(&s.paths, &s.failed).no_worse(&plain))
         .unwrap_or(first);
     // Note links are routed, so other lines keep clear of them, but drawn
     // straight (`geometry::note_link`).

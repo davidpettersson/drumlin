@@ -5,8 +5,11 @@
 //! router: component, package and state. Each kind keeps its own adapter stages
 //! (`aligned`, `arranged`, `grown`, `route`) and passes plain data here.
 
-use crate::core::geometry::Rect;
-use crate::core::layered::{self, Constraint, Graph, Layout, Spacing};
+use crate::core::align::{self, Align};
+use crate::core::geometry::{Direction, Rect};
+use crate::core::grow::{content, Room};
+use crate::core::layered::{self, Constraint, Graph, Insets, Layout, Spacing};
+use crate::core::metrics::Standing;
 
 /// The clear gap a line keeps from a box's outline.
 pub(super) const CLEAR: f64 = 8.0;
@@ -43,6 +46,70 @@ pub(super) fn outline(r: Rect, tab: Option<(f64, f64)>) -> Vec<Rect> {
     match tab {
         Some((w, h)) => vec![Rect { x: r.x, y: r.y + h, w: r.w, h: r.h - h }.inflate(CLEAR), Rect { x: r.x, y: r.y, w, h }.inflate(CLEAR)],
         None => vec![r.inflate(CLEAR)],
+    }
+}
+
+/// How the boxes of a diagram nest, as plain data. Every vector is indexed
+/// like the nodes, and box 0 is the root.
+pub(super) struct Frame {
+    pub direction: Direction,
+    pub parents: Vec<Option<usize>>,
+    pub insets: Vec<Insets>,
+    /// `(note, anchor)` pairs.
+    pub notes: Vec<(usize, usize)>,
+}
+
+impl Frame {
+    /// An alignment that moves nothing yet: the caller adds what pulls and
+    /// which families to centre.
+    pub fn align(&self) -> Align {
+        Align {
+            direction: self.direction,
+            parents: self.parents.clone(),
+            insets: self.insets.clone(),
+            margins: vec![(0.0, 0.0); self.parents.len()],
+            gap: Spacing::default().item_gap,
+            pulls: Vec::new(),
+            families: Vec::new(),
+            tied: self.notes.clone(),
+            trains: true,
+        }
+    }
+
+    /// Room to grow for the boxes `growable`, inside their containers. `ends`
+    /// are the two boxes of each line.
+    pub fn room(&self, rects: &[Rect], growable: Vec<bool>, ends: Vec<(usize, usize)>) -> Room {
+        let within = self.parents.iter().map(|parent| parent.map_or(rects[0], |p| content(rects[p], self.insets[p], 8.0)));
+        Room { direction: self.direction, growable, parents: self.parents.clone(), within: within.collect(), keep_out: Vec::new(), via: vec![None; ends.len()], ends }
+    }
+}
+
+/// `g` with its boxes aligned, and the root grown to hold them.
+pub(super) fn moved(g: &Layout, room: &Align) -> Layout {
+    Layout { rects: align::with_root(align::align(g.rects.clone(), room), &room.parents), ..g.clone() }
+}
+
+/// `room` with every family a balanced fan, whatever leads it.
+pub(super) fn fans(room: &Align, rects: &[Rect], links: &[(usize, usize)]) -> Align {
+    Align { families: align::balanced(room.direction, rects, links), trains: false, ..room.clone() }
+}
+
+/// The layout to keep of `start`, the one with leaders lined up and the one
+/// with balanced fans. Alignment cannot see routes, so neither may fail more
+/// routes, or fail as many and cross more; a layout that fails fewer may cross
+/// more, since a line with no clear route is drawn straight through whatever is
+/// in the way. Lining up leaders must also add no bends; a fan may, to meet the
+/// middles. `led_fits` is the kind's own condition on the leaders,
+/// and `fan_first` settles which of two good ones is drawn.
+pub(super) fn keep_aligned(start: (Layout, Standing), led: (Layout, Standing), fan: (Layout, Standing), led_fits: bool, fan_first: impl FnOnce(&Layout, &Layout) -> bool) -> Layout {
+    // Compared as a tuple: failures first, then crossings.
+    let graver = |s: &Standing| (s.failed, s.crossings);
+    let holds = |s: &Standing| graver(s) <= graver(&start.1);
+    match (led_fits && holds(&led.1) && led.1.bends <= start.1.bends, holds(&fan.1)) {
+        (true, true) if fan_first(&led.0, &fan.0) => fan.0,
+        (true, _) => led.0,
+        (false, true) => fan.0,
+        (false, false) => start.0,
     }
 }
 

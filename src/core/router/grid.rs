@@ -162,8 +162,28 @@ impl Scratch {
     }
 }
 
+/// The grid points a search looked around. Another line's lanes can change its
+/// result only where they touch one of them.
+struct Seen {
+    words: Vec<u64>,
+    ny: usize,
+}
+
+impl Seen {
+    fn new(grid: &Grid) -> Seen {
+        Seen { words: vec![0; (grid.xs.len() * grid.ys.len()).div_ceil(64)], ny: grid.ys.len() }
+    }
+    fn insert(&mut self, cell: usize) {
+        self.words[cell / 64] |= 1 << (cell % 64);
+    }
+    fn touches(&self, &(ix, iy, in_x): &Lane) -> bool {
+        let holds = |x: usize, y: usize| { let c = x * self.ny + y; self.words.get(c / 64).is_some_and(|w| w >> (c % 64) & 1 == 1) };
+        holds(ix, iy) || if in_x { holds(ix + 1, iy) } else { holds(ix, iy + 1) }
+    }
+}
+
 /// A* between two stems, returning the grid path and the lanes it occupies.
-fn search(grid: &Grid, from: &Terminal, to: &Terminal, connection: &Connection, used: &Lanes, crossable: &Lanes, scratch: &mut Scratch, tests: &mut Tests) -> Option<(Vec<Point>, Vec<Lane>)> {
+fn search(grid: &Grid, from: &Terminal, to: &Terminal, connection: &Connection, used: &Lanes, crossable: &Lanes, scratch: &mut Scratch, tests: &mut Tests, seen: &mut Seen) -> Option<(Vec<Point>, Vec<Lane>)> {
     let (nx, ny) = (grid.xs.len(), grid.ys.len());
     let (start_dir, goal_dir) = (dir_of(from.outward), dir_of(to.outward.opposite()));
     let state = |ix: usize, iy: usize, dir: usize| (ix * ny + iy) * 4 + dir;
@@ -190,6 +210,7 @@ fn search(grid: &Grid, from: &Terminal, to: &Terminal, connection: &Connection, 
         let current = packed as u64 as usize;
         let dir = current % 4;
         let (ix, iy) = (current / 4 / ny, current / 4 % ny);
+        seen.insert(current / 4);
         if ix == gx && iy == gy && dir == goal_dir {
             finish = Some(current);
             break;
@@ -453,15 +474,32 @@ pub(super) fn route_afresh(problem: &Problem) -> Solution {
     let mut failed = Vec::new();
     let mut scratch = Scratch::new(&grid);
     let mut tests: Vec<Option<Tests>> = (0..count).map(|_| None).collect();
+    let mut seen: Vec<Option<Seen>> = (0..count).map(|_| None).collect();
+    let mut lost = vec![false; count];
     for round in 0..ROUNDS {
         for &e in &order {
             let Settled { from, to, .. } = &settled[e];
             if is_direct(from, to) {
                 paths[e] = vec![from.point, to.point];
                 lanes[e] = Vec::new();
-                stubs[e] = run_lanes(&grid, from.point, to.point);
+                if round == 0 {
+                    stubs[e] = run_lanes(&grid, from.point, to.point);
+                    for s in seen.iter_mut() {
+                        if s.as_ref().is_some_and(|s| stubs[e].iter().any(|l| s.touches(l))) {
+                            *s = None;
+                        }
+                    }
+                }
                 continue;
             }
+            if seen[e].is_some() {
+                // Nothing this line looked at has changed since: same result.
+                if round == ROUNDS - 1 && lost[e] {
+                    failed.push(e);
+                }
+                continue;
+            }
+            let mut looked = Seen::new(&grid);
             let mut used = Lanes::new(&grid);
             let mut crossable = Lanes::new(&grid);
             for o in (0..count).filter(|&o| o != e) {
@@ -469,7 +507,8 @@ pub(super) fn route_afresh(problem: &Problem) -> Solution {
                 lanes[o].iter().chain(&stubs[o]).for_each(|&lane| crossable.insert(lane));
             }
             let tests = tests[e].get_or_insert_with(|| Tests::new(&grid));
-            let (points, found) = search(&grid, from, to, &problem.connections[e], &used, &crossable, &mut scratch, tests).unwrap_or_else(|| {
+            let (points, found) = search(&grid, from, to, &problem.connections[e], &used, &crossable, &mut scratch, tests, &mut looked).inspect(|_| lost[e] = false).unwrap_or_else(|| {
+                lost[e] = true;
                 if round == ROUNDS - 1 {
                     failed.push(e);
                 }
@@ -477,8 +516,17 @@ pub(super) fn route_afresh(problem: &Problem) -> Solution {
             });
             let full = std::iter::once(from.point).chain(points).chain(std::iter::once(to.point)).collect();
             paths[e] = simplify(full);
+            let changed: Vec<Lane> = lanes[e].iter().filter(|l| !found.contains(l)).chain(found.iter().filter(|l| !lanes[e].contains(l))).copied().collect();
+            let first = stubs[e].is_empty() && round == 0;
             lanes[e] = found;
             stubs[e] = run_lanes(&grid, from.point, from.stem).into_iter().chain(run_lanes(&grid, to.stem, to.point)).collect();
+            let fresh_stubs: &[Lane] = if first { &stubs[e] } else { &[] };
+            for (o, s) in seen.iter_mut().enumerate() {
+                if o != e && s.as_ref().is_some_and(|s| changed.iter().chain(fresh_stubs).any(|l| s.touches(l))) {
+                    *s = None;
+                }
+            }
+            seen[e] = Some(looked);
         }
     }
     let fixed: Vec<bool> = (0..count).map(|e| failed.contains(&e) || is_direct(&settled[e].from, &settled[e].to)).collect();

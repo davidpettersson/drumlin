@@ -304,19 +304,44 @@ fn move_pairs(room: &Room, mut paths: Vec<Vec<Point>>) -> (Vec<Vec<Point>>, bool
                 .collect();
             let near = |path: &[Point], s: &Segment| candidates(path, s).into_iter().chain(std::iter::once(s.at)).filter(|c| (c - s.at).abs() <= PAIR_REACH).collect::<Vec<f64>>();
             let before = total(&paths, &[i, j]);
-            let options = pairs.iter().flat_map(|(a, b)| {
-                let (ca, cb) = (near(&paths[i], a), near(&paths[j], b));
-                let paths = &paths;
-                ca.into_iter().flat_map(move |x| cb.clone().into_iter().map(move |y| (x, y))).filter_map(move |(x, y)| {
-                    let mut next = paths.clone();
-                    next[i] = room.moved(&paths[i], i, a.k, a.horizontal, x)?;
-                    next[j] = room.moved(&paths[j], j, b.k, b.horizontal, y)?;
-                    Some((total(&next, &[i, j]), (x - a.at).abs() + (y - b.at).abs(), next))
-                })
-            });
-            let best = options.min_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
-            if let Some((_, _, next)) = best.filter(|best| best.0 < before) {
-                paths = next;
+            // How a moved line stands against every line but the other of the
+            // pair does not depend on where that other goes, so it is counted
+            // once for each candidate, and only the pair itself for each combination.
+            let apart = |own: usize, other: usize, s: &Segment| -> Vec<(f64, Vec<Point>, Standing)> {
+                near(&paths[own], s)
+                    .into_iter()
+                    .filter_map(|c| {
+                        let path = room.moved(&paths[own], own, s.k, s.horizontal, c)?;
+                        let others = paths.iter().enumerate().filter(|&(n, p)| n != own && n != other && p.len() >= 2).map(|(_, p)| p.as_slice());
+                        let (crossings, overlaps, close) = metrics::against(&path, others, SEPARATION);
+                        let standing = (overlaps, crossings, close, metrics::bends(&path));
+                        Some(((c - s.at).abs(), path, standing))
+                    })
+                    .collect()
+            };
+            let mut best: Option<(Standing, f64, Vec<Point>, Vec<Point>)> = None;
+            for (a, b) in &pairs {
+                let (first, second) = (apart(i, j, a), apart(j, i, b));
+                for (da, pa, sa) in &first {
+                    for (db, pb, sb) in &second {
+                        let alone = add(*sa, *sb);
+                        // The pair can only add to this.
+                        if alone >= before || best.as_ref().is_some_and(|(s, _, _, _)| alone > *s) {
+                            continue;
+                        }
+                        let (crossings, overlaps, close) = metrics::against(pa, std::iter::once(pb.as_slice()), SEPARATION);
+                        let all = add(alone, (2 * overlaps, 2 * crossings, 2 * close, 0));
+                        let distance = da + db;
+                        let wins = all < before && best.as_ref().is_none_or(|(s, d, _, _)| all.cmp(s).then(distance.total_cmp(d)).is_lt());
+                        if wins {
+                            best = Some((all, distance, pa.clone(), pb.clone()));
+                        }
+                    }
+                }
+            }
+            if let Some((_, _, pa, pb)) = best {
+                paths[i] = pa;
+                paths[j] = pb;
                 any = true;
             }
         }
