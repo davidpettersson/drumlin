@@ -7,7 +7,7 @@
 
 use super::grid::{blocked, simplify};
 use super::lines::{Clashes, Lines, Settled};
-use super::{Problem, Terminal};
+use super::{Connection, Problem, Terminal};
 use crate::core::ends;
 use crate::core::geometry::{Point, Rect, GRID};
 use crate::core::metrics::{Extent, Traced};
@@ -70,6 +70,34 @@ fn frame(problem: &Problem) -> Rect {
         return Rect::default();
     }
     Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }.inflate(32.0)
+}
+
+/// What a path meets that it should keep off, worst first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Intrusions {
+    /// Segments that pass through an obstacle.
+    obstacles: usize,
+    /// Segments that run along a strip.
+    strips: usize,
+}
+
+impl Intrusions {
+    /// What `path` meets of the obstacles and strips of `connection`, but for
+    /// the obstacles that are its `own`.
+    pub fn of(connection: &Connection, path: &[Point], own: impl Fn(&Rect) -> bool) -> Intrusions {
+        let meets = |o: &Rect, w: &[Point]| blocked(std::slice::from_ref(o), w[0], w[1]);
+        let hit = |w: &&[Point]| connection.obstacles.iter().any(|o| meets(o, w) && !own(o));
+        let along = |w: &&[Point]| {
+            let strips = if w[0].1 == w[1].1 { &connection.strips.horizontal } else { &connection.strips.vertical };
+            blocked(strips, w[0], w[1])
+        };
+        Intrusions { obstacles: path.windows(2).filter(hit).count(), strips: path.windows(2).filter(along).count() }
+    }
+
+    /// Whether neither count is higher than in `other`.
+    pub fn no_more(&self, other: &Intrusions) -> bool {
+        self.obstacles <= other.obstacles && self.strips <= other.strips
+    }
 }
 
 /// What a nudge needs to know about the problem.
@@ -196,22 +224,12 @@ impl Room<'_> {
         (is_orthogonal(&next) && ends_kept).then_some(next)
     }
 
-    /// Segments of `path` that pass through an obstacle, and segments that run
-    /// along a strip, for connection `i`. Obstacles around a terminal, which a
+    /// What `path` meets as the line of connection `i`. Obstacles around a terminal, which a
     /// line always starts in, do not count.
-    fn intrusions(&self, i: usize, path: &[Point]) -> (usize, usize) {
-        let connection = &self.problem.connections[i];
+    fn intrusions(&self, i: usize, path: &[Point]) -> Intrusions {
         let (start, end) = (path[0], path[path.len() - 1]);
         let holds = |o: &Rect, p: Point| o.x <= p.0 && p.0 <= o.right() && o.y <= p.1 && p.1 <= o.bottom();
-        let hit = |w: &[Point]| {
-            connection.obstacles.iter().any(|o| blocked(std::slice::from_ref(o), w[0], w[1]) && !holds(o, start) && !holds(o, end))
-        };
-        let pieces = path.windows(2);
-        let hits = pieces.clone().filter(|w| hit(w)).count();
-        let strips = pieces
-            .filter(|w| blocked(if w[0].1 == w[1].1 { &connection.strips.horizontal } else { &connection.strips.vertical }, w[0], w[1]))
-            .count();
-        (hits, strips)
+        Intrusions::of(&self.problem.connections[i], path, |o| holds(o, start) || holds(o, end))
     }
 
     fn segments(&self, path: &[Point], i: usize) -> Vec<Segment> {
@@ -329,8 +347,7 @@ fn collapse_jogs(room: &Room, lines: &mut Lines, i: usize, tried: &mut Extent) -
                 (false, _) => p,
             });
             let Some(next) = room.checked(i, simplify(shifted.collect())) else { continue };
-            let intrusions = room.intrusions(i, &next);
-            if intrusions.0 <= before.0 && intrusions.1 <= before.1 {
+            if room.intrusions(i, &next).no_more(&before) {
                 choice.offer(next, (c - a.at).abs() + (c - b.at).abs());
             }
         }

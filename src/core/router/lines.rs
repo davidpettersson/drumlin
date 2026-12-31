@@ -6,7 +6,7 @@
 
 use super::nudge::SEPARATION;
 use crate::core::geometry::Point;
-use crate::core::metrics::{bends, Extent, Traced};
+use crate::core::metrics::{bends, Between, Extent, Traced};
 
 /// How a path fares against the others, worst first. Lower is better. Lines
 /// lying on top of each other cannot be told apart, which is worse than a
@@ -47,7 +47,7 @@ impl std::ops::Sub for Clashes {
 impl Clashes {
     /// What one line has with another, bends left out.
     pub fn between(a: &Traced, b: &Traced) -> Clashes {
-        let (crossings, overlaps, close) = a.against(b, SEPARATION);
+        let Between { crossings, overlaps, close } = a.against(b, SEPARATION);
         Clashes { overlaps, crossings, close, bends: 0 }
     }
 

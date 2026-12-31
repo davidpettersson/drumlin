@@ -7,7 +7,7 @@
 
 use super::grid::{blocked, simplify};
 use super::lines::{Clashes, Lines};
-use super::nudge::is_orthogonal;
+use super::nudge::{is_orthogonal, Intrusions};
 use super::{manhattan, Body, Connection, Problem, Terminal, SLIDE_GAP, STEM};
 use crate::core::ends;
 use crate::core::geometry::{Point, Rect, Side, GRID};
@@ -66,33 +66,33 @@ fn holds(rect: &Rect, p: Point) -> bool {
     rect.x <= p.0 && p.0 <= rect.right() && rect.y <= p.1 && p.1 <= rect.bottom()
 }
 
-/// Segments of `path` through obstacles of `connection`, and segments along
-/// its strips. The obstacle around each end, which every line starts in, does
-/// not count: for an end on a body, the one that also holds the body's centre.
-fn intrusions_of(connection: &Connection, path: &[Point], bodies: [Option<&Body>; 2]) -> (usize, usize) {
-    let ends = [path[0], path[path.len() - 1]];
-    let own = |o: &Rect| ends.iter().zip(bodies).any(|(&p, body)| holds(o, p) && body.is_none_or(|b| holds(o, b.rect.center())));
-    let hit = |w: &[Point]| connection.obstacles.iter().any(|o| blocked(std::slice::from_ref(o), w[0], w[1]) && !own(o));
-    let pieces = path.windows(2);
-    let hits = pieces.clone().filter(|w| hit(w)).count();
-    let strips = pieces
-        .filter(|w| blocked(if w[0].1 == w[1].1 { &connection.strips.horizontal } else { &connection.strips.vertical }, w[0], w[1]))
-        .count();
-    (hits, strips)
+/// What `path` meets as the line of `connection`. The obstacle around each end, which every
+/// line starts in, does not count: for an end on a body, the one that also holds
+/// the body's centre.
+fn intrusions_of(connection: &Connection, path: &[Point]) -> Intrusions {
+    let ends = [(path[0], &connection.from), (path[path.len() - 1], &connection.to)];
+    let own = |o: &Rect| ends.iter().any(|&(p, t)| holds(o, p) && t.body.as_ref().is_none_or(|b| holds(o, b.rect.center())));
+    Intrusions::of(connection, path, own)
 }
 
-/// How many strips `path` crosses: (horizontal runs across strips beside
-/// left and right boundaries, vertical runs across strips beside top and
-/// bottom boundaries). A line that left a container through its side should
-/// not come to leave it through its top instead.
-fn crossings_of(connection: &Connection, path: &[Point]) -> (usize, usize) {
+/// How many strips a path crosses.
+struct Crossed {
+    /// Strips beside left and right boundaries, by its horizontal runs.
+    sides: usize,
+    /// Strips beside top and bottom boundaries, by its vertical runs.
+    ends: usize,
+}
+
+/// How many strips `path` crosses. A line that left a container through its
+/// side should not come to leave it through its top instead.
+fn crossed_by(connection: &Connection, path: &[Point]) -> Crossed {
     let across = |horizontal: bool, strips: &[Rect]| {
         path.windows(2)
             .filter(|w| (w[0].1 == w[1].1) == horizontal)
             .map(|w| strips.iter().filter(|s| blocked(std::slice::from_ref(s), w[0], w[1])).count())
             .sum()
     };
-    (across(true, &connection.strips.vertical), across(false, &connection.strips.horizontal))
+    Crossed { sides: across(true, &connection.strips.vertical), ends: across(false, &connection.strips.horizontal) }
 }
 
 /// How far the ends of every line but `i` lie from `p` along the side of `body`
@@ -243,9 +243,8 @@ fn prefer_l_once(problem: &Problem, lines: &mut Lines, fixed: &[bool], i: usize)
 fn better_shapes(connection: &Connection, lines: &Lines, i: usize, body: &Body, at_start: bool, options: Vec<Vec<Point>>) -> Vec<Shape> {
     let paths = lines.paths();
     let path = &paths[i];
-    let bodies = [connection.from.body.as_ref(), connection.to.body.as_ref()];
-    let before = intrusions_of(connection, path, bodies);
-    let crossed = crossings_of(connection, path);
+    let before = intrusions_of(connection, path);
+    let crossed = crossed_by(connection, path);
     let current = lines.standing(i);
     let merged_now = merged(paths, i, path);
     let middle = body.rect.center();
@@ -256,9 +255,9 @@ fn better_shapes(connection: &Connection, lines: &Lines, i: usize, body: &Body, 
         }
         let holds = |s: &Clashes| s.no_worse(&current) && s.bends < current.bends;
         let standing = lines.standing_while(i, &path, &Traced::new(&path), holds)?;
-        let (hits, strips) = intrusions_of(connection, &path, bodies);
-        let across = crossings_of(connection, &path);
-        let clear = hits <= before.0 && strips <= before.1 && (!at_start || (across.0 <= crossed.0 && across.1 <= crossed.1));
+        let now = crossed_by(connection, &path);
+        let same_way_out = !at_start || (now.sides <= crossed.sides && now.ends <= crossed.ends);
+        let clear = intrusions_of(connection, &path).no_more(&before) && same_way_out;
         let off_centre = (end.0 - middle.0).abs() + (end.1 - middle.1).abs();
         (clear && merged(paths, i, &path) <= merged_now).then_some(Shape { path, standing, off_centre })
     };
@@ -299,15 +298,12 @@ fn recentre(problem: &Problem, lines: &mut Lines, fixed: &[bool], old: &[Point])
         }
         let next_path = simplify(next_path);
         let orthogonal = is_orthogonal(&next_path) && next_path.len() >= 2;
-        let before = intrusions_of(connection, path, [connection.from.body.as_ref(), connection.to.body.as_ref()]);
-        let after = intrusions_of(connection, &next_path, [connection.from.body.as_ref(), connection.to.body.as_ref()]);
         let run = |l: &[Point], at_start: bool| if at_start { manhattan(l[0], l[1]) } else { manhattan(l[l.len() - 2], l[l.len() - 1]) };
         let (own, other) = if k == 0 { (&connection.from, &connection.to) } else { (&connection.to, &connection.from) };
         let keeps_stem = next_path.len() >= 2 && run(&next_path, k == 0) >= own.reach() && run(&next_path, k != 0) >= other.reach();
         if !orthogonal
             || !keeps_stem
-            || after.0 > before.0
-            || after.1 > before.1
+            || !intrusions_of(connection, &next_path).no_more(&intrusions_of(connection, path))
             || !spaced(paths, j, &body, next_path[if k == 0 { 0 } else { next_path.len() - 1 }])
         {
             continue;

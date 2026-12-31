@@ -7,7 +7,9 @@
 //! labels through the ranks between their ends.
 
 use super::simplex::network_simplex;
-use super::{along_flow, Arranged, Constraint, EdgeLabel, Gap, Graph, LabelDummy, LabelSide, Layers, Lifted, Local, Ranking, LABEL_OFFSET};
+use super::{
+    along_flow, Arranged, Chain, Constraint, EdgeLabel, Gap, Graph, LabelDummy, LabelSide, Layers, Lifted, Local, Ranking, LABEL_OFFSET,
+};
 use crate::core::geometry::{snap_up, Direction, GRID};
 
 /// The position in `children` of the child of `container` that holds `node`.
@@ -138,26 +140,34 @@ pub(super) fn ranks(ranking: Ranking, local: &Local) -> Vec<usize> {
     }
 }
 
+/// Two items of which one must rank at least one below the other, and how
+/// strongly they pull together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Pair {
+    pub lower: usize,
+    pub higher: usize,
+    pub weight: i64,
+}
+
 /// The pairs every ranking must respect, between same-rank group
-/// representatives, each `(lower, higher, weight)` with a minimum length of one
-/// rank. Constraints come first, then edges, and any pair that would close a
-/// cycle with the pairs accepted before it is reversed, so every ranking agrees
-/// on which edges point back. A repeated pair is listed once, where it was
-/// first accepted, with the weights summed. A `Before` constraint weighs 0: it
-/// orders its ends without pulling them together.
-pub(super) fn oriented(local: &Local) -> Vec<(usize, usize, u32)> {
+/// representatives. Constraints come first, then edges, and any pair that would
+/// close a cycle with the pairs accepted before it is reversed, so every ranking
+/// agrees on which edges point back. A repeated pair is listed once, where it
+/// was first accepted, with the weights summed. A `Before` constraint weighs 0:
+/// it orders its ends without pulling them together.
+pub(super) fn oriented(local: &Local) -> Vec<Pair> {
     let count = local.count;
     let group = &local.group;
     let hints = local.before.iter().map(|&(u, v)| (u, v, 0));
-    let wanted = hints.chain(local.edges.iter().map(|e| (e.from, e.to, e.weight)));
-    wanted.fold(Vec::new(), |mut accepted: Vec<(usize, usize, u32)>, (u, v, weight)| {
+    let wanted = hints.chain(local.edges.iter().map(|e| (e.from, e.to, i64::from(e.weight))));
+    wanted.fold(Vec::new(), |mut accepted: Vec<Pair>, (u, v, weight)| {
         let (a, b) = (group[u], group[v]);
         if a != b {
-            let pairs: Vec<(usize, usize)> = accepted.iter().map(|&(x, y, _)| (x, y)).collect();
-            let pair = if reaches(count, &pairs, b, a) { (b, a) } else { (a, b) };
-            match accepted.iter_mut().find(|e| (e.0, e.1) == pair) {
-                Some(known) => known.2 += weight,
-                None => accepted.push((pair.0, pair.1, weight)),
+            let pairs: Vec<(usize, usize)> = accepted.iter().map(|p| (p.lower, p.higher)).collect();
+            let (lower, higher) = if reaches(count, &pairs, b, a) { (b, a) } else { (a, b) };
+            match accepted.iter_mut().find(|p| (p.lower, p.higher) == (lower, higher)) {
+                Some(known) => known.weight += weight,
+                None => accepted.push(Pair { lower, higher, weight }),
             }
         }
         accepted
@@ -169,20 +179,20 @@ pub(super) fn oriented(local: &Local) -> Vec<(usize, usize, u32)> {
 pub(super) fn assign_ranks(local: &Local) -> Vec<usize> {
     let count = local.count;
     let group = &local.group;
-    let accepted: Vec<(usize, usize)> = oriented(local).into_iter().map(|(a, b, _)| (a, b)).collect();
+    let accepted = oriented(local);
     let mut rank = vec![0i32; count];
     for _ in 0..=count {
-        for &(a, b) in &accepted {
-            rank[b] = rank[b].max(rank[a] + 1);
+        for p in &accepted {
+            rank[p.higher] = rank[p.higher].max(rank[p.lower] + 1);
         }
     }
     // Pull sources next to their targets to shorten edges.
     for _ in 0..count {
         for g in 0..count {
-            if group[g] != g || accepted.iter().any(|e| e.1 == g) {
+            if group[g] != g || accepted.iter().any(|p| p.higher == g) {
                 continue;
             }
-            if let Some(m) = accepted.iter().filter(|e| e.0 == g).map(|e| rank[e.1]).min() {
+            if let Some(m) = accepted.iter().filter(|p| p.lower == g).map(|p| rank[p.higher]).min() {
                 rank[g] = m - 1;
             }
         }
@@ -245,7 +255,7 @@ pub(super) fn insert_dummies(local: &Local, item_rank: &[usize]) -> Layers {
         }
         add(previous, hi);
         if total > first {
-            chains.push((lo, (first..total).collect(), hi));
+            chains.push(Chain { lo, dummies: (first..total).collect(), hi });
         }
     }
     Layers { ranks, links, total, gap_need, labels, chains }

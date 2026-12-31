@@ -27,6 +27,25 @@ pub(super) fn with_notes(order: &[Vec<usize>], local: &Local, item_rank: &[usize
 /// The gap between a note and its anchor.
 const NOTE_GAP: f64 = 32.0;
 
+/// What else lies in a note's rank: its span across the flow, and the gap a
+/// note keeps from it.
+struct Other {
+    item: usize,
+    lo: f64,
+    hi: f64,
+    gap: f64,
+}
+
+/// One of the two places a note may take.
+struct Side {
+    /// The note's centre there.
+    centre: f64,
+    /// How far it misses room.
+    miss: f64,
+    /// The room left beyond it.
+    room: f64,
+}
+
 /// Places each note beside its anchor, in the anchor's rank, after everything
 /// else (Drawing principles, Flow: notes come last). A side is free when the
 /// note fits there at its gap from the anchor, keeping the item gap from every
@@ -43,43 +62,46 @@ pub(super) fn place_notes(local: &Local, layers: &Layers, order: &[Vec<usize>], 
             let r = item_rank[anchor];
             let half = local.cross_size[note] / 2.0;
             let (alo, ahi) = (cross[anchor] - local.cross_size[anchor] / 2.0, cross[anchor] + local.cross_size[anchor] / 2.0);
-            // Everything else in the rank, as (item, low, high, gap it keeps).
-            let others: Vec<(usize, f64, f64, f64)> = order[r]
+            let others: Vec<Other> = order[r]
                 .iter()
                 .copied()
                 .chain(placed.iter().copied().filter(|&n| item_rank[n] == r))
                 .filter(|&x| x != anchor)
-                .map(|x| match (x < local.count, layers.label_at(x)) {
-                    (true, _) => (x, cross[x] - local.cross_size[x] / 2.0, cross[x] + local.cross_size[x] / 2.0, spacing.item_gap),
-                    (false, Some(label)) => (x, cross[x] - label.before, cross[x] + label.after, spacing.dummy_gap),
-                    (false, None) => (x, cross[x], cross[x], spacing.dummy_gap),
+                .map(|item| {
+                    let at = cross[item];
+                    let (before, after, gap) = match (item < local.count, layers.label_at(item)) {
+                        (true, _) => (local.cross_size[item] / 2.0, local.cross_size[item] / 2.0, spacing.item_gap),
+                        (false, Some(label)) => (label.before, label.after, spacing.dummy_gap),
+                        (false, None) => (0.0, 0.0, spacing.dummy_gap),
+                    };
+                    Other { item, lo: at - before, hi: at + after, gap }
                 })
                 .collect();
             let left_edge = ((alo - NOTE_GAP - 2.0 * half) / GRID).floor() * GRID;
             let right_edge = ahi + NOTE_GAP;
-            // Per side: the note's centre, how far it misses room, and the room left.
             let side = |after: bool| {
-                let (lo, hi) = if after { (right_edge, right_edge + 2.0 * half) } else { (left_edge, left_edge + 2.0 * half) };
-                let beyond = others.iter().filter(|o| if after { o.1 >= ahi } else { o.2 <= alo });
-                let miss = beyond.clone().map(|o| if after { hi + o.3 - o.1 } else { o.2 + o.3 - lo }).fold(0.0, f64::max);
-                let room = beyond.map(|o| if after { o.1 - o.3 - hi } else { lo - o.2 - o.3 }).fold(f64::MAX, f64::min);
-                ((lo + hi) / 2.0, miss, room)
+                let lo = if after { right_edge } else { left_edge };
+                let hi = lo + 2.0 * half;
+                let beyond = others.iter().filter(|o| if after { o.lo >= ahi } else { o.hi <= alo });
+                let miss = beyond.clone().map(|o| if after { hi + o.gap - o.lo } else { o.hi + o.gap - lo }).fold(0.0, f64::max);
+                let room = beyond.map(|o| if after { o.lo - o.gap - hi } else { lo - o.hi - o.gap }).fold(f64::MAX, f64::min);
+                Side { centre: (lo + hi) / 2.0, miss, room }
             };
             let (left, right) = (side(false), side(true));
-            let after = match (left.1 > 0.0, right.1 > 0.0) {
-                (false, false) => right.2 >= left.2,
+            let after = match (left.miss > 0.0, right.miss > 0.0) {
+                (false, false) => right.room >= left.room,
                 (true, false) => true,
                 (false, true) => false,
-                (true, true) => right.1 <= left.1,
+                (true, true) => right.miss <= left.miss,
             };
-            let (centre, miss, _) = if after { right } else { left };
+            let Side { centre, miss, .. } = if after { right } else { left };
             cross[note] = centre;
             let push = snap_up(miss, GRID);
             if push > 0.0 {
                 for o in &others {
                     match after {
-                        true if o.1 >= ahi => cross[o.0] += push,
-                        false if o.2 <= alo => cross[o.0] -= push,
+                        true if o.lo >= ahi => cross[o.item] += push,
+                        false if o.hi <= alo => cross[o.item] -= push,
                         _ => {}
                     }
                 }

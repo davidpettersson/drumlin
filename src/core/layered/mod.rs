@@ -17,13 +17,12 @@
 //! The stages live in submodules: `rank` (lifting, ranking and dummies),
 //! `simplex` (network simplex ranking), `order` (crossing reduction), `across`
 //! (cross-axis placement and columns), `notes`, and `along` (main-axis
-//! placement and composition). This module
-//! holds the graph and result types, the data the stages share, and `arrange`,
-//! which runs them for one container.
+//! placement and composition). This module holds the graph and result types,
+//! the data the stages share, and `arrange`, which runs them for one container.
 //!
 //! `Graph::strategy` picks the method of a stage where more than one exists
-//! (today only ranking has a choice: longest path or network simplex). It knows no engine names: callers map
-//! their own names to a `Strategy`.
+//! (today only ranking has a choice: longest path or network simplex). It knows
+//! no engine names: callers map their own names to a `Strategy`.
 
 mod across;
 mod agree;
@@ -368,9 +367,14 @@ struct Layers {
     total: usize,
     gap_need: Vec<f64>,
     labels: Vec<LabelDummy>,
-    /// Each long edge as its lower-ranked end, its dummies in rank order, and
-    /// its higher-ranked end.
-    chains: Vec<(usize, Vec<usize>, usize)>,
+    chains: Vec<Chain>,
+}
+
+/// A long edge: its ends by rank, and the dummies between them in rank order.
+struct Chain {
+    lo: usize,
+    dummies: Vec<usize>,
+    hi: usize,
 }
 
 /// The dummy that holds a label's place in its rank. Its cross position is the

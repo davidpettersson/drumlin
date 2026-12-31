@@ -6,7 +6,7 @@
 //! items lined up with what they hang from.
 
 use super::order::{positions, rank_index};
-use super::{Layers, Local};
+use super::{Chain, Layers, Local};
 use crate::core::geometry::snap;
 
 fn separation(local: &Local, layers: &Layers, a: usize, b: usize) -> f64 {
@@ -66,6 +66,25 @@ fn row_offsets(local: &Local, layers: &Layers, row: &[usize]) -> Vec<f64> {
         .collect()
 }
 
+/// Neighbours in a row that placement moves as one, at their minimum
+/// separations: where their first item wants to be on average, how strongly,
+/// and how many there are.
+#[derive(Clone, Copy)]
+struct Block {
+    mean: f64,
+    weight: f64,
+    members: usize,
+}
+
+impl Block {
+    /// This block and the `next` one as one.
+    fn joined(self, next: Block) -> Block {
+        let weight = self.weight + next.weight;
+        let mean = (self.mean * self.weight + next.mean * next.weight) / weight;
+        Block { mean, weight, members: self.members + next.members }
+    }
+}
+
 /// Cross-axis placement: alternately pull each rank toward its neighbours,
 /// merging items into blocks so the order and minimum separations survive.
 pub(super) fn place_across(local: &Local, layers: &Layers, order: &[Vec<usize>], partners: &Partners) -> Vec<f64> {
@@ -82,7 +101,7 @@ pub(super) fn place_across(local: &Local, layers: &Layers, order: &[Vec<usize>],
         let visits: Vec<usize> = if forward { (0..rank_count).collect() } else { (0..rank_count).rev().collect() };
         for r in visits {
             let (row, offsets) = (&order[r], &row_offsets[r]);
-            let mut blocks: Vec<(f64, f64, usize)> = Vec::new(); // (mean, weight, members)
+            let mut blocks: Vec<Block> = Vec::new();
             for (&x, &offset) in row.iter().zip(offsets) {
                 let v = neighbours.positions(x, forward || both, !forward || both, &cross);
                 // An item in a column follows its column partners, ahead of
@@ -99,18 +118,14 @@ pub(super) fn place_across(local: &Local, layers: &Layers, order: &[Vec<usize>],
                     (false, true, true) => 0.1,
                     (false, true, false) => 1.0,
                 };
-                let mut block = (target - offset, weight, 1usize);
-                while let Some(last) = blocks.last().copied() {
-                    if last.0 < block.0 {
-                        break;
-                    }
+                let mut block = Block { mean: target - offset, weight, members: 1 };
+                while let Some(last) = blocks.last().filter(|last| last.mean >= block.mean) {
+                    block = last.joined(block);
                     blocks.pop();
-                    let w = last.1 + block.1;
-                    block = ((last.0 * last.1 + block.0 * block.1) / w, w, last.2 + block.2);
                 }
                 blocks.push(block);
             }
-            let block_means = blocks.iter().flat_map(|&(mean, _, members)| std::iter::repeat_n(mean, members));
+            let block_means = blocks.iter().flat_map(|block| std::iter::repeat_n(block.mean, block.members));
             for ((&x, mean), offset) in row.iter().zip(block_means).zip(offsets) {
                 cross[x] = mean + offset;
             }
@@ -221,11 +236,10 @@ pub(super) fn columns(local: &Local, layers: &Layers, item_rank: &[usize], stret
             taken.push((a, b));
         }
     }
-    let lane =
-        layers.chains.iter().filter(|(lo, _, hi)| below[*lo] == Some(*hi)).fold(vec![None; layers.total], |mut lane, (lo, dummies, _)| {
-            dummies.iter().for_each(|&d| lane[d] = Some(*lo));
-            lane
-        });
+    let lane = layers.chains.iter().filter(|chain| below[chain.lo] == Some(chain.hi)).fold(vec![None; layers.total], |mut lane, chain| {
+        chain.dummies.iter().for_each(|&d| lane[d] = Some(chain.lo));
+        lane
+    });
     Partners { above, below, lane }
 }
 
@@ -281,15 +295,16 @@ const ATTACH_INSET: f64 = 16.0;
 pub(super) fn straighten_chains(local: &Local, layers: &Layers, order: &[Vec<usize>], cross: Vec<f64>) -> Vec<f64> {
     let p = positions(order, layers.total);
     let rank_of = rank_index(order, layers.total);
-    let key = |&(lo, _, hi): &(usize, Vec<usize>, usize)| (lo.min(hi), lo.max(hi));
+    let key = |chain: &Chain| (chain.lo.min(chain.hi), chain.lo.max(chain.hi));
     let mut keys: Vec<(usize, usize)> = layers.chains.iter().map(key).collect();
     keys.dedup();
     let keys = keys.iter().enumerate().filter(|(i, k)| !keys[..*i].contains(k)).map(|(_, &k)| k);
     // Members of a block, in row order, must sit next to each other in every rank.
     let blocks = keys.flat_map(|k| {
-        let mut members: Vec<&(usize, Vec<usize>, usize)> = layers.chains.iter().filter(|c| key(c) == k).collect();
-        members.sort_by_key(|(_, dummies, _)| p[dummies[0]]);
-        let adjacent = members.windows(2).all(|w| w[0].1.iter().zip(&w[1].1).all(|(&x, &y)| rank_of[x] == rank_of[y] && p[y] == p[x] + 1));
+        let mut members: Vec<&Chain> = layers.chains.iter().filter(|c| key(c) == k).collect();
+        members.sort_by_key(|chain| p[chain.dummies[0]]);
+        let adjacent =
+            members.windows(2).all(|w| w[0].dummies.iter().zip(&w[1].dummies).all(|(&x, &y)| rank_of[x] == rank_of[y] && p[y] == p[x] + 1));
         if adjacent {
             vec![members]
         } else {
@@ -297,20 +312,20 @@ pub(super) fn straighten_chains(local: &Local, layers: &Layers, order: &[Vec<usi
         }
     });
     blocks.fold(cross, |mut cross, members| {
-        let (lo, hi) = (members[0].0, members[0].2);
-        let ranks = members[0].1.len();
+        let Chain { lo, hi, .. } = *members[0];
+        let ranks = members[0].dummies.len();
         // Each member's offset from the first, at the widest separation any rank needs.
-        let offsets = members.iter().scan((0.0, None::<&Vec<usize>>), |(offset, previous), (_, dummies, _)| {
+        let offsets = members.iter().scan((0.0, None::<&Vec<usize>>), |(offset, previous), chain| {
             if let Some(prev) = previous {
-                *offset += prev.iter().zip(dummies).map(|(&x, &y)| separation(local, layers, x, y)).fold(0.0, f64::max);
+                *offset += prev.iter().zip(&chain.dummies).map(|(&x, &y)| separation(local, layers, x, y)).fold(0.0, f64::max);
             }
-            *previous = Some(dummies);
+            *previous = Some(&chain.dummies);
             Some(*offset)
         });
         let offsets: Vec<f64> = offsets.collect();
         let width = *offsets.last().unwrap();
         let free = (0..ranks).fold((f64::MIN, f64::MAX), |(a, b), r| {
-            let (first, last) = (members[0].1[r], members[members.len() - 1].1[r]);
+            let (first, last) = (members[0].dummies[r], members[members.len() - 1].dummies[r]);
             let row = &order[rank_of[first]];
             let left = (p[first] > 0).then(|| cross[row[p[first] - 1]] + separation(local, layers, row[p[first] - 1], first));
             let right = row.get(p[last] + 1).map(|&n| cross[n] - separation(local, layers, last, n) - width);
@@ -327,7 +342,7 @@ pub(super) fn straighten_chains(local: &Local, layers: &Layers, order: &[Vec<usi
         // A straight block goes to the middle of the ends' common range, which
         // leaves the most room beside it. Otherwise it moves as little as it can.
         let both = meet(a, b);
-        let starts = members.iter().zip(&offsets).flat_map(|((_, dummies, _), offset)| dummies.iter().map(move |&d| (d, offset)));
+        let starts = members.iter().zip(&offsets).flat_map(|(chain, offset)| chain.dummies.iter().map(move |&d| (d, offset)));
         let mean = starts.clone().map(|(d, offset)| cross[d] - offset).sum::<f64>() / (ranks * members.len()) as f64;
         let wanted = if both.0 <= both.1 { (both.0 + both.1) / 2.0 } else { mean }.clamp(from, to);
         let snapped = snap(wanted);
@@ -388,9 +403,8 @@ pub(super) fn align_pendants(local: &Local, layers: &Layers, order: &[Vec<usize>
         items.reverse();
         (anchor, items)
     });
-    let chain_of = |a: usize, b: usize| {
-        layers.chains.iter().find(|(lo, _, hi)| (*lo == a && *hi == b) || (*lo == b && *hi == a)).map(|(_, dummies, _)| dummies)
-    };
+    let chain_of =
+        |a: usize, b: usize| layers.chains.iter().find(|c| (c.lo, c.hi) == (a, b) || (c.lo, c.hi) == (b, a)).map(|chain| &chain.dummies);
     paths.fold(cross, |cross, (anchor, items)| {
         let Some(anchor) = anchor else { return cross };
         items

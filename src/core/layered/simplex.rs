@@ -13,11 +13,8 @@
 //! longest path leaves it. Where longest path is already optimal its ranks are
 //! kept, so the two engines differ only where this one shortens edges.
 
-use super::rank::{assign_ranks, oriented};
+use super::rank::{assign_ranks, oriented, Pair};
 use super::Local;
-
-/// One pair to rank: `(lower, higher, weight)`, in a part's own numbering.
-type Pair = (usize, usize, i64);
 
 /// Ranks of `local`'s children by network simplex. Ranks start at 0, and
 /// children in one same-rank group share a rank.
@@ -26,8 +23,12 @@ pub(super) fn network_simplex(local: &Local) -> Vec<usize> {
     let pairs = oriented(local);
     let solved = parts(local, &pairs).into_iter().fold(start.clone(), |mut rank, part| {
         let index = |child: usize| part.binary_search(&child).unwrap();
-        let own: Vec<Pair> =
-            pairs.iter().filter(|p| part.binary_search(&p.0).is_ok()).map(|&(a, b, w)| (index(a), index(b), i64::from(w))).collect();
+        // The part's own pairs, in its own numbering.
+        let own: Vec<Pair> = pairs
+            .iter()
+            .filter(|p| part.binary_search(&p.lower).is_ok())
+            .map(|&Pair { lower, higher, weight }| Pair { lower: index(lower), higher: index(higher), weight })
+            .collect();
         let begun: Vec<i64> = part.iter().map(|&child| start[child] as i64).collect();
         let ranked = solve(&begun, &own, pivot_cap(own.len()));
         let lowest = ranked.iter().copied().min().unwrap_or(0);
@@ -48,16 +49,16 @@ fn pivot_cap(pairs: usize) -> usize {
 }
 
 /// The weighted length of the pairs under `rank` (indexed by child).
-fn cost(pairs: &[(usize, usize, u32)], rank: &[usize]) -> i64 {
-    pairs.iter().map(|&(a, b, w)| i64::from(w) * (rank[b] as i64 - rank[a] as i64)).sum()
+fn cost(pairs: &[Pair], rank: &[usize]) -> i64 {
+    pairs.iter().map(|p| p.weight * (rank[p.higher] as i64 - rank[p.lower] as i64)).sum()
 }
 
 /// The connected parts of the group representatives under `pairs`, each sorted,
 /// in order of their first child.
-fn parts(local: &Local, pairs: &[(usize, usize, u32)]) -> Vec<Vec<usize>> {
+fn parts(local: &Local, pairs: &[Pair]) -> Vec<Vec<usize>> {
     let root = |link: &[usize], x: usize| std::iter::successors(Some(x), |&y| (link[y] != y).then_some(link[y])).last().unwrap();
-    let link = pairs.iter().fold((0..local.count).collect::<Vec<usize>>(), |mut link, &(a, b, _)| {
-        let (ra, rb) = (root(&link, a), root(&link, b));
+    let link = pairs.iter().fold((0..local.count).collect::<Vec<usize>>(), |mut link, p| {
+        let (ra, rb) = (root(&link, p.lower), root(&link, p.higher));
         link[ra.max(rb)] = ra.min(rb);
         link
     });
@@ -72,8 +73,8 @@ fn parts(local: &Local, pairs: &[(usize, usize, u32)]) -> Vec<Vec<usize>> {
     })
 }
 
-fn slack(rank: &[i64], &(a, b, _): &Pair) -> i64 {
-    rank[b] - rank[a] - 1
+fn slack(rank: &[i64], pair: &Pair) -> i64 {
+    rank[pair.higher] - rank[pair.lower] - 1
 }
 
 /// Network simplex on one connected part, from the feasible ranking `start`.
@@ -92,7 +93,7 @@ fn solve(start: &[i64], pairs: &[Pair], cap: usize) -> Vec<i64> {
         // Enter: the pair of least slack from the leaving pair's head side to
         // its tail side; moving the tail side by that slack makes it tight.
         let tail_side = side(pairs, &tree, leave, rank.len());
-        let crossing = (0..pairs.len()).filter(|&f| !tree[f] && !tail_side[pairs[f].0] && tail_side[pairs[f].1]);
+        let crossing = (0..pairs.len()).filter(|&f| !tree[f] && !tail_side[pairs[f].lower] && tail_side[pairs[f].higher]);
         let Some(enter) = crossing.min_by_key(|&f| (slack(&rank, &pairs[f]), f)) else { break };
         let delta = slack(&rank, &pairs[enter]);
         for (r, _) in rank.iter_mut().zip(&tail_side).filter(|(_, &on)| on) {
@@ -115,18 +116,19 @@ fn feasible_tree(start: &[i64], pairs: &[Pair]) -> (Vec<i64>, Vec<bool>) {
     let mut inside = vec![false; count];
     inside[0] = true;
     loop {
-        while let Some(e) = (0..pairs.len()).find(|&e| !tree[e] && inside[pairs[e].0] != inside[pairs[e].1] && slack(&rank, &pairs[e]) == 0)
+        while let Some(e) =
+            (0..pairs.len()).find(|&e| !tree[e] && inside[pairs[e].lower] != inside[pairs[e].higher] && slack(&rank, &pairs[e]) == 0)
         {
             tree[e] = true;
-            inside[pairs[e].0] = true;
-            inside[pairs[e].1] = true;
+            inside[pairs[e].lower] = true;
+            inside[pairs[e].higher] = true;
         }
         if inside.iter().all(|&x| x) {
             return (rank, tree);
         }
-        let leaving = (0..pairs.len()).filter(|&e| inside[pairs[e].0] != inside[pairs[e].1]);
+        let leaving = (0..pairs.len()).filter(|&e| inside[pairs[e].lower] != inside[pairs[e].higher]);
         let Some(e) = leaving.min_by_key(|&e| (slack(&rank, &pairs[e]), e)) else { return (rank, tree) };
-        let delta = if inside[pairs[e].0] { slack(&rank, &pairs[e]) } else { -slack(&rank, &pairs[e]) };
+        let delta = if inside[pairs[e].lower] { slack(&rank, &pairs[e]) } else { -slack(&rank, &pairs[e]) };
         for (r, _) in rank.iter_mut().zip(&inside).filter(|(_, &on)| on) {
             *r += delta;
         }
@@ -136,12 +138,12 @@ fn feasible_tree(start: &[i64], pairs: &[Pair]) -> (Vec<i64>, Vec<bool>) {
 /// The nodes on the tail side of tree pair `cut` once it is removed.
 fn side(pairs: &[Pair], tree: &[bool], cut: usize, count: usize) -> Vec<bool> {
     let mut on = vec![false; count];
-    let mut stack = vec![pairs[cut].0];
+    let mut stack = vec![pairs[cut].lower];
     while let Some(x) = stack.pop() {
         if !std::mem::replace(&mut on[x], true) {
             let next = (0..pairs.len()).filter(|&e| tree[e] && e != cut).filter_map(|e| match pairs[e] {
-                (a, b, _) if a == x => Some(b),
-                (a, b, _) if b == x => Some(a),
+                Pair { lower, higher, .. } if lower == x => Some(higher),
+                Pair { lower, higher, .. } if higher == x => Some(lower),
                 _ => None,
             });
             stack.extend(next);
@@ -157,9 +159,9 @@ fn cut_value(pairs: &[Pair], tree: &[bool], cut: usize, count: usize) -> i64 {
     let tail_side = side(pairs, tree, cut, count);
     pairs
         .iter()
-        .map(|&(a, b, w)| match (tail_side[a], tail_side[b]) {
-            (true, false) => w,
-            (false, true) => -w,
+        .map(|p| match (tail_side[p.lower], tail_side[p.higher]) {
+            (true, false) => p.weight,
+            (false, true) => -p.weight,
             _ => 0,
         })
         .sum()
@@ -198,6 +200,11 @@ mod tests {
         }
     }
 
+    /// Pairs given as `(lower, higher, weight)`.
+    fn pairs(all: &[(usize, usize, i64)]) -> Vec<Pair> {
+        all.iter().map(|&(lower, higher, weight)| Pair { lower, higher, weight }).collect()
+    }
+
     fn total(local: &Local, rank: &[usize]) -> i64 {
         cost(&oriented(local), rank)
     }
@@ -205,7 +212,7 @@ mod tests {
     /// Every pair spans at least one rank, groups share a rank, and ranks
     /// start at 0 in every connected part.
     fn assert_feasible(local: &Local, rank: &[usize]) {
-        for (a, b, _) in oriented(local) {
+        for Pair { lower: a, higher: b, .. } in oriented(local) {
             assert!(rank[b] > rank[a], "{a} -> {b} spans {:?}", rank);
         }
         for x in 0..local.count {
@@ -228,7 +235,7 @@ mod tests {
             for (&r, &c) in reps.iter().zip(&choice) {
                 rank[r] = c;
             }
-            if pairs.iter().all(|&(a, b, _)| rank[b] > rank[a]) {
+            if pairs.iter().all(|p| rank[p.higher] > rank[p.lower]) {
                 best = best.min(cost(&pairs, &rank));
             }
             let Some(k) = (0..choice.len()).find(|&k| choice[k] + 1 < n) else { return best };
@@ -339,7 +346,7 @@ mod tests {
     #[test]
     fn cycles_are_broken_as_longest_path_breaks_them() {
         let l = local(4, &[(0, 1, 1), (1, 2, 1), (2, 0, 1), (2, 3, 1), (3, 1, 2)], &[], &[]);
-        assert_eq!(oriented(&l), [(0, 1, 1), (1, 2, 1), (0, 2, 1), (2, 3, 1), (1, 3, 2)]);
+        assert_eq!(oriented(&l), pairs(&[(0, 1, 1), (1, 2, 1), (0, 2, 1), (2, 3, 1), (1, 3, 2)]));
         check(&l);
     }
 
@@ -349,7 +356,7 @@ mod tests {
         let l = local(4, &[(2, 0, 1), (0, 1, 1)], &[(0, 2), (1, 3)], &[]);
         let rank = check(&l);
         assert!(rank[0] < rank[2] && rank[1] < rank[3]);
-        assert_eq!(oriented(&l)[1], (1, 3, 0), "a hint weighs nothing");
+        assert_eq!(oriented(&l)[1..2], pairs(&[(1, 3, 0)]), "a hint weighs nothing");
     }
 
     #[test]
@@ -379,7 +386,7 @@ mod tests {
 
     #[test]
     fn the_pivot_cap_stops_with_a_feasible_ranking() {
-        let pairs: Vec<Pair> = vec![(0, 1, 1), (1, 2, 1), (2, 3, 1), (3, 5, 1), (0, 4, 1), (4, 5, 3)];
+        let pairs = pairs(&[(0, 1, 1), (1, 2, 1), (2, 3, 1), (3, 5, 1), (0, 4, 1), (4, 5, 3)]);
         let start = [0, 1, 2, 3, 1, 4];
         for cap in [0, 1, 1000] {
             let rank = solve(&start, &pairs, cap);

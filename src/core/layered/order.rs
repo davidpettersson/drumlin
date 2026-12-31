@@ -67,9 +67,9 @@ fn reorder_rank(ranks: &[Vec<usize>], beside: &[Vec<usize>], r: usize, fixed: us
         .collect();
     // Items with a median are sorted among the places such items hold; the
     // others stay where they are.
-    let mut movable: Vec<(f64, usize, usize)> = ranks[r].iter().enumerate().filter_map(|(i, &x)| medians[i].map(|m| (m, i, x))).collect();
-    movable.sort_by(|a, b| a.0.total_cmp(&b.0).then(if flip { b.1.cmp(&a.1) } else { a.1.cmp(&b.1) }));
-    let mut sorted = movable.into_iter().map(|t| t.2);
+    let mut movable: Vec<(f64, usize)> = medians.iter().enumerate().filter_map(|(place, &median)| Some((median?, place))).collect();
+    movable.sort_by(|(median, place), (other, at)| median.total_cmp(other).then(if flip { at.cmp(place) } else { place.cmp(at) }));
+    let mut sorted = movable.into_iter().map(|(_, place)| ranks[r][place]);
     ranks[r].iter().enumerate().map(|(i, &x)| if medians[i].is_some() { sorted.next().unwrap() } else { x }).collect()
 }
 

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Drawing and layout primitives shared by the diagram kinds. Nothing here knows
-//! about UML: callers translate their models into these plain input types.
+//! a diagram kind's model: callers translate theirs into these plain input
+//! types. The layout and the router know only boxes, notes, lines and labels.
+//! What drawings share of UML's notation is here too: its symbols in `glyphs`, and
+//! how names and keywords are set in `text`, `svg` and `lettering`.
 
 pub mod align;
 pub mod ends;

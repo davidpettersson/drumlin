@@ -197,6 +197,17 @@ impl Extent {
     }
 }
 
+/// What two lines have with each other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Between {
+    /// Proper crossings, as `crossings_between` counts them.
+    pub crossings: usize,
+    /// Runs on top of each other, as `overlaps_between` counts them.
+    pub overlaps: usize,
+    /// Runs too close beside each other, as `close_runs` counts them.
+    pub close: usize,
+}
+
 /// A line with its runs and its box worked out, to compare it with many others.
 #[derive(Clone, Debug)]
 pub struct Traced {
@@ -217,10 +228,10 @@ impl Traced {
         self.extent
     }
 
-    /// Crossings, overlaps and close runs of two lines, as `crossings_between`,
-    /// `overlaps_between` and `close_runs` count them.
-    pub fn against(&self, other: &Traced, gap: f64) -> (usize, usize, usize) {
-        let mut sum = (0, 0, 0);
+    /// What two lines have with each other, with runs closer than `gap` counted
+    /// as close.
+    pub fn against(&self, other: &Traced, gap: f64) -> Between {
+        let mut sum = Between::default();
         if !self.extent.near(&other.extent, gap) {
             return sum;
         }
@@ -229,11 +240,11 @@ impl Traced {
             _ => false,
         };
         for y in &other.horizontal {
-            sum.0 += self.vertical.iter().filter(|x| crosses(y, x)).count();
+            sum.crossings += self.vertical.iter().filter(|x| crosses(y, x)).count();
             tally(&self.horizontal, y, shared, gap, &mut sum);
         }
         for y in &other.vertical {
-            sum.0 += self.horizontal.iter().filter(|x| crosses(x, y)).count();
+            sum.crossings += self.horizontal.iter().filter(|x| crosses(x, y)).count();
             tally(&self.vertical, y, shared, gap, &mut sum);
         }
         sum
@@ -241,13 +252,13 @@ impl Traced {
 }
 
 /// Adds the overlaps and close runs of `y` with each of the parallel runs `xs`.
-fn tally(xs: &[Run], y: &Run, shared: bool, gap: f64, sum: &mut (usize, usize, usize)) {
+fn tally(xs: &[Run], y: &Run, shared: bool, gap: f64, sum: &mut Between) {
     for x in xs {
         if !shared && overlapping(x, y) {
-            sum.1 += 1;
+            sum.overlaps += 1;
         }
         if side_by_side(x, y, gap) {
-            sum.2 += 1;
+            sum.close += 1;
         }
     }
 }
@@ -306,8 +317,9 @@ pub fn measure(paths: &[Vec<Point>]) -> Metrics {
     let traced: Vec<Traced> = paths.iter().map(|p| Traced::new(p)).collect();
     let pairs = traced.iter().enumerate().flat_map(|(i, a)| traced[i + 1..].iter().map(move |b| (a, b)));
     // Runs within EPS lie on each other, so none is ever only close.
-    let (crossings, overlaps) = pairs.map(|(a, b)| a.against(b, EPS)).fold((0, 0), |(c, o), (dc, d_o, _)| (c + dc, o + d_o));
-    Metrics { crossings, overlaps, bends: paths.iter().map(|p| bends(p)).sum() }
+    let between: Metrics =
+        pairs.map(|(a, b)| a.against(b, EPS)).map(|b| Metrics { crossings: b.crossings, overlaps: b.overlaps, bends: 0 }).sum();
+    Metrics { bends: paths.iter().map(|p| bends(p)).sum(), ..between }
 }
 
 /// An opaque shape. `across` marks one that may lie across a border, such as a
@@ -722,14 +734,17 @@ mod tests {
             vec![(0.0, 20.0), (0.0, 90.0)],
             vec![(104.0, 30.0), (104.0, 70.0), (130.0, 70.0)],
         ];
-        let mut sum = (0, 0, 0);
+        let mut sum = Between::default();
         for b in &others {
-            let expected = (crossings_between(&a, b), overlaps_between(&a, b), close_runs(&a, b, 8.0));
+            let expected =
+                Between { crossings: crossings_between(&a, b), overlaps: overlaps_between(&a, b), close: close_runs(&a, b, 8.0) };
             assert_eq!(Traced::new(&a).against(&Traced::new(b), 8.0), expected);
-            assert_eq!(measure(&[a.clone(), b.clone()]).overlaps, expected.1);
-            sum = (sum.0 + expected.0, sum.1 + expected.1, sum.2 + expected.2);
+            assert_eq!(measure(&[a.clone(), b.clone()]).overlaps, expected.overlaps);
+            sum.crossings += expected.crossings;
+            sum.overlaps += expected.overlaps;
+            sum.close += expected.close;
         }
-        assert!(sum.0 > 0 && sum.1 > 0 && sum.2 > 0, "every count is exercised: {sum:?}");
+        assert!(sum.crossings > 0 && sum.overlaps > 0 && sum.close > 0, "every count is exercised: {sum:?}");
     }
 
     #[test]
