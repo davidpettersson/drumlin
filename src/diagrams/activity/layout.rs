@@ -387,7 +387,11 @@ enum Tail {
 
 /// Which side of the home axis each arm leaves on: -1, 0 or 1.
 fn sides_of(arms: &[ArmFacts], home: usize, pivot: Option<usize>, order: &[usize]) -> Vec<i8> {
-    let at = |i: usize| order.iter().position(|&o| o == i).unwrap_or(0);
+    let mut places = vec![0; order.len()];
+    for (place, &arm) in order.iter().enumerate() {
+        places[arm] = place;
+    }
+    let at = |i: usize| places[i];
     let pivot_at = pivot.map(at);
     let half_count = order.len() / 2;
     (0..arms.len())
@@ -409,68 +413,74 @@ fn sides_of(arms: &[ArmFacts], home: usize, pivot: Option<usize>, order: &[usize
 }
 
 fn tails(sides: &[i8], pivot: Option<usize>, is_fork: bool) -> Vec<Tail> {
-    let count = |side: i8| sides.iter().filter(|&&s| s == side).count();
+    let alone = |side: i8| sides.iter().filter(|&&s| s == side).count() == 1;
+    let (left_alone, right_alone) = (alone(-1), alone(1));
     (0..sides.len())
-        .map(|i| match (is_fork || pivot == Some(i) || sides[i] == 0, count(sides[i])) {
-            (true, _) => Tail::Pivot,
-            (false, 1) => Tail::Corner,
-            (false, _) => Tail::Shared,
+        .map(|i| match sides[i] {
+            side if is_fork || pivot == Some(i) || side == 0 => Tail::Pivot,
+            side if if side < 0 { left_alone } else { right_alone } => Tail::Corner,
+            _ => Tail::Shared,
         })
         .collect()
+}
+
+/// An arm in one lane: how far it reaches to each side of its own axis there,
+/// and how far that axis must at least be from the lane's.
+struct Slot {
+    arm: usize,
+    left: f64,
+    right: f64,
+    minimum: f64,
 }
 
 /// Places arms outward from `edge`, each at least at its minimum distance.
-fn walk(indices: &[usize], extents: &[(f64, f64)], minimum: &[f64], edge: f64, sign: f64) -> Vec<(usize, f64)> {
-    indices
-        .iter()
-        .scan(edge, |edge, &i| {
-            let (inner, outer) = if sign > 0.0 { extents[i] } else { (extents[i].1, extents[i].0) };
-            let at = (*edge + inner).max(minimum[i]);
+fn walk<'a>(slots: impl Iterator<Item = &'a Slot>, edge: f64, sign: f64) -> Vec<(usize, f64)> {
+    slots
+        .scan(edge, |edge, slot| {
+            let (inner, outer) = if sign > 0.0 { (slot.left, slot.right) } else { (slot.right, slot.left) };
+            let at = (*edge + inner).max(slot.minimum);
             *edge = at + outer + ARM_GAP;
-            Some((i, sign * at))
+            Some((slot.arm, sign * at))
         })
         .collect()
 }
 
-fn lane_offsets(lane: usize, home: usize, reaches: &[Reach], order: &[usize], pivot: Option<usize>, minimum: &[f64]) -> Vec<(usize, f64)> {
-    let touching: Vec<usize> = order.iter().copied().filter(|&i| reaches[i].contains_key(&lane)).collect();
-    let extents: Vec<(f64, f64)> = reaches.iter().map(|r| r.get(&lane).copied().unwrap_or((0.0, 0.0))).collect();
-    let no_minimum = vec![0.0; reaches.len()];
-    if lane != home || touching.is_empty() {
-        let placed = walk(&touching, &extents, &no_minimum, 0.0, 1.0);
-        let right = placed.last().map_or(0.0, |&(i, x)| x + extents[i].1);
-        let left = placed.first().map_or(0.0, |&(i, x)| x - extents[i].0);
-        let shift = snap_up(-(left + right) / 2.0, GRID);
-        return placed.into_iter().map(|(i, x)| (i, x + shift)).collect();
+/// The arms' axes in a lane that is not the decision's own: side by side,
+/// centred on the lane's axis.
+fn centred_offsets(slots: &[Slot]) -> Vec<(usize, f64)> {
+    let (Some(first), Some(last)) = (slots.first(), slots.last()) else {
+        return Vec::new();
+    };
+    let placed = walk(slots.iter(), 0.0, 1.0);
+    let (left, right) = (placed[0].1 - first.left, placed[placed.len() - 1].1 + last.right);
+    let shift = snap_up(-(left + right) / 2.0, GRID);
+    placed.into_iter().map(|(arm, x)| (arm, x + shift)).collect()
+}
+
+/// The arms' axes in the decision's own lane: outward from the pivot on the
+/// axis, or to both sides of the axis without one.
+fn home_offsets(mut slots: Vec<Slot>, pivot: Option<usize>) -> Vec<(usize, f64)> {
+    if let Some(at) = pivot.and_then(|pivot| slots.iter().position(|slot| slot.arm == pivot)) {
+        let middle = &slots[at];
+        let left = walk(slots[..at].iter().rev(), middle.left + ARM_GAP, -1.0);
+        let right = walk(slots[at + 1..].iter(), middle.right + ARM_GAP, 1.0);
+        return [left, vec![(middle.arm, 0.0)], right].concat();
     }
-    let at_pivot = pivot.and_then(|p| touching.iter().position(|&i| i == p));
-    match at_pivot {
-        Some(at) => {
-            let p = touching[at];
-            let lefts: Vec<usize> = touching[..at].iter().rev().copied().collect();
-            let rights: Vec<usize> = touching[at + 1..].to_vec();
-            let left = walk(&lefts, &extents, minimum, extents[p].0 + ARM_GAP, -1.0);
-            let right = walk(&rights, &extents, minimum, extents[p].1 + ARM_GAP, 1.0);
-            [left, vec![(p, 0.0)], right].concat()
-        }
-        None => {
-            let mid = touching.len() / 2;
-            let (lefts, rights): (Vec<usize>, Vec<usize>) = (touching[..mid].iter().rev().copied().collect(), touching[mid..].to_vec());
-            let first_left = lefts.first().map_or(0.0, |&i| extents[i].1 + ARM_GAP / 2.0);
-            let first_right = rights.first().map_or(0.0, |&i| extents[i].0 + ARM_GAP / 2.0);
-            let first_min = lefts.first().into_iter().chain(rights.first()).map(|&i| minimum[i]).fold(0.0, f64::max);
-            let d = first_left.max(first_right).max(first_min);
-            let forced = |list: &[usize], base: &[f64]| {
-                let mut m = base.to_vec();
-                if let Some(&first) = list.first() {
-                    m[first] = m[first].max(d);
-                }
-                m
-            };
-            [walk(&lefts, &extents, &forced(&lefts, minimum), 0.0, -1.0), walk(&rights, &extents, &forced(&rights, minimum), 0.0, 1.0)]
-                .concat()
-        }
+    let (lefts, rights) = {
+        let mid = slots.len() / 2;
+        slots.split_at_mut(mid)
+    };
+    // The two arms next to the axis stand equally far from it.
+    let apart = |inner: Option<f64>| inner.map_or(0.0, |inner| inner + ARM_GAP / 2.0);
+    let distance = [apart(lefts.last().map(|slot| slot.right)), apart(rights.first().map(|slot| slot.left))]
+        .into_iter()
+        .chain(lefts.last().map(|slot| slot.minimum))
+        .chain(rights.first().map(|slot| slot.minimum))
+        .fold(0.0, f64::max);
+    for slot in lefts.last_mut().into_iter().chain(rights.first_mut()) {
+        slot.minimum = distance;
     }
+    [walk(lefts.iter().rev(), 0.0, -1.0), walk(rights.iter(), 0.0, 1.0)].concat()
 }
 
 fn span_of(reach: &Reach) -> Option<(usize, usize)> {
@@ -480,8 +490,20 @@ fn span_of(reach: &Reach) -> Option<(usize, usize)> {
 /// True when arms must not share rows, because a flow in one arm crosses lanes
 /// that another occupies. Stacking them keeps every horizontal run clear of nodes.
 fn must_stack(reaches: &[Reach]) -> bool {
-    let spans: Vec<(usize, usize)> = reaches.iter().filter_map(span_of).collect();
-    spans.iter().enumerate().any(|(i, a)| spans.iter().skip(i + 1).any(|b| (a.0 != a.1 || b.0 != b.1) && a.0 <= b.1 && b.0 <= a.1))
+    let mut spans: Vec<(usize, usize)> = reaches.iter().filter_map(span_of).collect();
+    spans.sort_unstable();
+    // Going by first lane, an arm meets one before it when that one reaches as
+    // far as this arm's first lane. Two arms in the same single lane may share rows.
+    let (mut furthest, mut furthest_crossing) = (None, None);
+    spans.into_iter().any(|(first, last)| {
+        let crosses = first != last;
+        let meets = if crosses { furthest } else { furthest_crossing } >= Some(first);
+        furthest = furthest.max(Some(last));
+        if crosses {
+            furthest_crossing = furthest_crossing.max(Some(last));
+        }
+        meets
+    })
 }
 
 /// Room beside the opener for corner guards, for arms that leave the home lane.
@@ -531,13 +553,20 @@ fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])
             (false, None, _) => HALF + SIDE_CLEAR,
         })
         .collect();
-    let lanes: Vec<usize> =
-        reaches.iter().flat_map(|r| r.keys().copied()).chain([home]).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-    let positions: BTreeMap<usize, Vec<(usize, f64)>> =
-        lanes.iter().map(|&lane| (lane, lane_offsets(lane, home, &reaches, &order, pivot, &minimum))).collect();
-    let offsets = |arm: usize| -> BTreeMap<usize, f64> {
-        positions.iter().filter_map(|(&lane, list)| list.iter().find(|(i, _)| *i == arm).map(|&(_, x)| (lane, x))).collect()
-    };
+    let mut lanes: BTreeMap<usize, Vec<Slot>> = BTreeMap::new();
+    for &arm in &order {
+        for (&lane, &(left, right)) in &reaches[arm] {
+            let minimum = if lane == home { minimum[arm] } else { 0.0 };
+            lanes.entry(lane).or_default().push(Slot { arm, left, right, minimum });
+        }
+    }
+    let mut offsets: Vec<BTreeMap<usize, f64>> = vec![BTreeMap::new(); sized.len()];
+    for (lane, slots) in lanes {
+        let placed = if lane == home { home_offsets(slots, pivot) } else { centred_offsets(&slots) };
+        for (arm, x) in placed {
+            offsets[arm].insert(lane, x);
+        }
+    }
     let stack = must_stack(&reaches);
     let tops: Vec<f64> = sized
         .iter()
@@ -551,16 +580,10 @@ fn size_split(stmt: &Stmt, is_fork: bool, bodies: Vec<(Option<&String>, &[Stmt])
         .collect();
     let band = sized.iter().zip(&tops).map(|((seq, _), top)| top + seq.height).fold(0.0, f64::max);
     let arms: Vec<SizedArm> = sized
-        .iter()
+        .into_iter()
+        .zip(offsets)
         .enumerate()
-        .map(|(i, (seq, falls))| SizedArm {
-            seq: seq.clone(),
-            guard: guards[i].clone(),
-            offsets: offsets(i),
-            top: tops[i],
-            falls: *falls,
-            tail: tail_places[i],
-        })
+        .map(|(i, ((seq, falls), offsets))| SizedArm { seq, guard: guards[i].clone(), offsets, top: tops[i], falls, tail: tail_places[i] })
         .collect();
     let falling: Vec<usize> = (0..arms.len()).filter(|&i| arms[i].falls).collect();
     let closure = match (falling.len(), is_fork) {
@@ -901,7 +924,8 @@ fn place_split(split: &Split, block: &Sized, origins: &Origins, axis: f64, y: f6
         .arms
         .iter()
         .map(|arm| {
-            let child: Origins = origins.iter().map(|(&lane, &x)| (lane, x + arm.offsets.get(&lane).copied().unwrap_or(0.0))).collect();
+            // An arm has an offset in every lane it reaches, so it needs no other axis.
+            let child: Origins = arm.offsets.iter().map(|(&lane, x)| (lane, origin(origins, lane) + x)).collect();
             let p = place_seq(&arm.seq, &child, arms_top + arm.top, inner_stacked);
             let home_x = axis + arm.offsets.get(&block.lane).copied().unwrap_or(0.0);
             let x = p.entry.as_ref().map_or(home_x, |e| e.x);
