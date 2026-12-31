@@ -148,9 +148,11 @@ each one.
 
 ## Comments
 
-`#` and `//` start a comment that runs to the end of the line.
+`#` and `//` start a comment that runs to the end of the line. It may touch the words before it, and
+a line that starts with either marker is a comment.
 
-In a label or a note, which is the text after a `:`, the marker needs a space on each side, so
+In a label or a note, which is the text after a `:`, and in an
+[internal behaviour](../diagrams/state/overview.md#internal-behaviours) of a state, the marker needs a space on each side, so
 `issue #4` and `http://example.org` stay whole. Quote the text to keep a marker that stands apart. The
 quotes around a whole label are not drawn:
 

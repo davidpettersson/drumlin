@@ -10,6 +10,7 @@ use super::model::*;
 use crate::core::geometry::Direction;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::diagrams::box_grammar::{self, lookup, Common, Names, RawHint};
+use crate::diagrams::{engine, style};
 use crate::syntax::{self, describe, distance, err, name_of, no_meaning, Lexicon, Res, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,25 +82,45 @@ enum Statement {
 }
 
 /// True for a line holding an internal behaviour (`entry`, `do`, `exit`, with or
-/// without an expression) or an internal transition: a `/` with no arrow before it.
+/// without an expression) or an internal transition: a `/` with no arrow before it,
+/// unless a comment starts first.
 fn is_internal(text: &str) -> bool {
     let first = text.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
     let rest = text[first.len()..].trim_start();
     if ["entry", "do", "exit"].contains(&first) {
         return rest.is_empty() || rest.starts_with('/');
     }
-    match text.find('/') {
-        Some(slash) => {
-            !text[..slash].contains("-->")
-                && !text[..slash].contains("<--")
-                && !text[..slash].contains('"')
-                && !text[..slash].contains(':')
-                && !KEYWORDS.contains(&first)
-        }
-        None => false,
-    }
+    let Some(slash) = text.find('/') else { return false };
+    let before = &text[..slash];
+    let other = ["-->", "<--", "\"", ":"].iter().any(|mark| before.contains(mark)) || before.starts_with('}');
+    !other && !KEYWORDS.contains(&first) && !is_commented(text, slash)
 }
 
+/// Whether the first `/` of a line belongs to a comment that touches the words
+/// around it. `//` is a comment, as no effect starts with a slash, but a guard
+/// may divide with it. A `#` is one after a whole statement, and part of the
+/// trigger in `issue#4 / close`.
+fn is_commented(text: &str, slash: usize) -> bool {
+    let before = &text[..slash];
+    let in_guard = before.matches('[').count() > before.matches(']').count();
+    (text[slash..].starts_with("//") && !in_guard) || before.split_once('#').is_some_and(|(code, _)| is_whole(code))
+}
+
+/// Whether `code` is nothing or statements that no internal transition looks
+/// like: closing braces, `[H]`, a layout hint or a setting.
+fn is_whole(code: &str) -> bool {
+    let whole = |toks: &Vec<Tok>| match toks.as_slice() {
+        [Tok { t: T::Sym('}'), .. }] => true,
+        [_, Tok { t: T::Ident(word), .. }, _] if box_grammar::is_placement(word) => true,
+        toks if engine::is_statement(toks) => engine::statement(toks).is_ok(),
+        toks if style::is_statement(toks) => style::statement(toks).is_ok(),
+        toks => bracket_end(toks, None).is_some_and(|(end, taken)| matches!(end, End::History { .. }) && taken == toks.len()),
+    };
+    syntax::tokenize(code, 1, &LEXICON).is_ok_and(|toks| syntax::split_statements(toks).iter().all(whole))
+}
+
+/// The statements of a source line. A comment on an internal behaviour line needs
+/// a space on each side, as in a label; elsewhere it may touch the words.
 fn line_statements(text: &str, line: usize) -> Res<Vec<Statement>> {
     let chars: Vec<char> = text.chars().collect();
     let stripped: String = chars[..syntax::label_end(&chars)].iter().collect();
@@ -635,4 +656,44 @@ pub fn parse(source: &str) -> Res<Diagram> {
         }
     }
     parser.finish(source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The compartment lines of state `S` with `line` in its block.
+    fn inside(line: &str) -> Vec<String> {
+        let d = parse(&format!("diagram state\nstate T\nstate S {{\n{line}\n}}")).unwrap();
+        d.nodes.into_iter().find(|node| node.name == "S").unwrap().activities
+    }
+
+    #[test]
+    fn a_line_that_starts_with_a_comment_marker_is_a_comment() {
+        for line in ["//c", "#c", "// c", "# c", "  //c", "#", "//", "#c / d", "//c / d", "#!/bin/sh"] {
+            assert!(inside(line).is_empty(), "{line}");
+            assert!(parse(&format!("diagram state\n{line}\nstate A")).is_ok(), "{line}");
+        }
+    }
+
+    #[test]
+    fn outside_labels_and_behaviours_a_comment_may_touch_the_words() {
+        for line in ["[H]//c", "[H] //c / d", "[H] #c/d", "state A//c", "A --> B#c/d", "T left-of S#c/d", "style plain #c/d"] {
+            assert!(inside(line).is_empty(), "{line}");
+        }
+        for close in ["}//c", "} //c", "}#c", "} #c", "} #see a/b", "} } //c", "} // c", "} # c"] {
+            let blocks = if close.starts_with("} }") { "state B {\n" } else { "" };
+            assert!(parse(&format!("diagram state\n{blocks}state A {{\nentry / x\n{close}")).is_ok(), "{close}");
+        }
+    }
+
+    #[test]
+    fn on_a_behaviour_line_a_comment_stands_apart() {
+        assert_eq!(inside("entry / log #4 // why"), ["entry / log #4"]);
+        assert_eq!(inside("entry / get http://x # why"), ["entry / get http://x"]);
+        assert_eq!(inside("issue#4 / close"), ["issue#4 / close"]);
+        assert_eq!(inside("go [n//2 > 1] / halve"), ["go [n//2 > 1] / halve"]);
+        assert_eq!(inside("/ tick"), ["/ tick"]);
+        assert_eq!(inside("go / a//b"), ["go / a//b"]);
+    }
 }
