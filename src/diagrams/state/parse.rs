@@ -8,10 +8,7 @@
 
 use super::model::*;
 use crate::core::geometry::Direction;
-use crate::core::style::Style;
-use crate::diagrams::engine::{self, Engine};
-use crate::diagrams::style;
-use crate::diagrams::box_grammar::{self, lookup, Names, RawHint};
+use crate::diagrams::box_grammar::{self, lookup, Common, Names, RawHint};
 use crate::syntax::{self, describe, distance, err, name_of, Lexicon, Res, Tok, T};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,39 +35,21 @@ struct RawEdge {
 }
 
 struct Draft {
-    title: Option<String>,
-    direction: Direction,
-    engine: Engine,
-    style: Style,
+    common: Common,
     nodes: Vec<Node>,
-    names: Names,
-    stack: Vec<usize>,
     edges: Vec<RawEdge>,
-    hints: Vec<RawHint>,
-    notes: Vec<(Tok, String)>,
 }
 
 fn empty_draft() -> Draft {
     Draft {
-        title: None,
-        direction: Direction::Down,
-        engine: engine::DEFAULT,
-        style: Style::default(),
+        common: Common::new(Direction::Down),
         nodes: vec![new_node(String::new(), Kind::Root, None, (1, 1))],
-        names: Names::new(),
-        stack: vec![0],
         edges: vec![],
-        hints: vec![],
-        notes: vec![],
     }
 }
 
 fn new_node(name: String, kind: Kind, parent: Option<usize>, at: (usize, usize)) -> Node {
     Node { name, stereotype: None, kind, parent, children: vec![], activities: vec![], at }
-}
-
-fn current(draft: &Draft) -> usize {
-    *draft.stack.last().unwrap()
 }
 
 /// One statement of the source.
@@ -136,13 +115,11 @@ fn apply(draft: Draft, statement: Statement) -> Res<Draft> {
 }
 
 fn apply_tokens(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
-    let head = &toks[0];
+    if draft.common.read(toks, "state")? {
+        return Ok(draft);
+    }
     let declares = toks.get(1).is_some_and(|t| !matches!(t.t, T::Arrow(_)));
     match syntax::keyword(toks) {
-        "diagram" => Ok(Draft { title: syntax::header_title(toks, "state")?, ..draft }),
-        "direction" => Ok(Draft { direction: box_grammar::direction(toks)?, ..draft }),
-        "layout" if engine::is_statement(toks) => Ok(Draft { engine: engine::statement(toks)?, ..draft }),
-        "style" if style::is_statement(toks) => Ok(Draft { style: style::statement(toks)?, ..draft }),
         "state" if declares => state(draft, toks),
         "region" => region(draft, toks),
         "choice" if declares => point(draft, toks, Kind::Choice),
@@ -153,20 +130,15 @@ fn apply_tokens(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
         "entrypoint" if declares => connection_point(draft, toks, Kind::EntryPoint),
         "exitpoint" if declares => connection_point(draft, toks, Kind::ExitPoint),
         "note" if declares => {
-            draft.notes.push(box_grammar::note(toks)?);
+            draft.common.notes.push(box_grammar::note(toks)?);
             Ok(draft)
         }
-        "align" => {
-            draft.hints.push(box_grammar::align(toks));
-            Ok(draft)
-        }
-        _ if head.t == T::Sym('}') => Ok(Draft { stack: box_grammar::close_block(draft.stack, head)?, ..draft }),
         _ => relation(draft, toks),
     }
 }
 
 fn internal(mut draft: Draft, text: &str, line: usize, col: usize) -> Res<Draft> {
-    let scope = current(&draft);
+    let scope = draft.common.current();
     if draft.nodes[scope].kind != Kind::State {
         return err(line, col, "internal behaviours and internal transitions belong directly inside a `state` block");
     }
@@ -195,7 +167,7 @@ fn has_regions(draft: &Draft, scope: usize) -> bool {
 }
 
 fn vertex_scope(draft: &Draft, at: &Tok) -> Res<usize> {
-    let scope = current(draft);
+    let scope = draft.common.current();
     if has_regions(draft, scope) {
         return err(at.line, at.col, format!("`{}` has regions, so this belongs inside a `region` block", draft.nodes[scope].name));
     }
@@ -203,11 +175,11 @@ fn vertex_scope(draft: &Draft, at: &Tok) -> Res<usize> {
 }
 
 fn register(draft: Draft, id: String, name_tok: &Tok, node: Node) -> Res<(Draft, usize)> {
-    if draft.names.contains_key(&id) {
+    if draft.common.names.contains_key(&id) {
         return err(name_tok.line, name_tok.col, format!("`{id}` is already declared"));
     }
     let (mut next, index) = add_node(draft, node);
-    next.names.insert(id, index);
+    next.common.names.insert(id, index);
     Ok((next, index))
 }
 
@@ -219,14 +191,14 @@ fn state(draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let node = Node { stereotype: options.stereotype, ..new_node(name, Kind::State, Some(scope), (name_tok.line, name_tok.col)) };
     let (mut draft, index) = register(draft, id, name_tok, node)?;
     if options.opens {
-        draft.stack.push(index);
+        draft.common.stack.push(index);
     }
     Ok(draft)
 }
 
 fn region(draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
-    let scope = current(&draft);
+    let scope = draft.common.current();
     if draft.nodes[scope].kind != Kind::State {
         return err(head.line, head.col, "a `region` belongs directly inside a `state` block");
     }
@@ -242,7 +214,7 @@ fn region(draft: Draft, toks: &[Tok]) -> Res<Draft> {
         return err(head.line, head.col, "expected `region \"name\" {` or `region {`");
     }
     let (mut draft, index) = add_node(draft, new_node(name, Kind::Region, Some(scope), (head.line, head.col)));
-    draft.stack.push(index);
+    draft.common.stack.push(index);
     Ok(draft)
 }
 
@@ -263,7 +235,7 @@ fn connection_point(draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
     if let Some(extra) = toks.get(2) {
         return err(extra.line, extra.col, format!("unexpected {}", describe(extra)));
     }
-    let scope = current(&draft);
+    let scope = draft.common.current();
     if draft.nodes[scope].kind != Kind::State {
         return err(head.line, head.col, "an entry or exit point belongs directly inside a `state` block");
     }
@@ -308,7 +280,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
         return err(head.line, head.col, format!("unexpected {}", describe(head)));
     };
     if let (End::History { owner: None, deep, line, col }, None) = (&first, toks.get(taken)) {
-        let scope = current(&draft);
+        let scope = draft.common.current();
         return Ok(scoped_vertex(draft, scope, if *deep { Kind::Deep } else { Kind::Shallow }, (*line, *col)).0);
     }
     let Some(middle) = toks.get(taken) else {
@@ -326,7 +298,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
                 Some(tok) => return err(tok.line, tok.col, format!("unexpected {}", describe(tok))),
             };
             let (from, to) = if arrow == "-->" { (first, second) } else { (second, first) };
-            let scope = current(&draft);
+            let scope = draft.common.current();
             draft.edges.push(RawEdge { from, to, label, scope });
             Ok(draft)
         }
@@ -334,7 +306,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
             let Some(right) = toks.get(taken + 1).cloned() else {
                 return err(middle.line, middle.col, format!("expected a name after `{k}`"));
             };
-            draft.hints.push(box_grammar::placement(k, head.clone(), right));
+            draft.common.hints.push(box_grammar::placement(k, head.clone(), right));
             Ok(draft)
         }
         _ => {
@@ -404,7 +376,7 @@ fn resolve_end(draft: Draft, end: &End, scope: usize, source: bool) -> Res<(Draf
         }
         End::History { owner, deep, line, col } => {
             let target = match owner {
-                Some(tok) => lookup(&draft.names, tok)?,
+                Some(tok) => lookup(&draft.common.names, tok)?,
                 None => scope,
             };
             let invalid = draft.nodes[target].kind == Kind::Root || has_regions(&draft, target);
@@ -414,7 +386,7 @@ fn resolve_end(draft: Draft, end: &End, scope: usize, source: bool) -> Res<(Draf
             Ok(scoped_vertex(draft, target, if *deep { Kind::Deep } else { Kind::Shallow }, (*line, *col)))
         }
         End::Name(tok) => {
-            let n = lookup(&draft.names, tok)?;
+            let n = lookup(&draft.common.names, tok)?;
             Ok((draft, n))
         }
     }
@@ -460,15 +432,15 @@ fn name_references<'a>(raw_edges: &'a [RawEdge], hints: &'a [RawHint], notes: &'
 /// The distance must be below the name's length: replacing every letter of a
 /// one-letter name such as `A` for `B` is not a misspelling.
 fn check_typos(draft: &Draft, raw_edges: &[RawEdge]) -> Res<()> {
-    let references = name_references(raw_edges, &draft.hints, &draft.notes);
+    let references = name_references(raw_edges, &draft.common.hints, &draft.common.notes);
     let spelled: Vec<String> = references.iter().map(|tok| name_of(tok).unwrap_or_default()).collect();
     let count = |name: &str| spelled.iter().filter(|other| other.as_str() == name).count();
-    let known: BTreeSet<&str> = draft.names.keys().map(String::as_str).chain(spelled.iter().map(String::as_str)).collect();
+    let known: BTreeSet<&str> = draft.common.names.keys().map(String::as_str).chain(spelled.iter().map(String::as_str)).collect();
     let is_keyword = |name: &str| ["[*]", ""].contains(&name);
-    let suspects = references.iter().zip(&spelled).filter(|(_, name)| !draft.names.contains_key(name.as_str()) && count(name) == 1 && !is_keyword(name));
+    let suspects = references.iter().zip(&spelled).filter(|(_, name)| !draft.common.names.contains_key(name.as_str()) && count(name) == 1 && !is_keyword(name));
     let nearest = |name: &str| {
         // Declared names first, then the most used, so a repeated spelling wins.
-        known.iter().copied().filter(|&other| other != name && !is_keyword(other)).map(|other| (distance(name, other), !draft.names.contains_key(other), usize::MAX - count(other), other)).min()
+        known.iter().copied().filter(|&other| other != name && !is_keyword(other)).map(|other| (distance(name, other), !draft.common.names.contains_key(other), usize::MAX - count(other), other)).min()
     };
     let found = suspects.filter_map(|(tok, name)| nearest(name).filter(|best| best.0 <= 2 && best.0 < name.chars().count()).map(|best| (tok, name, best.3))).next();
     match found {
@@ -484,7 +456,7 @@ fn declare_implicit(draft: Draft, raw_edges: &[RawEdge]) -> Res<Draft> {
         for end in [&raw.from, &raw.to] {
             if let End::Name(tok) = end {
                 let name = name_of(tok).unwrap_or_default();
-                if !draft.names.contains_key(&name) {
+                if !draft.common.names.contains_key(&name) {
                     let depth = depth_of(&draft, raw.scope);
                     let keep = deepest.get(&name).is_some_and(|(d, _, _)| *d >= depth);
                     if !keep {
@@ -500,7 +472,7 @@ fn declare_implicit(draft: Draft, raw_edges: &[RawEdge]) -> Res<Draft> {
         }
         let node = new_node(name.clone(), Kind::State, Some(scope), (tok.line, tok.col));
         let (mut next, index) = add_node(draft, node);
-        next.names.insert(name, index);
+        next.common.names.insert(name, index);
         Ok(next)
     })
 }
@@ -579,10 +551,7 @@ pub fn parse(source: &str) -> Res<Diagram> {
         Err(message) => vec![Err(message)],
     });
     let mut draft = statements.into_iter().try_fold(empty_draft(), |draft, statement: Res<Statement>| apply(draft, statement?))?;
-    if draft.stack.len() > 1 {
-        let open = draft.nodes[current(&draft)].name.clone();
-        return err(source.lines().count().max(1), 1, format!("missing `}}` for `{open}`"));
-    }
+    draft.common.closed(source, |n| draft.nodes[n].name.clone())?;
     let raw_edges = std::mem::take(&mut draft.edges);
     let draft = declare_implicit(draft, &raw_edges)?;
     let (draft, edges) = raw_edges.into_iter().try_fold((draft, Vec::new()), |(draft, mut edges), raw| {
@@ -590,7 +559,8 @@ pub fn parse(source: &str) -> Res<Diagram> {
         edges.push(edge);
         Ok::<_, String>((draft, edges))
     })?;
-    let Draft { title, direction, engine, style, nodes, names, hints: raw_hints, notes, .. } = draft;
+    let Draft { common, nodes,  .. } = draft;
+    let Common { title, direction, engine, style, names, hints: raw_hints, notes, .. } = common;
     let outline = Diagram { style, title, direction, engine, nodes, edges, hints: Vec::new() };
     check_vertices(&outline)?;
     let annotated = notes.into_iter().try_fold(outline, |d, (target, text)| attach_note(d, &names, &target, text))?;

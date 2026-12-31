@@ -3,12 +3,15 @@
 
 //! Grammar shared by the box-and-line kinds: component, package and state. It
 //! reads the `direction`, layout hint and `note` statements, closes blocks, and
-//! resolves names and hints. Each parser keeps its own `Draft` and stores what
-//! these functions return.
+//! resolves names and hints. Each parser keeps its own `Draft` of nodes and edges
+//! around the `Common` part.
 
 use super::boxes::Hint;
+use super::engine::{self, Engine};
+use super::style;
 use crate::core::geometry::Direction;
-use crate::syntax::{did_you_mean, err, name_of, Res, Tok, T};
+use crate::core::style::Style;
+use crate::syntax::{self, did_you_mean, err, name_of, Res, Tok, T};
 use std::collections::BTreeMap;
 
 /// Declared names, or aliases, to node indices.
@@ -36,6 +39,54 @@ pub(super) fn placement(word: &str, first: Tok, second: Tok) -> RawHint {
 /// The hint of an `align a b ...` statement.
 pub(super) fn align(toks: &[Tok]) -> RawHint {
     RawHint { keyword: "align".into(), refs: toks[1..].to_vec() }
+}
+
+/// What every box-and-line draft holds besides its nodes and edges.
+pub(super) struct Common {
+    pub title: Option<String>,
+    pub direction: Direction,
+    pub engine: Engine,
+    pub style: Style,
+    pub names: Names,
+    /// The open blocks, the root first.
+    pub stack: Vec<usize>,
+    pub hints: Vec<RawHint>,
+    pub notes: Vec<(Tok, String)>,
+}
+
+impl Common {
+    pub fn new(direction: Direction) -> Common {
+        Common { title: None, direction, engine: engine::DEFAULT, style: Style::default(), names: Names::new(), stack: vec![0], hints: Vec::new(), notes: Vec::new() }
+    }
+
+    /// The innermost open block.
+    pub fn current(&self) -> usize {
+        *self.stack.last().unwrap()
+    }
+
+    /// Reads a statement that means the same in every box-and-line kind.
+    /// False when `toks` is not one, so the kind reads it.
+    pub fn read(&mut self, toks: &[Tok], kind: &str) -> Res<bool> {
+        match syntax::keyword(toks) {
+            "diagram" => self.title = syntax::header_title(toks, kind)?,
+            "direction" => self.direction = direction(toks)?,
+            "layout" if engine::is_statement(toks) => self.engine = engine::statement(toks)?,
+            "style" if style::is_statement(toks) => self.style = style::statement(toks)?,
+            "align" => self.hints.push(align(toks)),
+            _ if toks[0].t == T::Sym('}') => self.stack = close_block(std::mem::take(&mut self.stack), &toks[0])?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Fails when a block is still open at the end of `source`. `name` gives
+    /// the open block's name.
+    pub fn closed(&self, source: &str, name: impl Fn(usize) -> String) -> Res<()> {
+        if self.stack.len() > 1 {
+            return err(source.lines().count().max(1), 1, format!("missing `}}` for `{}`", name(self.current())));
+        }
+        Ok(())
+    }
 }
 
 /// The flow of a `direction right` or `direction down` statement.

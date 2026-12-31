@@ -6,10 +6,7 @@
 
 use super::model::*;
 use crate::core::geometry::{Direction, Side};
-use crate::core::style::Style;
-use crate::diagrams::engine::{self, Engine};
-use crate::diagrams::style;
-use crate::diagrams::box_grammar::{self, lookup, Names, RawHint};
+use crate::diagrams::box_grammar::{self, lookup, Common, Names};
 use crate::syntax::{self, describe, err, name_of, Lexicon, Res, Tok, T};
 
 const LEXICON: Lexicon = Lexicon { arrows: &["-->", "<--", "..>", "<..", "--", ".."], symbols: "{}," };
@@ -31,63 +28,38 @@ struct RawEdge {
 
 /// Everything the statements declare, before any name is resolved.
 struct Draft {
-    title: Option<String>,
-    direction: Direction,
-    engine: Engine,
-    style: Style,
+    common: Common,
     nodes: Vec<Node>,
     ports: Vec<Port>,
-    names: Names,
-    stack: Vec<usize>,
     interfaces: Vec<Decl>,
     edges: Vec<RawEdge>,
-    hints: Vec<RawHint>,
-    notes: Vec<(Tok, String)>,
 }
 
 fn empty_draft() -> Draft {
     let root = Node { name: String::new(), stereotype: None, kind: Kind::Root, parent: None, children: vec![], ports: vec![] };
     Draft {
-        title: None,
-        direction: Direction::Right,
-        engine: engine::DEFAULT,
-        style: Style::default(),
+        common: Common::new(Direction::Right),
         nodes: vec![root],
         ports: vec![],
-        names: Names::new(),
-        stack: vec![0],
         interfaces: vec![],
         edges: vec![],
-        hints: vec![],
-        notes: vec![],
     }
 }
 
-fn current(draft: &Draft) -> usize {
-    *draft.stack.last().unwrap()
-}
-
 fn apply(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
-    let head = &toks[0];
+    if draft.common.read(toks, "component")? {
+        return Ok(draft);
+    }
     match syntax::keyword(toks) {
-        "diagram" => Ok(Draft { title: syntax::header_title(toks, "component")?, ..draft }),
-        "direction" => Ok(Draft { direction: box_grammar::direction(toks)?, ..draft }),
-        "layout" if engine::is_statement(toks) => Ok(Draft { engine: engine::statement(toks)?, ..draft }),
-        "style" if style::is_statement(toks) => Ok(Draft { style: style::statement(toks)?, ..draft }),
         "package" => declare(draft, toks, Kind::Package),
         "component" => declare(draft, toks, Kind::Component),
         "provides" => interface_list(draft, toks, Role::Provided),
         "requires" => interface_list(draft, toks, Role::Required),
         "port" => port(draft, toks),
         "note" => {
-            draft.notes.push(box_grammar::note(toks)?);
+            draft.common.notes.push(box_grammar::note(toks)?);
             Ok(draft)
         }
-        "align" => {
-            draft.hints.push(box_grammar::align(toks));
-            Ok(draft)
-        }
-        _ if head.t == T::Sym('}') => Ok(Draft { stack: box_grammar::close_block(draft.stack, head)?, ..draft }),
         _ => relation(draft, toks),
     }
 }
@@ -96,23 +68,23 @@ fn declare(mut draft: Draft, toks: &[Tok], kind: Kind) -> Res<Draft> {
     let (name_tok, name) = syntax::declared_name(toks)?;
     let options = syntax::decl_options(&toks[2..], syntax::DeclOptions::default())?;
     let id = options.alias.unwrap_or_else(|| name.clone());
-    if draft.names.contains_key(&id) {
+    if draft.common.names.contains_key(&id) {
         return err(name_tok.line, name_tok.col, format!("`{id}` is already declared"));
     }
-    let parent = current(&draft);
+    let parent = draft.common.current();
     let index = draft.nodes.len();
     draft.nodes.push(Node { name, stereotype: options.stereotype, kind, parent: Some(parent), children: vec![], ports: vec![] });
     draft.nodes[parent].children.push(index);
-    draft.names.insert(id, index);
+    draft.common.names.insert(id, index);
     if options.opens {
-        draft.stack.push(index);
+        draft.common.stack.push(index);
     }
     Ok(draft)
 }
 
 fn interface_list(mut draft: Draft, toks: &[Tok], role: Role) -> Res<Draft> {
     let head = &toks[0];
-    let node = current(&draft);
+    let node = draft.common.current();
     if draft.nodes[node].kind != Kind::Component {
         return err(head.line, head.col, "`provides` and `requires` belong inside a component");
     }
@@ -149,7 +121,7 @@ fn port_options(rest: &[Tok], owner: usize, port: usize, side: Option<Side>, mut
 
 fn port(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
     let head = &toks[0];
-    let owner = current(&draft);
+    let owner = draft.common.current();
     if draft.nodes[owner].kind != Kind::Component {
         return err(head.line, head.col, "`port` belongs inside a component");
     }
@@ -183,7 +155,7 @@ fn relation(mut draft: Draft, toks: &[Tok]) -> Res<Draft> {
             Ok(draft)
         }
         T::Ident(k) if box_grammar::is_placement(k) => {
-            draft.hints.push(box_grammar::placement(k, head.clone(), right.clone()));
+            draft.common.hints.push(box_grammar::placement(k, head.clone(), right.clone()));
             Ok(draft)
         }
         _ => err(middle.line, middle.col, format!("expected an arrow or layout hint, found {}", describe(middle))),
@@ -294,11 +266,9 @@ fn match_interfaces(d: &Diagram, decls: &[Decl]) -> (Vec<Stub>, Vec<Edge>) {
 
 pub fn parse(source: &str) -> Res<Diagram> {
     let draft = syntax::statements(source, &LEXICON).try_fold(empty_draft(), |draft, statement| apply(draft, &statement?))?;
-    if draft.stack.len() > 1 {
-        let open = &draft.nodes[current(&draft)].name;
-        return err(source.lines().count(), 1, format!("missing `}}` for `{open}`"));
-    }
-    let Draft { title, direction, engine, style, nodes, ports, names, interfaces, edges: raw_edges, hints: raw_hints, notes, .. } = draft;
+    draft.common.closed(source, |n| draft.nodes[n].name.clone())?;
+    let Draft { common, nodes, ports, interfaces, edges: raw_edges } = draft;
+    let Common { title, direction, engine, style, names, hints: raw_hints, notes, .. } = common;
     let outline = Diagram { style, title, direction, engine, nodes, ports, edges: Vec::new(), stubs: Vec::new(), hints: Vec::new() };
 
     let edges = raw_edges.into_iter().map(|raw| resolve_edge(&outline, &names, raw)).collect::<Res<Vec<Edge>>>()?;
