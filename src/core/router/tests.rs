@@ -4,7 +4,9 @@
 //! Unit tests for the router.
 
 use super::grid::{blocked, route_afresh, simplify};
+use super::memory::Searches;
 use super::nudge::{is_orthogonal, SEPARATION};
+use super::search::SEARCHES;
 use super::*;
 use crate::core::{ends, metrics};
 
@@ -91,15 +93,50 @@ fn unobstructed_connection_is_straight() {
 #[test]
 fn routing_is_deterministic() {
     let problem = across(vec![rect(200.0, 40.0, 96.0, 128.0)]);
-    assert_eq!(route_afresh(&problem), route_afresh(&problem));
+    assert_eq!(route_afresh(&problem, &mut Searches::default()), route_afresh(&problem, &mut Searches::default()));
 }
 
 #[test]
 fn a_remembered_route_is_the_route_afresh() {
     let problem = across(vec![rect(200.0, 40.0, 96.0, 128.0)]);
     let first = route(&problem);
-    assert_eq!(first, route_afresh(&problem));
+    assert_eq!(first, route_afresh(&problem, &mut Searches::default()));
     assert_eq!(route(&problem), first);
+}
+
+/// Six boxes in two columns, each joined to every box of the other column but
+/// the one beside it, with the box `grown` larger than the others.
+fn columns(grown: usize) -> Problem {
+    let boxes: Vec<Rect> =
+        (0..6).map(|n| rect((n / 3) as f64 * 320.0, (n % 3) as f64 * 160.0, if n == grown { 112.0 } else { 96.0 }, 64.0)).collect();
+    let joined = (0..3).flat_map(|a| (3..6).map(move |b| (a, b))).filter(|&(a, b)| b != a + 3);
+    let connections = joined.map(|(a, b)| Connection {
+        from: Terminal::at((boxes[a].right(), boxes[a].y + 8.0 * (b - 1) as f64), Side::Right, 0.0),
+        to: Terminal::at((boxes[b].x, boxes[b].y + 16.0 * (a + 1) as f64), Side::Left, 0.0),
+        obstacles: boxes.iter().map(|r| r.inflate(8.0)).collect(),
+        strips: Strips::default(),
+    });
+    let connections = connections.collect();
+    Problem { walls: boxes.iter().map(|r| r.inflate(8.0)).collect(), bounds: boxes, connections, centred: false }
+}
+
+#[test]
+fn a_remembered_search_is_the_search_afresh() {
+    let count = |run: &mut dyn FnMut()| {
+        let before = SEARCHES.get();
+        run();
+        SEARCHES.get() - before
+    };
+    let (mut searches, mut kept, mut afresh) = (Searches::default(), 0, 0);
+    // The last problem has no box larger, the ones before each another one.
+    for grown in 0..7 {
+        let problem = columns(grown);
+        let (mut with, mut without) = (None, None);
+        kept += count(&mut || with = Some(route_afresh(&problem, &mut searches)));
+        afresh += count(&mut || without = Some(route_afresh(&problem, &mut Searches::default())));
+        assert_eq!(with, without, "box {grown} larger");
+    }
+    assert!(kept < afresh, "{kept} searches with memory, {afresh} without");
 }
 
 #[test]

@@ -636,6 +636,28 @@ fn size_stays_within_budget() {
     assert_within(size_table(&SIZE_BUDGETS, None));
 }
 
+/// How many path searches a drawing may take. Searching is the costly part of
+/// drawing, and layouts are compared by routing them, so work done again
+/// for nothing shows here first. Counted, not timed, so the numbers are
+/// the same on every machine.
+const SEARCH_BUDGETS: [(&str, usize); 3] =
+    [("component/gallery-services-05", 83), ("package/gallery-libraries", 85), ("state/gallery-elevator", 109)];
+
+#[test]
+fn path_searches_stay_within_budget() {
+    for (name, budget) in SEARCH_BUDGETS {
+        let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.uml"))).unwrap();
+        // A thread of its own, as the router remembers what it has solved.
+        let run = move || {
+            crate::render(&source).unwrap();
+            crate::core::router::SEARCHES.get()
+        };
+        let searches = std::thread::spawn(run).join().unwrap();
+        println!("{name:40} {searches:6} searches");
+        assert!(searches <= budget, "{name}: {searches} path searches, budget {budget}");
+    }
+}
+
 /// Prints the sizes counted for the golden files named by `DRUMLIN_SIZE`: a
 /// kind, such as `state`, lists every drawing's line length, frame, area and
 /// aspect (width over height); one file, such as `state/gallery-tcp`, lists

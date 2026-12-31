@@ -275,6 +275,13 @@ A choice or junction sends the branch whose target lies straight ahead out of it
 [Draw lines orthogonally](../principles/lines.md#draw-lines-orthogonally) and
 [Avoid crossings](../principles/lines.md#avoid-crossings).
 
+Nearly all the time a drawing takes goes into routing, because layouts are compared by routing them: a
+dense diagram is routed a hundred times. The router therefore remembers its last 32 problems, and the last
+8 searches of each line (`router/memory.rs`). A search is taken from memory only when the part of the grid
+it looked at has the same coordinates, walls and other lines as before, so the result is the one a new
+search would find. The test `path_searches_stay_within_budget` bounds how many searches three golden
+drawings take.
+
 ### Nudging
 
 Each segment then moves along its own axis to where its line overlaps, crosses, crowds and bends
