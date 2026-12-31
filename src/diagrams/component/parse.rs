@@ -10,7 +10,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::diagrams::box_grammar::{self, lookup, Common, Names};
 use crate::syntax::{self, describe, err, name_of, no_meaning, Lexicon, Res, Tok, T};
 
-const LEXICON: Lexicon = Lexicon { arrows: &["-->", "<--", "..>", "<..", "--", ".."], symbols: "{}," };
+const LEXICON: Lexicon = Lexicon { arrows: &["-->", "<--", "..>", "<..", "--", ".."], symbols: "{},;" };
 
 /// An interface named by a `provides`, `requires` or `port` statement.
 struct Decl {

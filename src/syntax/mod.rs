@@ -139,8 +139,15 @@ pub fn label_text(label: &str) -> &str {
 
 /// Splits one source line into tokens.
 pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
+    let mut toks = Vec::new();
+    tokenize_into(&mut toks, text, line, lexicon)?;
+    Ok(toks)
+}
+
+/// Adds the tokens of one source line to `out`, up to the first that cannot be
+/// read.
+fn tokenize_into(out: &mut Vec<Tok>, text: &str, line: usize, lexicon: &Lexicon) -> Res<()> {
     let chars: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -182,7 +189,7 @@ pub fn tokenize(text: &str, line: usize, lexicon: &Lexicon) -> Res<Vec<Tok>> {
             return err((line, col), format!("unexpected character `{c}`"));
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Identifiers may contain `-` and `.` when an identifier character follows.
@@ -239,22 +246,25 @@ pub struct Header {
 }
 
 /// Finds a `diagram <kind>` header on the first line that has tokens. Returns
-/// `None` when that line is anything else or cannot be lexed, so the default
-/// grammar reports the problem.
+/// `None` when that line starts with anything else, so the default grammar
+/// reports the problem. The rest of the line may hold statements in the
+/// kind's own symbols, which cannot be read here.
 pub fn header(source: &str) -> Option<Header> {
     const HEADER: Lexicon = Lexicon { arrows: &[], symbols: "{},;" };
-    source
-        .lines()
-        .enumerate()
-        .map(|(index, text)| tokenize(text, index + 1, &HEADER))
-        .find(|toks| !matches!(toks, Ok(toks) if toks.is_empty()))?
-        .ok()
-        .and_then(|toks| match toks.as_slice() {
+    for (index, text) in source.lines().enumerate() {
+        let mut toks = Vec::new();
+        let read = tokenize_into(&mut toks, text, index + 1, &HEADER);
+        if toks.is_empty() && read.is_ok() {
+            continue;
+        }
+        return match toks.as_slice() {
             [Tok { t: T::Ident(word), line, col, .. }, kind, ..] if word == "diagram" => {
                 name_of(kind).map(|kind| Header { kind, line: *line, col: *col })
             }
             _ => None,
-        })
+        };
+    }
+    None
 }
 
 /// What may follow the name in a declaration.
@@ -369,6 +379,15 @@ mod tests {
     fn outside_a_label_a_comment_may_touch_the_words() {
         let toks = tokenize("A --> B//why", 1, &Lexicon { arrows: &["-->"], symbols: "{}" }).unwrap();
         assert_eq!(toks.len(), 3);
+    }
+
+    #[test]
+    fn statements_of_any_kind_may_follow_the_header_on_its_line() {
+        let kind = |source: &str| header(source).map(|header| header.kind);
+        assert_eq!(kind("\n# c\ndiagram state; A --> B"), Some("state".to_string()));
+        assert_eq!(kind("diagram package @"), Some("package".to_string()));
+        assert_eq!(kind("component diagram"), None);
+        assert_eq!(kind("@\ndiagram state"), None);
     }
 
     #[test]

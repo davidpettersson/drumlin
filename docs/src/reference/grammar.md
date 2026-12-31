@@ -14,8 +14,8 @@ layout <engine>                   component, package and state diagrams
 ```
 
 - `#` and `//` start a comment. Outside a `<label>` or `<text>` it may touch the words around it.
-- Each statement occupies one line. A `{ ... }` body may share the line with its braces.
-  Words left over after a statement are an error.
+- Each statement occupies one line, or several share one with `;` between them. A `{ ... }` body may
+  share the line with its braces. Words left over after a statement are an error.
 - A file with no `diagram` line is a component diagram.
 - A `<name>` is a bare word or a `"quoted string"`. Bare words may contain letters, digits, `_`, and
   single `-` or `.` between them.
@@ -80,8 +80,6 @@ a left-of|right-of|above|below b
 align a b c
 ```
 
-Statements can be separated with `;` as well as newlines.
-
 How-to: [Package diagrams](../diagrams/package/overview.md). Symbols:
 [Elements of package diagrams](../elements/package/overview.md). [Examples](../diagrams/package/examples.md).
 
@@ -131,10 +129,9 @@ a left-of|right-of|above|below b
 align a b c
 ```
 
-A transition label has the form `trigger {, trigger} [guard] / effect`, with every part
-optional. `;` separates statements except internal behaviour lines and labels. A label quoted as a whole is
-one trigger, whatever it holds. On an internal behaviour or transition line a comment needs a space on each
-side of its marker, as in a label.
+A transition label has the form `trigger {, trigger} [guard] / effect`, with every part optional. A label
+quoted as a whole is one trigger, whatever it holds. An internal behaviour or transition takes the whole
+line, `;` included, and a comment there needs a space on each side of its marker, as in a label.
 
 How-to: [State diagrams](../diagrams/state/overview.md). Symbols:
 [Elements of state diagrams](../elements/state/overview.md). [Examples](../diagrams/state/examples.md).

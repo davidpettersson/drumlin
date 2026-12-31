@@ -289,3 +289,20 @@ fn state_machine_rules_are_notation() {
     }
     assert_eq!(Document::parse("diagram state\nA --> B : go [x").unwrap_err().code, Code::Syntax);
 }
+
+/// Outside a label, `;` separates statements in each of the three kinds.
+#[test]
+fn semicolons_separate_statements() {
+    let drawn = |source: &str| drumlin::render(source).unwrap();
+    assert_eq!(
+        drawn("component A { port p provides I; port q }; component B;; A.q --> B : a; b"),
+        drawn("component A {\nport p provides I\nport q\n}\ncomponent B\nA.q --> B : a; b")
+    );
+    assert_eq!(drawn("diagram component \"T\"; component A"), drawn("diagram component \"T\"\ncomponent A"));
+    assert_eq!(
+        drawn("diagram package; class A; package P { class B; class C }; A --> B : a; b"),
+        drawn("diagram package\nclass A\npackage P {\nclass B\nclass C\n}\nA --> B : a; b")
+    );
+    assert_eq!(drawn("diagram state; state A; A --> B : a; b"), drawn("diagram state\nstate A\nA --> B : a; b"));
+    assert_eq!(drumlin::check("component A; component A").unwrap_err(), "1:24: error: `A` is already declared");
+}
