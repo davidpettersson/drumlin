@@ -120,6 +120,24 @@ fn side_needs(d: &Diagram, n: usize, side: Side, roomy: bool) -> f64 {
     fixed.max(spread)
 }
 
+/// The width of a package's name tab.
+pub fn tab_width(d: &Diagram, n: usize) -> f64 {
+    name_width(&d.nodes[n].name) + 24.0
+}
+
+/// The width that gives what attaches to the top of a package its room beside
+/// the name tab, or 0 where little enough attaches that any package has it: a
+/// package is wider than its tab by the room of a single line. Without it the
+/// lines would run through the name, so it does not wait for `roomy`.
+fn beside_tab(d: &Diagram, n: usize) -> f64 {
+    let needs = side_needs(d, n, Side::Top, true);
+    if d.nodes[n].kind == Kind::Package && needs > 0.0 {
+        tab_width(d, n) + needs
+    } else {
+        0.0
+    }
+}
+
 fn leaf_size(d: &Diagram, n: usize, roomy: bool) -> Size {
     let node = &d.nodes[n];
     if node.kind == Kind::Note {
@@ -130,7 +148,11 @@ fn leaf_size(d: &Diagram, n: usize, roomy: bool) -> Size {
     let stereo = node.stereotype.as_ref().map_or(0.0, |s| small_width(&format!("\u{ab}{s}\u{bb}")));
     let base = if node.stereotype.is_some() { 64.0 } else { 56.0 };
     let tab = if node.kind == Kind::Package { PACKAGE_TAB } else { 0.0 };
-    let w = (name.max(stereo) + 2.0 * 28.0).max(128.0).max(side_needs(d, n, Side::Top, roomy)).max(side_needs(d, n, Side::Bottom, roomy));
+    let w = (name.max(stereo) + 2.0 * 28.0)
+        .max(128.0)
+        .max(side_needs(d, n, Side::Top, roomy))
+        .max(side_needs(d, n, Side::Bottom, roomy))
+        .max(beside_tab(d, n));
     let h = (base + tab).max(side_needs(d, n, Side::Left, roomy)).max(side_needs(d, n, Side::Right, roomy));
     Size { w: snap_up(w, 16.0), h: snap_up(h, 16.0) }
 }
@@ -138,7 +160,10 @@ fn leaf_size(d: &Diagram, n: usize, roomy: bool) -> Size {
 fn container_minimum(d: &Diagram, n: usize, roomy: bool) -> Size {
     let node = &d.nodes[n];
     let keyword = node.stereotype.as_ref().map_or(0.0, |s| small_width(&format!("\u{ab}{s}\u{bb}")));
-    Size { w: name_width(&node.name).max(keyword) + 64.0, h: side_needs(d, n, Side::Left, roomy).max(side_needs(d, n, Side::Right, roomy)) }
+    Size {
+        w: (name_width(&node.name).max(keyword) + 64.0).max(beside_tab(d, n)),
+        h: side_needs(d, n, Side::Left, roomy).max(side_needs(d, n, Side::Right, roomy)),
+    }
 }
 
 pub fn insets(d: &Diagram, n: usize) -> Insets {

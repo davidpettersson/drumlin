@@ -5,7 +5,7 @@
 //! stubs and edge ends, then terminals, obstacles and soft strips per connector.
 
 use super::glyph::{glyph_run, glyph_segment, port_label, PortGeom, StubGeom, CLEARANCE};
-use super::layout::{end_pitch, insets, stub_port_label, stub_side, PACKAGE_TAB, SLOT, STUB};
+use super::layout::{end_pitch, insets, stub_port_label, stub_side, tab_width, PACKAGE_TAB, SLOT, STUB};
 use super::model::*;
 use crate::core::align::{self, Align, Reach};
 use crate::core::ends::HEAD_ROOM;
@@ -77,37 +77,60 @@ fn side_point(g: &Layout, d: &Diagram, slot: &Slot) -> Point {
     }
 }
 
-/// The usable span of a side, `inset` from its corners.
+/// The usable span of a side, `inset` from its corners. The top of a package
+/// starts right of its name tab, and no further left than its middle.
 fn side_range(g: &Layout, d: &Diagram, node: usize, side: Side, inset: f64) -> (f64, f64) {
     let r = g.rects[node];
+    let (left, right) = (r.x + inset, r.right() - inset);
     match side {
         Side::Left | Side::Right => (body_top(d, g, node) + inset, r.bottom() - inset),
-        Side::Top | Side::Bottom => {
-            let left = if is_package(d, node) && side == Side::Top { r.x + r.w * 0.5 } else { r.x };
-            let hi = r.right() - inset;
-            (tab_clear(g, d, node, side, hi, left + inset), hi)
+        Side::Bottom => (left, right),
+        Side::Top => {
+            let own = if is_package(d, node) { (left + r.w * 0.5).max(r.x + tab_width(d, node) + SLOT_INSET).min(right) } else { left };
+            (tab_clear(d, g, node).filter(|&clear| clear < right).map_or(own, |clear| own.max(clear)), right)
         }
     }
 }
 
-/// In the top row of a package, enter clear of the name tab.
-fn tab_clear(g: &Layout, d: &Diagram, node: usize, side: Side, hi: f64, lo: f64) -> f64 {
-    let package_parent = d.nodes[node].parent.filter(|&p| side == Side::Top && is_package(d, p));
-    package_parent.map_or(lo, |parent| {
-        let p = g.rects[parent];
-        let tab_right = p.x + name_width(&d.nodes[parent].name) + 24.0;
-        if g.rects[node].y - (p.y + PACKAGE_TAB) <= 32.0 && tab_right + 16.0 < hi {
-            lo.max(tab_right + 16.0)
-        } else {
-            lo
-        }
-    })
+/// Where lines from above may enter a box in the top row of a package: right
+/// of this x, clear of the name tab. The box may lie wholly under the tab.
+fn tab_clear(d: &Diagram, g: &Layout, node: usize) -> Option<f64> {
+    let parent = d.nodes[node].parent.filter(|&p| is_package(d, p))?;
+    let p = g.rects[parent];
+    (g.rects[node].y - (p.y + PACKAGE_TAB) <= 32.0).then_some(p.x + tab_width(d, parent) + SLOT_INSET)
 }
 
-/// The boundary sides of an edge's ends. Ports fix their own side.
+/// The side a line from `other`, outside, takes to `node` instead of its top,
+/// when the name tab of the package around it covers the whole top, or leaves
+/// less of it than the lines that come down to `node` need. Each line then goes round one end of the tab: one with no box in the way, or else the
+/// one that is less of a detour.
+fn round_the_tab(d: &Diagram, g: &Layout, node: usize, other: usize) -> Option<Side> {
+    let parent = d.nodes[node].parent.filter(|&p| !d.contains(p, other))?;
+    let r = g.rects[node];
+    let comes_down = |(end, far): (End, End)| {
+        let far = d.owner(far);
+        end == End::Node(node) && !d.contains(parent, far) && facing(d.direction, &r, &g.rects[far]).0 == Side::Top
+    };
+    let lines = d.edges.iter().flat_map(|e| [(e.from, e.to), (e.to, e.from)]).filter(|&ends| comes_down(ends)).count();
+    let clear = tab_clear(d, g, node)?;
+    if clear < r.right() - SLOT_INSET && clear + lines.saturating_sub(1) as f64 * SLOT <= r.right() - SLOT_INSET {
+        return None;
+    }
+    let start = g.rects[other].center().0;
+    let way = |past: f64, side: f64| {
+        let band = Rect { x: past.min(side), w: (side - past).abs(), ..r };
+        let taken = d.nodes[parent].children.iter().any(|&c| c != node && g.rects[c].intersects(&band));
+        (taken, (start - past).abs() + (side - past).abs())
+    };
+    let (left, right) = (way(g.rects[parent].x, r.x), way(clear, r.right()));
+    Some(if left <= right { Side::Left } else { Side::Right })
+}
+
+/// The boundary sides of an edge's ends. Ports fix their own side. An end that
+/// a name tab keeps from the top of its box goes beside it (`round_the_tab`).
 fn edge_sides(d: &Diagram, g: &Layout, edge: &Edge) -> (Side, Side) {
     let (from, to) = (d.owner(edge.from), d.owner(edge.to));
-    match (edge.from, edge.to) {
+    let (a, b) = match (edge.from, edge.to) {
         (End::Port(p), End::Port(q)) => (d.port_side(p), d.port_side(q)),
         (End::Port(p), _) => {
             let side = d.port_side(p);
@@ -118,7 +141,12 @@ fn edge_sides(d: &Diagram, g: &Layout, edge: &Edge) -> (Side, Side) {
             (if d.contains(to, from) { side } else { side.opposite() }, side)
         }
         _ => facing(d.direction, &g.rects[from], &g.rects[to]),
-    }
+    };
+    let entered = |end: End, side: Side, other: usize| match end {
+        End::Node(n) if side == Side::Top => round_the_tab(d, g, n, other).unwrap_or(side),
+        _ => side,
+    };
+    (entered(edge.from, a, to), entered(edge.to, b, from))
 }
 
 /// The sides of every edge's ends: the facing sides (`edge_sides`), except that
@@ -570,7 +598,7 @@ fn stub_obstacles(d: &Diagram, geometry: &StubGeom) -> [Rect; 2] {
 
 /// A node's outline. A package keeps its name tab free as a separate box.
 fn node_obstacles(d: &Diagram, g: &Layout, n: usize) -> Vec<Rect> {
-    boxes::outline(g.rects[n], is_package(d, n).then(|| (name_width(&d.nodes[n].name) + 24.0, PACKAGE_TAB)))
+    boxes::outline(g.rects[n], is_package(d, n).then(|| (tab_width(d, n), PACKAGE_TAB)))
 }
 
 /// The space a composite's centred name takes, kept free of connectors.

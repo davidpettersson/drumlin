@@ -218,7 +218,13 @@ straight as settling did, with the groups at the other ends of its lines centred
 stub that shares a side with lines goes to the end of the side its name faces (the top of a left or right
 side, the right of a top or bottom side), leaving the middle to the lines.
 
-Each end starts on the facing side (`router::facing`). One exception is made before
+Lines keep off a package's name tab. In component diagrams a line that comes down to a package meets
+its top right of the tab, and a package that several lines come down to is wide enough for them there
+(`beside_tab`). A line to a box in the package's top row also enters right of the tab. Where the tab
+covers the whole top of that box, or leaves too little of it for the lines that come down to the box,
+each line goes round one end of the tab to the left or right side instead (`round_the_tab`): the end with no box in the way, or else the shorter way.
+
+Each end starts on the facing side (`router::facing`). One more exception is made before
 routing, in component diagrams (`secondary_sides`): a dashed dependency between two leaf components that
 overlap across the flow, whose straight way runs through a box linked to neither end, and whose end shares
 its side with another line or a stub, takes a free side across the flow (right, or bottom when the flow

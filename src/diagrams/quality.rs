@@ -40,7 +40,9 @@ const OVERLAPS_BUDGET: usize = 0;
 /// sides, and loops return round the outside.
 /// Lowered from 199: the spine runs on one line through ports, and a straight
 /// line keeps its side when another line enters beside it.
-const BENDS_BUDGET: usize = 191;
+/// Raised from 191 by the new fixture `package-tab` alone, whose three lines go
+/// round a name tab with 4 bends; the older ones still have 191.
+const BENDS_BUDGET: usize = 195;
 /// Pairs of connectors leaving one point together in component and state
 /// diagrams. Both are intended fan-ins to one port. Package containment trees
 /// share their trunk by design and are not counted.
@@ -285,9 +287,10 @@ fn figures(kind: &str) -> Figures {
 /// 27: in both entry and exit point drawings the return line to Idle enters
 /// Idle's side, which leaves the straight `retry` line alone on Idle's bottom,
 /// where it was one of two, 16 and 32px off the middle. Lowered since from 29:
-/// Idle moves under that line instead.
+/// Idle moves under that line instead. Component off centre raised from 15 by
+/// the new fixture `package-tab` alone: a package's name tab covers the middle.
 const END_BUDGETS: [(&str, Counts); 3] = [
-    ("component", Counts { off_centre: 15, near_misses: 0, uncentred: 3, cramped: 0 }),
+    ("component", Counts { off_centre: 16, near_misses: 0, uncentred: 3, cramped: 0 }),
     ("package", Counts { off_centre: 2, near_misses: 0, uncentred: 3, cramped: 0 }),
     ("state", Counts { off_centre: 26, near_misses: 0, uncentred: 2, cramped: 1 }),
 ];
@@ -559,9 +562,10 @@ fn explain_flow() {
 /// edge-destroy-in-a-branch (+730, +156411) and edge-long-names (+288,
 /// +114127).
 /// Raised by new fixtures alone, with the older ones unchanged: component area
-/// by 73728 for `hints-chain`.
+/// by 73728 for `hints-chain`, and component line length by 688 and area by
+/// 180224 for `package-tab`.
 const SIZE_BUDGETS: [(&str, usize, usize, usize); 5] = [
-    ("component", 38178, 13573444, 21),
+    ("component", 38866, 13753668, 21),
     ("package", 6840, 3251456, 3),
     ("state", 27546, 7234575, 2),
     ("sequence", 28654, 7270150, 5),

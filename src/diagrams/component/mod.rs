@@ -70,6 +70,49 @@ mod tests {
         }
     }
 
+    /// Lines from above to a package with a long name, or to what is inside it,
+    /// never touch the name tab, however many there are.
+    #[test]
+    fn lines_keep_off_a_long_package_name() {
+        let name = "A very long package name indeed";
+        let sources = [
+            "component X",
+            "component X\ncomponent Y",
+            "package Inner { component X }",
+            "component \"A box that is wider than its tab\" as X",
+        ]
+        .into_iter()
+        .flat_map(|inside| {
+            [vec!["P"], vec!["X"], vec!["X", "P"], vec!["P", "P", "P"], vec!["X", "X", "X"]]
+                .into_iter()
+                .map(move |targets| (inside, targets))
+        })
+        .chain([("", vec!["P", "P", "P"])])
+        .map(|(inside, targets)| {
+            let lines = targets.iter().enumerate().map(|(i, to)| format!("component C{i}\nC{i} --> {to}\n")).collect::<String>();
+            format!("diagram component\ndirection down\npackage \"{name}\" as P {{\n{inside}\n}}\n{lines}")
+        });
+        for source in sources {
+            let (d, g, r) = super::drawing(&source, None).unwrap();
+            let package = d.nodes.iter().position(|n| n.name == name).unwrap();
+            let body = g.rects[package];
+            let tab = crate::core::geometry::Rect { w: super::layout::tab_width(&d, package), h: super::layout::PACKAGE_TAB, ..body };
+            assert!(r.failed.is_empty(), "{source}");
+            for path in &r.edges {
+                let on_tab = path.windows(2).any(|w| {
+                    let run = crate::core::geometry::Rect {
+                        x: w[0].0.min(w[1].0),
+                        y: w[0].1.min(w[1].1),
+                        w: (w[0].0 - w[1].0).abs(),
+                        h: (w[0].1 - w[1].1).abs(),
+                    };
+                    run.x <= tab.right() && tab.x <= run.right() && run.y <= tab.bottom() && tab.y <= run.bottom()
+                });
+                assert!(!on_tab, "{source}\n{path:?} meets the tab {tab:?}");
+            }
+        }
+    }
+
     /// A wired interface whose line bends gets a segment long enough
     /// for its glyph and a `CLEARANCE` stub on each side, not a few pixels
     /// between the component and its socket. The agent feedback loop was the
