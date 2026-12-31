@@ -451,8 +451,8 @@ impl Parser {
         let raw_edges = std::mem::take(&mut self.edges);
         self.declare_implicit(&raw_edges)?;
         let edges = raw_edges.into_iter().map(|raw| self.resolve_edge(raw)).collect::<Res<Vec<Edge>>>()?;
-        let Common { title, direction, engine, style, names, hints, notes, .. } = self.common;
-        let mut diagram = Diagram { style, title, direction, engine, nodes: self.nodes, edges, hints: Vec::new() };
+        let Common { heading, direction, engine, style, names, hints, notes, .. } = self.common;
+        let mut diagram = Diagram { style, title: heading.title, direction, engine, nodes: self.nodes, edges, hints: Vec::new() };
         check_vertices(&diagram)?;
         for (target, text) in notes {
             attach_note(&mut diagram, &names, &target, text)?;

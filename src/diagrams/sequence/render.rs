@@ -8,7 +8,7 @@ use super::model::*;
 use crate::core::geometry::{Point, Rect};
 use crate::core::glyphs::{arrowhead, filled_triangle, note_wrapped};
 use crate::core::style::{Extra, Role, Style};
-use crate::core::svg::{bound, circle, document, path, rect, text, Mark};
+use crate::core::svg::{bound, circle, document, path, rect, Mark};
 
 /// The classes beyond the shared ones that a sequence diagram uses.
 const EXTRAS: &[Extra] = &[Extra::Lifeline, Extra::Frame, Extra::Solid];
@@ -16,11 +16,6 @@ const EXTRAS: &[Extra] = &[Extra::Lifeline, Extra::Frame, Extra::Solid];
 /// The `class` attribute of a rectangle with this role.
 fn class(style: Style, role: Role) -> String {
     format!("class=\"{}\"", style.class(role))
-}
-
-fn draw_text(block: &TextBlock) -> Vec<Mark> {
-    let at = |i: usize| block.first + i as f64 * block.leading;
-    block.lines.iter().enumerate().map(|(i, line)| text(block.x, at(i), line, block.style, block.anchor)).collect()
 }
 
 fn draw_arrow(a: &DrawnArrow, style: Style) -> Vec<Mark> {
@@ -60,13 +55,13 @@ fn frame_back(frame: &DrawnFrame, style: Style) -> Vec<Mark> {
 
 /// The operator tab and guards, drawn over the bars so they stay legible.
 fn frame_front(frame: &DrawnFrame, style: Style) -> Vec<Mark> {
-    let guards: Vec<Mark> = frame.guards.iter().flat_map(|g| draw_text(&g.text)).collect();
-    [vec![pentagon(frame.tab, style)], draw_text(&frame.operator), guards].concat()
+    let guards: Vec<Mark> = frame.guards.iter().flat_map(|g| g.text.marks()).collect();
+    [vec![pentagon(frame.tab, style)], frame.operator.marks(), guards].concat()
 }
 
 fn draw_ref(r: &DrawnRef, style: Style) -> Vec<Mark> {
     let body = rect(r.rect, &class(style, Role::RefFrame));
-    [vec![body, pentagon(r.tab, style)], draw_text(&r.operator), draw_text(&r.text)].concat()
+    [vec![body, pentagon(r.tab, style)], r.operator.marks(), r.text.marks()].concat()
 }
 
 fn stick_figure(figure: Rect, style: Style) -> Vec<Mark> {
@@ -95,8 +90,8 @@ fn draw_head(line: &Lifeline, style: Style) -> Vec<Mark> {
         Some(figure) => stick_figure(figure, style),
         None => vec![rect(line.head, &class(style, Role::Box))],
     };
-    let keyword = line.keyword.iter().flat_map(draw_text).collect();
-    [shape, keyword, draw_text(&line.name)].concat()
+    let keyword = line.keyword.iter().flat_map(TextBlock::marks).collect();
+    [shape, keyword, line.name.marks()].concat()
 }
 
 fn draw_cross(&(x, y): &Point, style: Style) -> Vec<Mark> {
@@ -119,7 +114,7 @@ pub fn render(d: &Diagram, g: &Layout) -> String {
     let refs: Vec<Mark> = g.refs.iter().flat_map(|r| draw_ref(r, style)).collect();
     let notes: Vec<Mark> = g.notes.iter().flat_map(|n| note_wrapped(n.rect, &n.text, n.wrap, style)).collect();
     let arrows: Vec<Mark> = g.arrows.iter().flat_map(|a| draw_arrow(a, style)).collect();
-    let labels: Vec<Mark> = g.arrows.iter().filter_map(|a| a.label.as_ref()).flat_map(|l| draw_text(&l.text)).collect();
+    let labels: Vec<Mark> = g.arrows.iter().filter_map(|a| a.label.as_ref()).flat_map(|l| l.text.marks()).collect();
     let crosses: Vec<Mark> = g.crosses.iter().flat_map(|c| draw_cross(c, style)).collect();
     let bottom: Vec<Mark> = g.lifelines.iter().map(|l| bound(vec![(l.x, l.bottom)])).collect();
     document(style, &[lines, frames, bars, tabs, heads, refs, notes, arrows, crosses, labels, bottom].concat(), d.title.as_deref(), EXTRAS)

@@ -12,7 +12,7 @@ use super::style;
 use crate::core::geometry::Direction;
 use crate::core::style::Style;
 use crate::diagnostic::{Code, Diagnostic};
-use crate::syntax::{self, did_you_mean, err, expect_name, name_of, nearest, Res, Tok, T};
+use crate::syntax::{self, did_you_mean, err, expect_name, name_of, nearest, Heading, Res, Tok, T};
 use std::collections::BTreeMap;
 
 /// Declared names, or aliases, to node indices.
@@ -62,7 +62,7 @@ fn check_names(list: &[Tok]) -> Res<()> {
 
 /// What every box-and-line parser holds besides its nodes and edges.
 pub(super) struct Common {
-    pub title: Option<String>,
+    pub heading: Heading,
     pub direction: Direction,
     pub engine: LayoutEngine,
     pub style: Style,
@@ -76,7 +76,7 @@ pub(super) struct Common {
 impl Common {
     pub fn new(direction: Direction) -> Common {
         Common {
-            title: None,
+            heading: Heading::default(),
             direction,
             engine: LayoutEngine::default(),
             style: Style::default(),
@@ -103,7 +103,7 @@ impl Common {
     /// False when `toks` is not one, so the kind reads it.
     pub fn read(&mut self, toks: &[Tok], kind: &str) -> Res<bool> {
         match syntax::keyword(toks) {
-            "diagram" => self.title = syntax::header_title(toks, kind)?,
+            "diagram" => self.heading.read(toks, kind)?,
             "direction" => self.direction = direction(toks)?,
             "layout" if engine::is_statement(toks) => self.engine = engine::statement(toks)?,
             "style" if style::is_statement(toks) => self.style = style::statement(toks)?,

@@ -8,7 +8,7 @@ use super::model::Diagram;
 use crate::core::geometry::{Point, Rect};
 use crate::core::glyphs::{arrowhead, note_wrapped};
 use crate::core::style::{Extra, Role, Style};
-use crate::core::svg::{bound, circle, document, n, path, rect, text, Mark};
+use crate::core::svg::{bound, circle, document, n, path, rect, Mark};
 
 /// The `class` attribute of a rectangle with this role.
 fn class(style: Style, role: Role) -> String {
@@ -19,11 +19,6 @@ fn outline(points: &[Point]) -> String {
     let body: Vec<String> =
         points.iter().enumerate().map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, n(p.0), n(p.1))).collect();
     format!("{} Z", body.join(" "))
-}
-
-pub(super) fn draw_text(block: &TextBlock) -> Vec<Mark> {
-    let baseline = |i: usize| block.first + i as f64 * block.leading;
-    block.lines.iter().enumerate().map(|(i, line)| text(block.x, baseline(i), line, block.style, block.anchor)).collect()
 }
 
 /// A rectangle with a point on its right: a send signal action (Figure 16.18).
@@ -73,7 +68,7 @@ fn draw_node(node: &Node, style: Style) -> Vec<Mark> {
         }
         NodeKind::Bar => vec![rect(r, &class(style, Role::Solid))],
     };
-    [vec![edge], body, draw_text(&node.name)].concat()
+    [vec![edge], body, node.name.marks()].concat()
 }
 
 fn draw_edge(e: &Edge, style: Style) -> Vec<Mark> {
@@ -88,7 +83,7 @@ pub(super) fn draw_note(note: &NoteBox, style: Style) -> Vec<Mark> {
 /// head drawn with the same pen.
 fn draw_band(band: &Band, style: Style) -> Vec<Mark> {
     let frames = vec![rect(band.rect, &class(style, Role::Container)), rect(band.head, &class(style, Role::Container))];
-    [frames, draw_text(&band.name)].concat()
+    [frames, band.name.marks()].concat()
 }
 
 /// Lane bands first, then lines under nodes so a node's outline stays whole.
@@ -103,6 +98,6 @@ pub fn render(d: &Diagram, g: &Layout) -> String {
         .collect();
     let nodes: Vec<Mark> = g.nodes.iter().flat_map(|node| draw_node(node, style)).collect();
     let notes: Vec<Mark> = g.notes.iter().flat_map(|note| draw_note(note, style)).collect();
-    let labels: Vec<Mark> = g.labels.iter().flat_map(|label| draw_text(&label.text)).collect();
+    let labels: Vec<Mark> = g.labels.iter().flat_map(|label| label.text.marks()).collect();
     document(style, &[bands, edges, links, nodes, notes, labels].concat(), d.title.as_deref(), &[Extra::Solid])
 }

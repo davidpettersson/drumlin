@@ -13,6 +13,7 @@ use super::model::*;
 use super::rows::{rows, Grid};
 use super::steps::steps;
 use crate::core::geometry::{snap_up, Point, Rect, GRID};
+pub(super) use crate::core::svg::TextBlock;
 use crate::core::svg::{Anchor, TextStyle};
 use crate::core::text::{keyword_width, width, wrap, Weight, SMALL};
 
@@ -49,20 +50,6 @@ pub(super) fn operator_text(operator: Operator, bounds: &Option<String>) -> Stri
 
 pub fn tab_width(text: &str, height: f64) -> f64 {
     snap_up(keyword_width(text) + 22.0 + height * 0.25, GRID)
-}
-
-/// Lines of text where they are drawn. The quality scene measures these same
-/// lines, so it sees what the reader sees.
-#[derive(Clone, Debug)]
-pub struct TextBlock {
-    pub lines: Vec<String>,
-    pub x: f64,
-    /// The baseline of the first line.
-    pub first: f64,
-    /// From one baseline to the next.
-    pub leading: f64,
-    pub style: TextStyle,
-    pub anchor: Anchor,
 }
 
 impl TextBlock {

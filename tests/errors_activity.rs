@@ -103,8 +103,8 @@ const CASES: &[(&str, &str)] = &[
     ("start\ncase a {", "3:1: error: `case` belongs inside a `switch`"),
     ("start\nuntil x", "3:1: error: `until` must follow the `}` of a `repeat`"),
     ("start\n{", "3:1: error: unexpected `{`"),
-    ("start\n\"Store\"", "3:1: error: expected a statement, found \"Store\"; did you mean `if`?"),
-    ("start\n: x", "3:1: error: expected a statement, found label; did you mean `if`?"),
+    ("start\n\"Store\"", "3:1: error: expected a statement, found \"Store\""),
+    ("start\n: x", "3:1: error: expected a statement, found label"),
     ("start\nfrobnicate", "3:1: error: expected a statement, found `frobnicate`"),
     ("start\nstop\n}", "4:1: error: unmatched `}`"),
     // A second header.

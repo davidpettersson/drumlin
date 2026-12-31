@@ -9,7 +9,7 @@
 //! titles must stay inside their shapes.
 
 use super::layout::*;
-use super::render::{draw_note, draw_text};
+use super::render::draw_note;
 use crate::core::geometry::{Point, Rect};
 use crate::core::metrics::{tip_box, Scene, Solid};
 use crate::core::style::Style;
@@ -49,7 +49,7 @@ fn name_text(node: &Node) -> Option<(Rect, Rect)> {
         NodeKind::Accept => Rect { x: r.x + 12.0, w: r.w - 12.0, ..r },
         _ => r,
     };
-    Some((ink(&draw_text(&node.name))?, room))
+    Some((ink(&node.name.marks())?, room))
 }
 
 fn note_text(note: &NoteBox) -> Option<(Rect, Rect)> {
@@ -57,7 +57,7 @@ fn note_text(note: &NoteBox) -> Option<(Rect, Rect)> {
 }
 
 fn band_text(band: &Band) -> Option<(Rect, Rect)> {
-    Some((ink(&draw_text(&band.name))?, band.head))
+    Some((ink(&band.name.marks())?, band.head))
 }
 
 /// A straight drop from one node to the next, with no guard beside it: in a
@@ -96,7 +96,7 @@ pub fn scene(g: &Layout) -> Scene {
         backs: Vec::new(),
         rules: Vec::new(),
         borders,
-        labels: g.labels.iter().filter_map(|label| ink(&draw_text(&label.text))).collect(),
+        labels: g.labels.iter().filter_map(|label| ink(&label.text.marks())).collect(),
         marks: g.edges.iter().map(|e| tip_box(&e.points, 10.0, 4.5)).collect(),
         texts,
         gaps: g.edges.iter().filter_map(|e| drop_length(e, g)).collect(),

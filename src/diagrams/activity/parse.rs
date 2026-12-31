@@ -7,7 +7,7 @@
 
 use super::model::*;
 use crate::diagnostic::{Code, Diagnostic, Span};
-use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Lexicon, Res, Stmts, Tok, T};
+use crate::syntax::{self, describe, did_you_mean, err, keyword, name_of, nearest, reject_rest, Heading, Lexicon, Res, Stmts, Tok, T};
 
 const LEXICON: Lexicon = Lexicon { arrows: &[], symbols: "{},;" };
 
@@ -189,7 +189,7 @@ fn unknown_word<X>(toks: &[Tok], word: &str) -> Res<X> {
     if toks[0].t == T::Sym('{') {
         return err(head, "unexpected `{`");
     }
-    let near = nearest(KEYWORDS.iter(), word);
+    let near = if word.is_empty() { None } else { nearest(KEYWORDS.iter(), word) };
     let message = format!("expected a statement, found {}{}", describe(head), did_you_mean(&near));
     Err(Diagnostic::error(Code::Syntax, head, message).suggesting(near))
 }
@@ -233,7 +233,7 @@ struct Parser<'a> {
     rest: Stmts<'a>,
     line_count: usize,
     style: crate::core::style::Style,
-    title: Option<String>,
+    heading: Heading,
     lanes: Vec<String>,
 }
 
@@ -295,8 +295,7 @@ impl<'a> Parser<'a> {
     fn statement(&mut self, toks: &[Tok], scope: Scope, items: &mut Vec<Draft>) -> Res<()> {
         let word = keyword(toks);
         if word == "diagram" {
-            self.title = syntax::header_title(toks, "activity")?;
-            return Ok(());
+            return self.heading.read(toks, "activity");
         }
         if crate::diagrams::style::is_statement(toks) {
             self.style = crate::diagrams::style::statement(toks)?;
@@ -539,9 +538,15 @@ fn check_open_end(flow: &[Draft]) -> Res<()> {
 
 pub fn parse(source: &str) -> Res<Diagram> {
     let stmts: Vec<Res<Vec<Tok>>> = syntax::statements(source, &LEXICON).collect();
-    let mut parser = Parser { rest: &stmts, line_count: source.lines().count(), style: Default::default(), title: None, lanes: Vec::new() };
+    let mut parser = Parser {
+        rest: &stmts,
+        line_count: source.lines().count(),
+        style: Default::default(),
+        heading: Heading::default(),
+        lanes: Vec::new(),
+    };
     let flow = parser.top_level()?;
-    let Parser { style, title, lanes, .. } = parser;
+    let Parser { style, heading, lanes, .. } = parser;
     if flow.is_empty() {
         return err((1, 1), "an activity needs at least one step, for example `start`");
     }
@@ -549,5 +554,5 @@ pub fn parse(source: &str) -> Res<Diagram> {
         check_lanes(&flow)?;
     }
     check_open_end(&flow)?;
-    Ok(Diagram { style, title, lanes, flow: settle_flow(flow, None) })
+    Ok(Diagram { style, title: heading.title, lanes, flow: settle_flow(flow, None) })
 }

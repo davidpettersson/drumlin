@@ -13,6 +13,7 @@ use super::measure::{size_seq, Reach};
 use super::model::*;
 use super::place::{place_seq, Origins};
 use crate::core::geometry::{snap, snap_up, Point, Rect, GRID};
+pub(super) use crate::core::svg::TextBlock;
 use crate::core::svg::{Anchor, TextStyle};
 use crate::core::text::name_width;
 
@@ -34,20 +35,6 @@ pub enum NodeKind {
     Decision,
     Merge,
     Bar,
-}
-
-/// Lines of text where they are drawn. The quality scene measures these same
-/// lines, so it sees what the reader sees.
-#[derive(Clone, Debug)]
-pub struct TextBlock {
-    pub lines: Vec<String>,
-    pub x: f64,
-    /// The baseline of the first line.
-    pub first: f64,
-    /// From one baseline to the next.
-    pub leading: f64,
-    pub style: TextStyle,
-    pub anchor: Anchor,
 }
 
 #[derive(Clone, Debug)]
