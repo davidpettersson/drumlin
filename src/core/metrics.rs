@@ -128,20 +128,19 @@ fn share_an_end(a: &[Point], b: &[Point]) -> bool {
 /// Points where consecutive segments change direction. Repeated points and
 /// straight joints are not bends.
 pub fn bends(path: &[Point]) -> usize {
-    let points: Vec<Point> = path.iter().copied().fold(Vec::new(), |mut out, p| {
-        if out.last().is_none_or(|&q| !same_point(q, p)) {
-            out.push(p);
+    let mut last: [Option<Point>; 2] = [None, None];
+    let mut count = 0;
+    for &c in path {
+        if last[1].is_some_and(|b| same_point(b, c)) {
+            continue;
         }
-        out
-    });
-    points
-        .windows(3)
-        .filter(|w| {
-            let (a, b, c) = (w[0], w[1], w[2]);
+        if let [Some(a), Some(b)] = last {
             let cross = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
-            cross.abs() > EPS
-        })
-        .count()
+            count += (cross.abs() > EPS) as usize;
+        }
+        last = [last[1], Some(c)];
+    }
+    count
 }
 
 /// Proper crossings between two lines.
@@ -171,38 +170,74 @@ pub fn close_runs(a: &[Point], b: &[Point], gap: f64) -> usize {
     count(&ha, &hb) + count(&va, &vb)
 }
 
-/// Crossings, overlaps and close runs of `a` against each of `others`, as
-/// `crossings_between`, `overlaps_between` and `close_runs` would sum them.
-pub fn against<'a>(a: &[Point], others: impl Iterator<Item = &'a [Point]>, gap: f64) -> (usize, usize, usize) {
-    let (ha, va) = runs(a);
-    let (ax0, ax1, ay0, ay1) = extent(a);
-    let mut sum = (0, 0, 0);
-    for b in others {
-        let (bx0, bx1, by0, by1) = extent(b);
-        // Lines whose boxes lie further apart than the gap cannot meet.
-        if bx0 > ax1 + gap || ax0 > bx1 + gap || by0 > ay1 + gap || ay0 > by1 + gap {
-            continue;
-        }
-        let shared = share_an_end(a, b);
-        for w in b.windows(2).filter(|w| w[0] != w[1]) {
-            if (w[0].1 - w[1].1).abs() < EPS {
-                let y = Run { at: w[0].1, lo: w[0].0.min(w[1].0), hi: w[0].0.max(w[1].0) };
-                sum.0 += va.iter().filter(|x| crosses(&y, x)).count();
-                tally(&ha, &y, shared, gap, &mut sum);
-            }
-            if (w[0].0 - w[1].0).abs() < EPS {
-                let y = Run { at: w[0].0, lo: w[0].1.min(w[1].1), hi: w[0].1.max(w[1].1) };
-                sum.0 += ha.iter().filter(|x| crosses(x, &y)).count();
-                tally(&va, &y, shared, gap, &mut sum);
-            }
-        }
-    }
-    sum
+/// The box around a line: its least and greatest x, then y.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extent {
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
 }
 
-/// The box around a path: its least and greatest x, then y.
-fn extent(p: &[Point]) -> (f64, f64, f64, f64) {
-    p.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(x0, x1, y0, y1), q| (x0.min(q.0), x1.max(q.0), y0.min(q.1), y1.max(q.1)))
+impl Extent {
+    pub fn of(path: &[Point]) -> Extent {
+        let none = Extent { x0: f64::MAX, x1: f64::MIN, y0: f64::MAX, y1: f64::MIN };
+        path.iter().fold(none, |e, p| Extent { x0: e.x0.min(p.0), x1: e.x1.max(p.0), y0: e.y0.min(p.1), y1: e.y1.max(p.1) })
+    }
+
+    /// The box around both.
+    pub fn with(&self, o: &Extent) -> Extent {
+        Extent { x0: self.x0.min(o.x0), x1: self.x1.max(o.x1), y0: self.y0.min(o.y0), y1: self.y1.max(o.y1) }
+    }
+
+    /// Whether the boxes come within `gap` of each other. Lines whose boxes do
+    /// not have no crossing, overlap or close run.
+    pub fn near(&self, o: &Extent, gap: f64) -> bool {
+        !(o.x0 > self.x1 + gap || self.x0 > o.x1 + gap || o.y0 > self.y1 + gap || self.y0 > o.y1 + gap)
+    }
+}
+
+/// A line with its runs and its box worked out, to compare it with many others.
+#[derive(Clone, Debug)]
+pub struct Traced {
+    /// Its first and last point.
+    ends: Option<[Point; 2]>,
+    horizontal: Vec<Run>,
+    vertical: Vec<Run>,
+    extent: Extent,
+}
+
+impl Traced {
+    pub fn new(path: &[Point]) -> Traced {
+        let (horizontal, vertical) = runs(path);
+        Traced { ends: path.first().zip(path.last()).map(|(&a, &b)| [a, b]), horizontal, vertical, extent: Extent::of(path) }
+    }
+
+    pub fn extent(&self) -> Extent {
+        self.extent
+    }
+
+    /// Crossings, overlaps and close runs of two lines, as `crossings_between`,
+    /// `overlaps_between` and `close_runs` count them.
+    pub fn against(&self, other: &Traced, gap: f64) -> (usize, usize, usize) {
+        let mut sum = (0, 0, 0);
+        if !self.extent.near(&other.extent, gap) {
+            return sum;
+        }
+        let shared = match (self.ends, other.ends) {
+            (Some(a), Some(b)) => a.iter().any(|&p| b.iter().any(|&q| same_point(p, q))),
+            _ => false,
+        };
+        for y in &other.horizontal {
+            sum.0 += self.vertical.iter().filter(|x| crosses(y, x)).count();
+            tally(&self.horizontal, y, shared, gap, &mut sum);
+        }
+        for y in &other.vertical {
+            sum.0 += self.horizontal.iter().filter(|x| crosses(x, y)).count();
+            tally(&self.vertical, y, shared, gap, &mut sum);
+        }
+        sum
+    }
 }
 
 /// Adds the overlaps and close runs of `y` with each of the parallel runs `xs`.
@@ -221,18 +256,25 @@ fn tally(xs: &[Run], y: &Run, shared: bool, gap: f64, sum: &mut (usize, usize, u
 /// run together from a shared end and cannot be told apart there. `overlaps`
 /// excuses lines that share an end, so this counts what it lets through.
 pub fn merged_ends(paths: &[Vec<Point>]) -> usize {
-    let leaving = |p: &Vec<Point>| -> Vec<(Point, Point)> {
-        if p.len() < 2 {
-            return Vec::new();
-        }
-        vec![(p[0], p[1]), (p[p.len() - 1], p[p.len() - 2])]
+    (1..paths.len()).map(|i| merged_with(&paths[i], &paths[..i])).sum()
+}
+
+/// How many of `others` leave a point together with `path`, as `merged_ends`
+/// counts them.
+pub fn merged_with(path: &[Point], others: &[Vec<Point>]) -> usize {
+    // Each end with the point beside it.
+    let leaving = |p: &[Point]| match *p {
+        [a, b] => Some([(a, b), (b, a)]),
+        [a, b, .., c, d] => Some([(a, b), (d, c)]),
+        [a, b, c] => Some([(a, b), (c, b)]),
+        _ => None,
     };
     let together = |(p, q): (Point, Point), (r, s): (Point, Point)| {
         let (u, v) = ((q.0 - p.0, q.1 - p.1), (s.0 - r.0, s.1 - r.1));
         same_point(p, r) && (u.0 * v.1 - u.1 * v.0).abs() < EPS && u.0 * v.0 + u.1 * v.1 > 0.0
     };
-    let pairs = (0..paths.len()).flat_map(|i| (i + 1..paths.len()).map(move |j| (i, j)));
-    pairs.filter(|&(i, j)| leaving(&paths[i]).into_iter().any(|a| leaving(&paths[j]).into_iter().any(|b| together(a, b)))).count()
+    let own = leaving(path);
+    others.iter().filter(|other| own.zip(leaving(other)).is_some_and(|(a, b)| a.iter().any(|&a| b.iter().any(|&b| together(a, b))))).count()
 }
 
 /// The length of a polyline: its segments summed, a diagonal one (a note
@@ -259,16 +301,13 @@ pub fn size(lines: &[Vec<Point>], (width, height): (f64, f64)) -> Size {
     Size { length: whole(lines.iter().map(|l| length(l)).sum()), width: whole(width), height: whole(height), area: whole(width * height) }
 }
 
-/// Crossings and overlaps between one line and another.
-pub fn between(a: &[Point], b: &[Point]) -> Metrics {
-    Metrics { crossings: crossings_between(a, b), overlaps: overlaps_between(a, b), bends: 0 }
-}
-
 /// Crossings and overlaps between every pair of distinct lines, and bends in all of them.
 pub fn measure(paths: &[Vec<Point>]) -> Metrics {
-    let pairs = (0..paths.len()).flat_map(|i| (i + 1..paths.len()).map(move |j| (i, j)));
-    let shared: Metrics = pairs.map(|(i, j)| between(&paths[i], &paths[j])).sum();
-    Metrics { bends: paths.iter().map(|p| bends(p)).sum(), ..shared }
+    let traced: Vec<Traced> = paths.iter().map(|p| Traced::new(p)).collect();
+    let pairs = traced.iter().enumerate().flat_map(|(i, a)| traced[i + 1..].iter().map(move |b| (a, b)));
+    // Runs within EPS lie on each other, so none is ever only close.
+    let (crossings, overlaps) = pairs.map(|(a, b)| a.against(b, EPS)).fold((0, 0), |(c, o), (dc, d_o, _)| (c + dc, o + d_o));
+    Metrics { crossings, overlaps, bends: paths.iter().map(|p| bends(p)).sum() }
 }
 
 /// An opaque shape. `across` marks one that may lie across a border, such as a
@@ -674,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn against_sums_the_pairwise_counts() {
+    fn traced_lines_count_as_their_paths_do() {
         let a = vec![(0.0, 20.0), (100.0, 20.0), (100.0, 80.0)];
         let others = [
             vec![(50.0, 0.0), (50.0, 60.0)],
@@ -683,11 +722,14 @@ mod tests {
             vec![(0.0, 20.0), (0.0, 90.0)],
             vec![(104.0, 30.0), (104.0, 70.0), (130.0, 70.0)],
         ];
-        let expected = others
-            .iter()
-            .fold((0, 0, 0), |(c, o, n), b| (c + crossings_between(&a, b), o + overlaps_between(&a, b), n + close_runs(&a, b, 8.0)));
-        assert_eq!(against(&a, others.iter().map(|p| p.as_slice()), 8.0), expected);
-        assert!(expected.0 > 0 && expected.1 > 0 && expected.2 > 0, "every count is exercised: {expected:?}");
+        let mut sum = (0, 0, 0);
+        for b in &others {
+            let expected = (crossings_between(&a, b), overlaps_between(&a, b), close_runs(&a, b, 8.0));
+            assert_eq!(Traced::new(&a).against(&Traced::new(b), 8.0), expected);
+            assert_eq!(measure(&[a.clone(), b.clone()]).overlaps, expected.1);
+            sum = (sum.0 + expected.0, sum.1 + expected.1, sum.2 + expected.2);
+        }
+        assert!(sum.0 > 0 && sum.1 > 0 && sum.2 > 0, "every count is exercised: {sum:?}");
     }
 
     #[test]

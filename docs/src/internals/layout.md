@@ -286,7 +286,8 @@ drawings take.
 
 Each segment then moves along its own axis to where its line overlaps, crosses, crowds and bends
 least, in that order, and never through a box, a reserved label or a container boundary. Two lines
-tangled in one channel move together. Jogs fold away where a straighter path is clear, and an end
+tangled in one channel move together. In later rounds a line is tried again only if it or a line near it
+has moved (`Lines::still_settled`). Jogs fold away where a straighter path is clear, and an end
 may slide along its side, between its neighbours, to straighten its line. Finally, the middle runs
 of Z-shaped lines that share a channel spread evenly across it, and a lone one sits in the middle
 of its gap. Last, where two lines that share an end part a few pixels apart, the line that runs on

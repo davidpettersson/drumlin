@@ -6,10 +6,12 @@
 //! soft strip, and merging lines meet at one junction.
 
 use super::grid::{blocked, simplify};
+use super::lines::{Clashes, Lines, Settled};
 use super::{Problem, Terminal};
 use crate::core::ends;
 use crate::core::geometry::{Point, Rect, GRID};
-use crate::core::metrics;
+use crate::core::metrics::{Extent, Traced};
+use std::collections::HashMap;
 
 /// The closest two ends on one side may come when nudging slides them, which
 /// is closer than slots are first spread: two arrowheads still read apart.
@@ -83,8 +85,7 @@ impl Room<'_> {
     /// it cannot move. A neighbour may shrink to nothing, merging this segment
     /// into the one beyond it, but a terminal's own segment keeps at least its
     /// stem. A terminal's own segment moves only if the terminal may slide.
-    fn segment(&self, paths: &[Vec<Point>], i: usize, k: usize) -> Option<Segment> {
-        let path = &paths[i];
+    fn segment(&self, path: &[Point], i: usize, k: usize) -> Option<Segment> {
         let last = path.len().checked_sub(2)?;
         if self.fixed[i] || last == 0 || k > last {
             return None;
@@ -202,37 +203,20 @@ impl Room<'_> {
         let connection = &self.problem.connections[i];
         let (start, end) = (path[0], path[path.len() - 1]);
         let holds = |o: &Rect, p: Point| o.x <= p.0 && p.0 <= o.right() && o.y <= p.1 && p.1 <= o.bottom();
-        let walls: Vec<Rect> = connection.obstacles.iter().filter(|o| !holds(o, start) && !holds(o, end)).copied().collect();
+        let hit = |w: &[Point]| {
+            connection.obstacles.iter().any(|o| blocked(std::slice::from_ref(o), w[0], w[1]) && !holds(o, start) && !holds(o, end))
+        };
         let pieces = path.windows(2);
-        let hits = pieces.clone().filter(|w| blocked(&walls, w[0], w[1])).count();
+        let hits = pieces.clone().filter(|w| hit(w)).count();
         let strips = pieces
             .filter(|w| blocked(if w[0].1 == w[1].1 { &connection.strips.horizontal } else { &connection.strips.vertical }, w[0], w[1]))
             .count();
         (hits, strips)
     }
 
-    fn segments(&self, paths: &[Vec<Point>], i: usize) -> Vec<Segment> {
-        (0..paths[i].len().saturating_sub(1)).filter_map(|k| self.segment(paths, i, k)).collect()
+    fn segments(&self, path: &[Point], i: usize) -> Vec<Segment> {
+        (0..path.len().saturating_sub(1)).filter_map(|k| self.segment(path, i, k)).collect()
     }
-}
-
-/// How a path fares against the others, worst first: overlaps, crossings, lines
-/// running too close, bends. Lower is better. Lines lying on top of each other
-/// cannot be told apart, which is worse than a crossing.
-type Standing = (usize, usize, usize, usize);
-
-pub(super) fn standing(paths: &[Vec<Point>], i: usize, candidate: &[Point]) -> Standing {
-    let others = paths.iter().enumerate().filter(|&(j, p)| j != i && p.len() >= 2).map(|(_, p)| p.as_slice());
-    let (crossings, overlaps, close) = metrics::against(candidate, others, SEPARATION);
-    (overlaps, crossings, close, metrics::bends(candidate))
-}
-
-fn add(a: Standing, b: Standing) -> Standing {
-    (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3)
-}
-
-fn total(paths: &[Vec<Point>], which: &[usize]) -> Standing {
-    which.iter().fold((0, 0, 0, 0), |sum, &i| add(sum, standing(paths, i, &paths[i])))
 }
 
 /// Grid positions in `range`, plus the lines of the segments two away, where a
@@ -244,151 +228,240 @@ fn candidates(path: &[Point], s: &Segment) -> Vec<f64> {
     grid.chain(merges).filter(|&c| c >= lo && c <= hi && c != s.at).collect()
 }
 
+/// The best of some paths line `i` may take: the one that stands best, of
+/// equal ones the one that moves least, and of those the first. Only a path
+/// that stands better than the line does now counts. `tried` grows to hold
+/// every path looked at.
+struct Choice<'a> {
+    lines: &'a Lines,
+    i: usize,
+    /// How the line must stand at least as well as: as it does now, then as the
+    /// best path so far.
+    limit: Clashes,
+    best: Option<(f64, Vec<Point>)>,
+    tried: Extent,
+}
+
+impl<'a> Choice<'a> {
+    fn new(lines: &'a Lines, i: usize, tried: Extent) -> Choice<'a> {
+        Choice { lines, i, limit: lines.standing(i), best: None, tried }
+    }
+
+    fn offer(&mut self, path: Vec<Point>, distance: f64) {
+        let traced = Traced::new(&path);
+        self.tried = self.tried.with(&traced.extent());
+        let Some(standing) = self.lines.standing_while(self.i, &path, &traced, |s| *s <= self.limit) else { return };
+        if standing < self.limit || self.best.as_ref().is_some_and(|(least, _)| distance.total_cmp(least).is_lt()) {
+            self.limit = standing;
+            self.best = Some((distance, path));
+        }
+    }
+
+    fn result(self) -> (Option<Vec<Point>>, Extent) {
+        (self.best.map(|(_, path)| path), self.tried)
+    }
+}
+
 /// Moves each interior segment to the place in its range where its path stands
-/// best, preferring small moves. Returns the paths and whether any moved.
-fn improve(room: &Room, mut paths: Vec<Vec<Point>>) -> (Vec<Vec<Point>>, bool) {
+/// best, preferring small moves. Returns whether any moved. `settled` holds the
+/// lines no move helped when they were last tried.
+fn improve(room: &Room, lines: &mut Lines, settled: &mut [Option<Settled>]) -> bool {
     let mut changed = false;
-    for i in 0..paths.len() {
+    for (i, settled) in settled.iter_mut().enumerate() {
+        if settled.as_ref().is_some_and(|s| lines.still_settled(s, &[i])) {
+            continue;
+        }
+        let mut tried = lines.traced(i).extent();
+        let mut moved = false;
         let mut k = 0;
-        while k + 1 < paths[i].len() {
-            let Some(s) = room.segment(&paths, i, k) else {
-                k += 1;
-                continue;
-            };
-            let current = standing(&paths, i, &paths[i]);
-            let options = candidates(&paths[i], &s)
-                .into_iter()
-                .filter_map(|c| room.moved(&paths[i], i, k, s.horizontal, c).map(|p| (standing(&paths, i, &p), (c - s.at).abs(), p)));
-            let best = options.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-            if let Some((_, _, path)) = best.filter(|best| best.0 < current) {
-                paths[i] = path;
-                changed = true;
+        while k + 1 < lines.paths()[i].len() {
+            let path = &lines.paths()[i];
+            if let Some(s) = room.segment(path, i, k) {
+                let mut choice = Choice::new(lines, i, tried);
+                for c in candidates(path, &s) {
+                    if let Some(p) = room.moved(path, i, k, s.horizontal, c) {
+                        choice.offer(p, (c - s.at).abs());
+                    }
+                }
+                let (best, reach) = choice.result();
+                tried = reach;
+                if let Some(path) = best {
+                    lines.set(i, path);
+                    moved = true;
+                }
             }
             k += 1;
         }
-        let (path, collapsed) = collapse_jogs(room, &paths, i);
-        paths[i] = path;
-        changed |= collapsed;
+        moved |= collapse_jogs(room, lines, i, &mut tried);
+        *settled = (!moved).then(|| lines.settled(tried));
+        changed |= moved;
     }
-    (paths, changed)
+    changed
 }
 
 /// Removes jogs that single moves cannot: two parallel segments with one
 /// between them move onto a common line, which may lie beyond both, when the
 /// new path meets no more obstacles or strips than the old one and stands better.
-fn collapse_jogs(room: &Room, paths: &[Vec<Point>], i: usize) -> (Vec<Point>, bool) {
-    let mut all = paths.to_vec();
+/// `tried` grows to hold every path looked at.
+fn collapse_jogs(room: &Room, lines: &mut Lines, i: usize, tried: &mut Extent) -> bool {
     let mut changed = false;
     let mut k = 0;
-    while k + 4 <= all[i].len() {
-        let (Some(a), Some(b)) = (room.segment(&all, i, k), room.segment(&all, i, k + 2)) else {
+    while k + 4 <= lines.paths()[i].len() {
+        let path = &lines.paths()[i];
+        let (Some(a), Some(b)) = (room.segment(path, i, k), room.segment(path, i, k + 2)) else {
             k += 1;
             continue;
         };
-        let path = &all[i];
-        let mut lines: Vec<f64> = candidates(path, &a).into_iter().chain(candidates(path, &b)).chain([a.at, b.at]).collect();
-        lines.sort_by(f64::total_cmp);
-        lines.dedup();
+        let mut places: Vec<f64> = candidates(path, &a).into_iter().chain(candidates(path, &b)).chain([a.at, b.at]).collect();
+        places.sort_by(f64::total_cmp);
+        places.dedup();
         let before = room.intrusions(i, path);
-        let current = standing(&all, i, path);
         // A terminal's own segment stays within its slide.
         let last = path.len() - 2;
         let slides =
             [(k == 0).then_some(room.problem.connections[i].from.slide), (k + 2 == last).then_some(room.problem.connections[i].to.slide)];
         let within = |c: f64| slides.iter().flatten().all(|slide| slide.is_some_and(|(lo, hi)| lo <= c && c <= hi));
-        let options = lines.into_iter().filter(|&c| within(c)).filter_map(|c| {
+        let mut choice = Choice::new(lines, i, *tried);
+        for c in places.into_iter().filter(|&c| within(c)) {
             let shifted = path.iter().enumerate().map(|(n, &p)| match (n >= k && n <= k + 3, a.horizontal) {
                 (true, true) => (p.0, c),
                 (true, false) => (c, p.1),
                 (false, _) => p,
             });
-            let next = room.checked(i, simplify(shifted.collect()))?;
+            let Some(next) = room.checked(i, simplify(shifted.collect())) else { continue };
             let intrusions = room.intrusions(i, &next);
-            (intrusions.0 <= before.0 && intrusions.1 <= before.1)
-                .then(|| (standing(&all, i, &next), (c - a.at).abs() + (c - b.at).abs(), next))
-        });
-        let best = options.min_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
-        if let Some((_, _, next)) = best.filter(|best| best.0 < current) {
-            all[i] = next;
+            if intrusions.0 <= before.0 && intrusions.1 <= before.1 {
+                choice.offer(next, (c - a.at).abs() + (c - b.at).abs());
+            }
+        }
+        let (best, reach) = choice.result();
+        *tried = reach;
+        if let Some(path) = best {
+            lines.set(i, path);
             changed = true;
         }
         k += 1;
     }
-    (all.swap_remove(i), changed)
+    changed
 }
 
 /// How far a joint move in `move_pairs` looks from each segment's line.
 const PAIR_REACH: f64 = 48.0;
 
+/// One of the places a segment may take in a joint move.
+struct Place {
+    distance: f64,
+    path: Vec<Point>,
+    traced: Traced,
+    /// How the line would stand with this path against every other line.
+    standing: Clashes,
+}
+
+/// The places near by that each segment of a line may take. They depend on the
+/// line and those around it only, not on what it is tangled with, so they are
+/// worked out once for all its pairs and kept until something near changes.
+struct Places {
+    settled: Settled,
+    of_segments: Vec<(Segment, Vec<Place>)>,
+}
+
+impl Places {
+    fn of(room: &Room, lines: &Lines, i: usize) -> Places {
+        let path = &lines.paths()[i];
+        let mut tried = lines.traced(i).extent();
+        let mut of = |s: Segment| {
+            let near = candidates(path, &s).into_iter().chain(std::iter::once(s.at)).filter(|c| (c - s.at).abs() <= PAIR_REACH);
+            let place = |c: f64| {
+                let path = room.moved(path, i, s.k, s.horizontal, c)?;
+                let traced = Traced::new(&path);
+                tried = tried.with(&traced.extent());
+                let standing = lines.standing_as(i, &path, &traced);
+                Some(Place { distance: (c - s.at).abs(), path, traced, standing })
+            };
+            (s, near.filter_map(place).collect())
+        };
+        let of_segments = room.segments(path, i).into_iter().map(&mut of).collect();
+        Places { settled: lines.settled(tried), of_segments }
+    }
+
+    /// The places of each segment with how the line would stand there against
+    /// every line but `other`, where that is better than `before`.
+    fn apart<'a>(&'a self, other: &Traced, before: Clashes) -> Vec<(&'a Segment, Vec<(&'a Place, Clashes)>)> {
+        let apart = |p: &'a Place| Some((p, p.standing - Clashes::between(&p.traced, other))).filter(|(_, apart)| *apart < before);
+        self.of_segments.iter().map(|(s, places)| (s, places.iter().filter_map(apart).collect())).collect()
+    }
+}
+
+/// What `move_pairs` keeps from one round to the next.
+struct Pairs {
+    /// The pairs no move helped when they were last tried.
+    settled: HashMap<(usize, usize), Settled>,
+    places: Vec<Option<Places>>,
+}
+
 /// Moves two parallel segments of different paths together, when their lines
 /// cross or overlap and no single move helps: two lines change their order in a
 /// channel together, since moving either alone puts them on one line first.
-fn move_pairs(room: &Room, mut paths: Vec<Vec<Point>>) -> (Vec<Vec<Point>>, bool) {
+/// Returns whether any moved.
+fn move_pairs(room: &Room, lines: &mut Lines, pairs: &mut Pairs) -> bool {
     let mut any = false;
-    for i in 0..paths.len() {
-        for j in i + 1..paths.len() {
-            let tangled = metrics::crossings_between(&paths[i], &paths[j]) + metrics::overlaps_between(&paths[i], &paths[j]) > 0;
-            if !tangled {
-                continue;
+    let count = lines.paths().len();
+    for (i, j) in (0..count).flat_map(|i| (i + 1..count).map(move |j| (i, j))) {
+        let between = Clashes::between(lines.traced(i), lines.traced(j));
+        if between.crossings + between.overlaps == 0 || pairs.settled.get(&(i, j)).is_some_and(|s| lines.still_settled(s, &[i, j])) {
+            continue;
+        }
+        for l in [i, j] {
+            if !pairs.places[l].as_ref().is_some_and(|p| lines.still_settled(&p.settled, &[l])) {
+                pairs.places[l] = Some(Places::of(room, lines, l));
             }
-            let pairs: Vec<(Segment, Segment)> = room
-                .segments(&paths, i)
-                .into_iter()
-                .flat_map(|a| room.segments(&paths, j).into_iter().map(move |b| (a, b)))
-                .filter(|(a, b)| a.horizontal == b.horizontal && a.span.0.max(b.span.0) < a.span.1.min(b.span.1))
-                .collect();
-            let near = |path: &[Point], s: &Segment| {
-                candidates(path, s)
-                    .into_iter()
-                    .chain(std::iter::once(s.at))
-                    .filter(|c| (c - s.at).abs() <= PAIR_REACH)
-                    .collect::<Vec<f64>>()
-            };
-            let before = total(&paths, &[i, j]);
-            // How a moved line stands against every line but the other of the
-            // pair does not depend on where that other goes, so it is counted
-            // once for each candidate, and only the pair itself for each combination.
-            let apart = |own: usize, other: usize, s: &Segment| -> Vec<(f64, Vec<Point>, Standing)> {
-                near(&paths[own], s)
-                    .into_iter()
-                    .filter_map(|c| {
-                        let path = room.moved(&paths[own], own, s.k, s.horizontal, c)?;
-                        let others =
-                            paths.iter().enumerate().filter(|&(n, p)| n != own && n != other && p.len() >= 2).map(|(_, p)| p.as_slice());
-                        let (crossings, overlaps, close) = metrics::against(&path, others, SEPARATION);
-                        let standing = (overlaps, crossings, close, metrics::bends(&path));
-                        Some(((c - s.at).abs(), path, standing))
-                    })
-                    .collect()
-            };
-            let mut best: Option<(Standing, f64, Vec<Point>, Vec<Point>)> = None;
-            for (a, b) in &pairs {
-                let (first, second) = (apart(i, j, a), apart(j, i, b));
-                for (da, pa, sa) in &first {
-                    for (db, pb, sb) in &second {
-                        let alone = add(*sa, *sb);
-                        // The pair can only add to this.
-                        if alone >= before || best.as_ref().is_some_and(|(s, _, _, _)| alone > *s) {
-                            continue;
-                        }
-                        let (crossings, overlaps, close) = metrics::against(pa, std::iter::once(pb.as_slice()), SEPARATION);
-                        let all = add(alone, (2 * overlaps, 2 * crossings, 2 * close, 0));
-                        let distance = da + db;
-                        let wins = all < before && best.as_ref().is_none_or(|(s, d, _, _)| all.cmp(s).then(distance.total_cmp(d)).is_lt());
-                        if wins {
-                            best = Some((all, distance, pa.clone(), pb.clone()));
-                        }
-                    }
-                }
-            }
-            if let Some((_, _, pa, pb)) = best {
-                paths[i] = pa;
-                paths[j] = pb;
+        }
+        let (Some(first), Some(second)) = (&pairs.places[i], &pairs.places[j]) else { continue };
+        match move_pair(lines, (i, first), (j, second)) {
+            Some((path_i, path_j)) => {
+                lines.set(i, path_i);
+                lines.set(j, path_j);
                 any = true;
+            }
+            None => {
+                pairs.settled.insert((i, j), lines.settled(first.settled.tried().with(&second.settled.tried())));
             }
         }
     }
-    (paths, any)
+    any
+}
+
+/// The best joint move of lines `i` and `j` that makes them stand better, if
+/// any, among the places of each.
+fn move_pair(lines: &Lines, (i, first): (usize, &Places), (j, second): (usize, &Places)) -> Option<(Vec<Point>, Vec<Point>)> {
+    let before = lines.standing(i) + lines.standing(j);
+    // How a line moved stands against every line but the other of the pair does
+    // not depend on where the other goes, so only the pair itself is counted
+    // for each combination.
+    let (first, second) = (first.apart(lines.traced(j), before), second.apart(lines.traced(i), before));
+    let mut best: Option<(Clashes, f64, &Place, &Place)> = None;
+    for (a, for_a) in &first {
+        for (b, for_b) in &second {
+            if a.horizontal != b.horizontal || a.span.0.max(b.span.0) >= a.span.1.min(b.span.1) {
+                continue;
+            }
+            for (&(p, p_apart), &(q, q_apart)) in for_a.iter().flat_map(|p| for_b.iter().map(move |q| (p, q))) {
+                let apart = p_apart + q_apart;
+                // The pair can only add to this.
+                if apart >= before || best.as_ref().is_some_and(|(least, ..)| apart > *least) {
+                    continue;
+                }
+                // Each of the two has what lies between them.
+                let between = Clashes::between(&p.traced, &q.traced);
+                let all = apart + between + between;
+                let distance = p.distance + q.distance;
+                if all < before && best.as_ref().is_none_or(|(s, d, ..)| all.cmp(s).then(distance.total_cmp(d)).is_lt()) {
+                    best = Some((all, distance, p, q));
+                }
+            }
+        }
+    }
+    best.map(|(_, _, p, q)| (p.path.clone(), q.path.clone()))
 }
 
 fn find(parent: &[usize], x: usize) -> usize {
@@ -398,9 +471,14 @@ fn find(parent: &[usize], x: usize) -> usize {
 /// Spreads the middle segments of Z shapes that share a channel evenly across
 /// it, which centres a lone one in its gap. A group moves only if none of its
 /// paths gains a crossing, an overlap, a close run or a bend.
-fn spread(room: &Room, paths: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
-    let segments: Vec<Segment> =
-        (0..paths.len()).flat_map(|i| room.segments(&paths, i)).filter(|s| s.stair && s.range.0 < s.range.1).collect();
+fn spread(room: &Room, lines: &mut Lines) {
+    let segments: Vec<Segment> = lines
+        .paths()
+        .iter()
+        .enumerate()
+        .flat_map(|(i, path)| room.segments(path, i))
+        .filter(|s| s.stair && s.range.0 < s.range.1)
+        .collect();
     let shares = |a: &Segment, b: &Segment| {
         a.horizontal == b.horizontal
             && a.span.0.max(b.span.0) < a.span.1.min(b.span.1)
@@ -418,7 +496,8 @@ fn spread(room: &Room, paths: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
     let mut roots: Vec<usize> = (0..segments.len()).map(|i| find(&parent, i)).collect();
     roots.sort_unstable();
     roots.dedup();
-    roots.into_iter().fold(paths, |paths, root| {
+    for root in roots {
+        let paths = lines.paths();
         let mut members: Vec<Segment> = (0..segments.len()).filter(|&i| find(&parent, i) == root).map(|i| segments[i]).collect();
         members.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.path.cmp(&b.path)));
         let mut owners: Vec<usize> = members.iter().map(|s| s.path).collect();
@@ -430,12 +509,12 @@ fn spread(room: &Room, paths: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
             paths[s.path].get(s.k + 1).is_some_and(|&p| coord(s.horizontal, p) == s.at && coord(s.horizontal, paths[s.path][s.k]) == s.at)
         };
         if owners.len() != members.len() || !members.iter().all(current) {
-            return paths;
+            continue;
         }
         let (lo, hi) = members.iter().fold((f64::MIN, f64::MAX), |(lo, hi), s| (lo.max(s.range.0), hi.min(s.range.1)));
         let count = members.len() as f64;
         if hi - lo < (count + 1.0) * SEPARATION {
-            return paths;
+            continue;
         }
         let even = |j: usize, step: f64| {
             let exact = lo + (hi - lo) * (j as f64 + 1.0) / (count + 1.0);
@@ -450,28 +529,19 @@ fn spread(room: &Room, paths: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
             .iter()
             .map(|&step| (0..members.len()).map(|j| even(j, step)).collect::<Vec<f64>>())
             .find(|t| t.windows(2).all(|w| w[1] - w[0] >= SEPARATION));
-        let proposal = targets.and_then(|targets| {
-            members.iter().zip(&targets).try_fold(paths.clone(), |mut next, (s, &to)| {
-                let path = room.moved(&next[s.path], s.path, s.k, s.horizontal, to)?;
-                (path.len() == next[s.path].len()).then_some(())?;
-                next[s.path] = path;
-                Some(next)
-            })
+        let moved = targets.and_then(|targets| {
+            let move_to = |(s, &to): (&Segment, &f64)| {
+                room.moved(&paths[s.path], s.path, s.k, s.horizontal, to).filter(|path| path.len() == paths[s.path].len())
+            };
+            members.iter().zip(&targets).map(move_to).collect::<Option<Vec<Vec<Point>>>>()
         });
-        match proposal {
-            Some(next) => {
-                let (before, after) =
-                    (owners.iter().map(|&i| standing(&paths, i, &paths[i])), owners.iter().map(|&i| standing(&next, i, &next[i])));
-                let worse = before.zip(after).any(|(b, a)| a.0 > b.0 || a.1 > b.1 || a.2 > b.2 || a.3 > b.3);
-                if worse {
-                    paths
-                } else {
-                    next
-                }
-            }
-            None => paths,
+        let Some(moved) = moved else { continue };
+        let before: Vec<(Vec<Point>, Clashes)> = members.iter().map(|s| (paths[s.path].clone(), lines.standing(s.path))).collect();
+        members.iter().zip(moved).for_each(|(s, path)| lines.set(s.path, path));
+        if members.iter().zip(&before).any(|(s, (_, before))| !lines.standing(s.path).no_worse(before)) {
+            members.iter().zip(before).for_each(|(s, (path, _))| lines.set(s.path, path));
         }
-    })
+    }
 }
 
 /// The nudging stage after routing (Wybrow et al. 2009, section 5). Segments
@@ -480,50 +550,44 @@ fn spread(room: &Room, paths: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
 /// and tangled pairs move together, then shared channels are spread evenly.
 pub(super) fn nudge(problem: &Problem, paths: Vec<Vec<Point>>, fixed: Vec<bool>) -> Vec<Vec<Point>> {
     let room = Room { problem, frame: frame(problem), fixed };
-    let settled_paths = (0..NUDGE_ROUNDS).try_fold(paths, |paths, _| {
-        let (paths, moved) = improve(&room, paths);
-        let (paths, paired) = move_pairs(&room, paths);
-        if moved || paired {
-            Ok(paths)
-        } else {
-            Err(paths)
+    let mut lines = Lines::new(paths);
+    let mut settled: Vec<Option<Settled>> = lines.paths().iter().map(|_| None).collect();
+    let mut pairs = Pairs { settled: HashMap::new(), places: lines.paths().iter().map(|_| None).collect() };
+    for _ in 0..NUDGE_ROUNDS {
+        let moved = improve(&room, &mut lines, &mut settled);
+        let paired = move_pairs(&room, &mut lines, &mut pairs);
+        if !moved && !paired {
+            break;
         }
-    });
-    let paths = settled_paths.unwrap_or_else(|paths| paths);
-    join(&room, spread(&room, paths))
+    }
+    spread(&room, &mut lines);
+    join(&room, &mut lines);
+    lines.into_paths()
 }
 
 /// Merging lines meet at one junction (Drawing principles, Lines: one junction
 /// per merge). When two lines that share an end part a few pixels apart, the
 /// segment where the line running on turns moves back to where the other turns,
 /// if its line then stands no worse.
-fn join(room: &Room, paths: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
-    let rounds = paths.len();
-    let joined = (0..rounds).try_fold(paths, |paths, _| {
-        let found = ends::near_misses(&paths).into_iter().find_map(|(_, _, miss)| {
-            let path = &paths[miss.runs_on];
+fn join(room: &Room, lines: &mut Lines) {
+    for _ in 0..lines.paths().len() {
+        let paths = lines.paths();
+        let found = ends::near_misses(paths).into_iter().find_map(|(_, _, miss)| {
+            let l = miss.runs_on;
+            let path = &paths[l];
             let k = path.iter().position(|&p| p == miss.turn)?;
             // The trunk runs from `at` to `turn`; the turning segment crosses it.
             let along_x = miss.at.1 == miss.turn.1;
             let crossing = |a: Point, b: Point| if along_x { a.0 == b.0 } else { a.1 == b.1 };
             let s =
                 [k.checked_sub(1), (k + 1 < path.len()).then_some(k)].into_iter().flatten().find(|&s| crossing(path[s], path[s + 1]))?;
-            let l = miss.runs_on;
-            let before = standing(&paths, l, path);
             let to = if along_x { miss.at.0 } else { miss.at.1 };
-            let moved = room
-                .moved(path, l, s, !along_x, to)
-                .filter(|p| room.intrusions(l, p) <= room.intrusions(l, path) && standing(&paths, l, p) <= before)?;
+            let moved = room.moved(path, l, s, !along_x, to).filter(|p| {
+                room.intrusions(l, p) <= room.intrusions(l, path) && lines.standing_as(l, p, &Traced::new(p)) <= lines.standing(l)
+            })?;
             Some((l, moved))
         });
-        match found {
-            Some((l, path)) => {
-                let mut next = paths;
-                next[l] = path;
-                Ok(next)
-            }
-            None => Err(paths),
-        }
-    });
-    joined.unwrap_or_else(|paths| paths)
+        let Some((l, path)) = found else { break };
+        lines.set(l, path);
+    }
 }

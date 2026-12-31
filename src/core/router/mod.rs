@@ -11,6 +11,7 @@
 
 mod grid;
 mod l_over_z;
+mod lines;
 mod memory;
 mod nudge;
 mod search;
