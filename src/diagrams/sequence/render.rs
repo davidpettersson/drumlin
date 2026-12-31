@@ -9,7 +9,6 @@ use crate::core::geometry::{Point, Rect};
 use crate::core::glyphs::{arrowhead, filled_triangle, note_wrapped};
 use crate::core::style::{Extra, Role, Style};
 use crate::core::svg::{bound, circle, document, path, rect, text, Anchor, Mark, TextStyle};
-use crate::core::text::{wrap, FONT};
 
 /// The classes beyond the shared ones that a sequence diagram uses.
 const EXTRAS: &[Extra] = &[Extra::Lifeline, Extra::Frame, Extra::Solid];
@@ -108,7 +107,7 @@ fn stick_figure(cx: f64, top: f64, style: Style) -> Vec<Mark> {
 
 fn draw_head(p: &Participant, line: &Lifeline, style: Style) -> Vec<Mark> {
     let keyword = p.stereotype.as_ref().map(|s| format!("\u{ab}{s}\u{bb}"));
-    let names = wrap(&p.name, FONT, 132.0);
+    let names = name_lines(p);
     let cx = line.x;
     match p.figure {
         Figure::Box => {

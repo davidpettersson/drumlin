@@ -46,7 +46,7 @@ fn outline(r: Rect) -> Vec<Vec<Point>> {
 
 /// Head text: names in a box are contained text; an actor's name stands free.
 fn head_text(p: &Participant, line: &Lifeline) -> (Vec<(Rect, Rect)>, Vec<Rect>, Solid) {
-    let names = wrap(&p.name, FONT, 132.0);
+    let names = name_lines(p);
     let keyword = p.stereotype.as_ref().map(|s| format!("\u{ab}{s}\u{bb}"));
     let name_w = widest(&names, FONT, Weight::Bold);
     let cx = line.x;

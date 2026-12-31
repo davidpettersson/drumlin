@@ -224,3 +224,18 @@ fn a_bar_runs_on_past_the_cross_of_another_branch_only_while_it_is_used() {
     let unused = sample("a -> b : go {\n  b -> a : report\n  destroy b\n}\nc -> a : on\n");
     assert_eq!(bars_on(&unused, unused.lifelines[1].x)[0].1, unused.crosses[0].1);
 }
+
+/// Heads are sized for the lines the name is drawn in, with the same air
+/// above and below whatever their number.
+#[test]
+fn a_head_holds_every_line_of_its_name() {
+    let names = ["Settlement replenishment provisioning scheduling", "Warehouse replenishment orchestration", "Web app", "UI"];
+    for (name, lines) in names.into_iter().zip([4, 3, 1, 1]) {
+        for (stereotype, keyword) in [("", 0.0), (" <<service>>", 14.0)] {
+            let diagram = parse(&format!("diagram sequence\nparticipant \"{name}\" as a{stereotype}\na -> a : x\n")).unwrap();
+            assert_eq!(name_lines(&diagram.participants[0]).len(), lines, "{name}");
+            let air = layout(&diagram).lifelines[0].head.h - lines as f64 * 16.0 - keyword;
+            assert!((18.0..26.0).contains(&air), "{name}{stereotype}: {air}px of air");
+        }
+    }
+}

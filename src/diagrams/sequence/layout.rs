@@ -215,17 +215,20 @@ pub fn tab_width(text: &str, height: f64) -> f64 {
     snap_up(keyword_width(text) + 22.0 + height * 0.25, GRID)
 }
 
+/// The lines of a name in its head, as sized and drawn.
+pub fn name_lines(p: &Participant) -> Vec<String> {
+    wrap(&p.name, FONT, NAME_WRAP)
+}
+
 /// Height of the text-carrying rectangular heads: the same for every lifeline.
 fn head_height(diagram: &Diagram) -> f64 {
-    let lines = |p: &Participant| wrapped(&p.name, NAME_WRAP).len() as f64;
-    let height = |p: &Participant| lines(p) * 16.0 + if p.stereotype.is_some() { 14.0 } else { 0.0 } + 18.0;
+    let height = |p: &Participant| name_lines(p).len() as f64 * 16.0 + if p.stereotype.is_some() { 14.0 } else { 0.0 } + 18.0;
     let tallest = diagram.participants.iter().filter(|p| p.figure == Figure::Box).map(height).fold(40.0, f64::max);
     snap_up(tallest, GRID)
 }
 
 fn head_width(p: &Participant) -> f64 {
-    let (name, stereo) =
-        (wrap(&p.name, FONT, NAME_WRAP), p.stereotype.as_deref().map_or(0.0, |s| label_width(&format!("\u{ab}{s}\u{bb}"))));
+    let (name, stereo) = (name_lines(p), p.stereotype.as_deref().map_or(0.0, |s| label_width(&format!("\u{ab}{s}\u{bb}"))));
     let text = name.iter().map(|l| width(l, FONT, Weight::Bold)).fold(0.0, f64::max).max(stereo);
     match p.figure {
         Figure::Box => snap_up((text + 24.0).max(72.0), 2.0 * GRID),
