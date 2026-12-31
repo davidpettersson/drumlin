@@ -4,7 +4,7 @@
 //! Keeps the exact text of the errors in component, package and state diagrams
 //! that `errors.rs` and the unit tests leave out, and what the codes say.
 
-use drumlin::{Code, Document};
+use drumlin::{Code, Document, RenderOptions};
 
 /// What `src/syntax` and the statements every kind of box diagram shares report.
 const SYNTAX: [(&str, &str); 25] = [
@@ -340,4 +340,90 @@ fn semicolons_separate_statements() {
     );
     assert_eq!(drawn("diagram state; state A; A --> B : a; b"), drawn("diagram state\nstate A\nA --> B : a; b"));
     assert_eq!(drumlin::check("component A; component A").unwrap_err(), "1:24: error: `A` is already declared");
+}
+
+/// Whatever is lost, doubled or misplaced, a source is drawn or rejected at a
+/// position inside it, and never crashes. The sources are the same on every run.
+#[test]
+fn damaged_sources_never_crash() {
+    const SOURCES: [&str; 3] = [
+        "diagram component \"T\"\ndirection down\npackage P {\ncomponent A as a <<s>> { port p left provides I ; requires J, K }\ncomponent \"B b\" { port q requires I }\n}\na --> \"B b\" : go // now\na.p ..> q\nalign a, \"B b\"\nnote a: text # c",
+        "diagram package\npackage P { class A <<abstract>>; enum E }\ninterface I as i\nA ..|> i\nE --> A : <<use>>\ni +-- E\ni above P\nalign P i\nnote i: text",
+        "diagram state \"T\"\n[*] --> A\nstate A {\nentry / x\ngo [n > 1] / y //c\n[*] --> B\nB --> C : t [g] / e\n[H*]\n} //c\nstate R {\nregion \"r\" { [*] --> D ; D --> D }\nregion { state E }\n}\nchoice c\nA --> c\nc --> A[H] : [x]\nc --> [*]\nA left-of R",
+    ];
+    const WORDS: [&str; 36] = [
+        "component",
+        "package",
+        "class",
+        "state",
+        "region",
+        "port",
+        "provides",
+        "note",
+        "align",
+        "left-of",
+        "choice",
+        "fork",
+        "diagram",
+        "layout",
+        "style",
+        "as",
+        "A",
+        "B",
+        "\"\"",
+        "\"",
+        "<<s>>",
+        "<<",
+        "{",
+        "}",
+        ";",
+        ",",
+        "[*]",
+        "[H]",
+        "A[H]",
+        "-->",
+        "<--",
+        "--",
+        ": x [y",
+        "/",
+        "//c",
+        "\u{e9}@",
+    ];
+    for source in SOURCES {
+        assert_eq!(drumlin::check(source), Ok(()), "{source}");
+    }
+    let mut seed = 1u64;
+    let mut pick = |below: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % below
+    };
+    let mut drawn = 0;
+    for round in 0..3000 {
+        let mut lines: Vec<Vec<&str>> = SOURCES[round % 3].lines().map(|line| line.split(' ').collect()).collect();
+        for _ in 0..=pick(3) {
+            let at = pick(lines.len());
+            let line = &mut lines[at];
+            let word = pick(line.len());
+            match pick(4) {
+                0 => drop(line.remove(word)),
+                1 => line.insert(word, WORDS[pick(WORDS.len())]),
+                2 => line[word] = WORDS[pick(WORDS.len())],
+                _ => line.truncate(word),
+            }
+            lines[at].push("");
+        }
+        let source = lines.iter().map(|line| line.join(" ")).collect::<Vec<_>>().join("\n");
+        match Document::parse(&source) {
+            Ok(document) => {
+                document.render(&RenderOptions::default()).unwrap();
+                drawn += 1;
+            }
+            Err(error) => {
+                let start = error.start.unwrap();
+                let line = source.lines().nth(start.line - 1).unwrap_or_else(|| panic!("{error}: {source}"));
+                assert!(start.column <= line.chars().count().max(1), "{error}: {source}");
+            }
+        }
+    }
+    assert!(drawn > 200, "only {drawn} drawn");
 }
