@@ -178,12 +178,16 @@ impl Parser {
             edges: Vec::new(),
             stubs: Vec::new(),
             hints: Vec::new(),
+            warnings: Vec::new(),
         };
         diagram.edges = edges.into_iter().map(|raw| resolve_edge(&diagram, &names, raw)).collect::<Res<Vec<Edge>>>()?;
         for (target, text) in notes {
             attach_note(&mut diagram, &names, &target, text)?;
         }
-        diagram.hints.extend(box_grammar::resolve_hints(direction, &names, &hints)?);
+        let parents = diagram.nodes.iter().map(|node| node.parent).collect();
+        let resolved = box_grammar::resolve_hints(direction, &names, &hints, parents, &[])?;
+        diagram.hints.extend(resolved.hints);
+        diagram.warnings = resolved.warnings;
         let (stubs, assemblies) = match_interfaces(&diagram, &interfaces);
         diagram.stubs = stubs;
         diagram.edges.extend(assemblies);

@@ -47,6 +47,6 @@ pub fn render(diagram: &Diagram, chosen: Option<LayoutEngine>, style: Option<Sty
     let diagram = Diagram { engine, style, ..diagram.clone() };
     with_face(style.face(), || {
         let (diagram, geometry, routes) = laid_out(diagram);
-        document::drawn(render::render(&diagram, &geometry, &routes), "connector", &routes.failed)
+        document::drawn(render::render(&diagram, &geometry, &routes), "connector", &routes.failed).after(&diagram.warnings)
     })
 }

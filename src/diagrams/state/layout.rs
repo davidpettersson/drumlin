@@ -16,6 +16,9 @@ use crate::diagrams::boxes;
 pub const NAME_ROW: f64 = 32.0;
 pub const ACTIVITY_LINE: f64 = 16.0;
 pub const LABEL_LINE: f64 = 13.0;
+/// Between two labels stacked under self-transitions when one of them has
+/// several lines, so that each reads as a text of its own.
+const LOOP_LABEL_GAP: f64 = 8.0;
 pub const LOOP_DEPTH: f64 = 24.0;
 /// The distance between the two legs of a self-transition.
 pub const LOOP_SPAN: f64 = 16.0;
@@ -183,7 +186,7 @@ fn edge_spec(d: &Diagram, e: usize) -> layered::Edge {
 }
 
 /// Initial pseudostates and entry points start their container's flow, and exit
-/// points end it. Orthogonal regions share a rank, so they tile across the flow.
+/// points end it.
 fn flow_constraints(d: &Diagram, n: usize) -> Vec<Constraint> {
     let children = &d.nodes[n].children;
     let kind = |c: usize| d.nodes[c].kind;
@@ -197,16 +200,20 @@ fn flow_constraints(d: &Diagram, n: usize) -> Vec<Constraint> {
     };
     let starts = first.flat_map(move |c| others(c).map(move |o| Constraint::Before(c, o)));
     let ends = last.flat_map(move |c| others(c).map(move |o| Constraint::Before(o, c)));
-    let regions = d.regions(n);
-    let tiles: Vec<Constraint> =
-        regions.windows(2).flat_map(|pair| [Constraint::SameRank(pair[0], pair[1]), Constraint::AcrossBefore(pair[0], pair[1])]).collect();
-    starts.chain(ends).chain(tiles).collect()
+    starts.chain(ends).collect()
 }
 
 /// A self-transition's reserved box, one per state with loops, indexed after the nodes.
 struct LoopBox {
     state: usize,
     size: Size,
+}
+
+/// The height of self-transition labels of these heights under one another.
+fn stacked(heights: &[f64]) -> f64 {
+    let one_line = label_size(&[String::new()]).h;
+    let parted = heights.windows(2).filter(|pair| pair.iter().any(|&h| h > one_line)).count();
+    heights.iter().sum::<f64>() + parted as f64 * LOOP_LABEL_GAP
 }
 
 /// The size of one state's box of self-transition labels.
@@ -218,7 +225,7 @@ fn loop_box(d: &Diagram, n: usize) -> LoopBox {
         // Below the state; the labels stand in a staircase under the loops.
         Direction::Right => {
             let span = (self_edges(d, n).len() as f64 - 1.0) * LOOP_PITCH + wide;
-            Size { w: snap_up(span.max(8.0), 8.0), h: snap_up(labels.iter().map(|s| s.h).sum::<f64>().max(8.0), 8.0) }
+            Size { w: snap_up(span.max(8.0), 8.0), h: snap_up(stacked(&labels.iter().map(|s| s.h).collect::<Vec<_>>()).max(8.0), 8.0) }
         }
     };
     LoopBox { state: n, size }
@@ -242,9 +249,11 @@ fn graph(d: &Diagram, minimums: &[Size], columns: bool) -> Graph {
         direction: d.direction,
         nodes: (0..count).map(|n| node_spec(d, n, minimums[n])).chain(box_nodes).collect(),
         edges: (0..d.edges.len()).map(|e| edge_spec(d, e)).collect(),
+        // Regions tile whatever the hints say (`Diagram::tiles`).
         constraints: d
-            .hints
+            .tiles()
             .iter()
+            .chain(&d.hints)
             .map(boxes::hint_constraint)
             .chain(flows)
             .chain(note_links)
@@ -417,7 +426,7 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
             Some(start)
         })
         .collect();
-    let count = edges.len();
+    let heights: Vec<f64> = edges.iter().map(|&e| label_size(&label_lines(&d.edges[e])).h).collect();
     edges
         .iter()
         .enumerate()
@@ -438,7 +447,9 @@ fn state_loops(d: &Diagram, n: usize, r: Rect) -> Vec<SelfLoop> {
                     let half = LOOP_SPAN / 2.0;
                     let points =
                         vec![(x - half, bottom), (x - half, bottom + LOOP_DEPTH), (x + half, bottom + LOOP_DEPTH), (x + half, bottom)];
-                    let below = bottom + LOOP_DEPTH + 6.0 + (count - 1 - i) as f64 * (LABEL_LINE + 2.0);
+                    // The labels stand in a staircase, the last loop's on top.
+                    let above = stacked(&heights[i..]) - heights[i];
+                    let below = bottom + LOOP_DEPTH + 6.0 + above;
                     let label = Rect { x: x - half, y: below, w: size.w, h: size.h };
                     SelfLoop { edge: e, points, lines, label }
                 }

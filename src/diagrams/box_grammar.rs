@@ -6,12 +6,13 @@
 //! resolves names and hints. Each kind has its own `Parser`, which keeps the nodes
 //! and edges, around the `Common` part.
 
-use super::boxes::Hint;
+use super::boxes::{hint_constraint, Hint};
 use super::engine::{self, LayoutEngine};
 use super::style;
 use crate::core::geometry::Direction;
+use crate::core::layered::Agreement;
 use crate::core::style::Style;
-use crate::diagnostic::{Code, Diagnostic};
+use crate::diagnostic::{Code, Diagnostic, Span};
 use crate::syntax::{self, did_you_mean, err, expect_name, name_of, nearest, Heading, Res, Tok, T};
 use std::collections::BTreeMap;
 
@@ -177,29 +178,85 @@ pub(super) fn lookup(names: &Names, tok: &Tok) -> Res<usize> {
     }
 }
 
-/// The hints a raw hint stands for, in a diagram that flows in `direction`.
-fn resolve_hint(direction: Direction, names: &Names, raw: &RawHint) -> Res<Vec<Hint>> {
-    let nodes = raw.refs.iter().map(|tok| lookup(names, tok)).collect::<Res<Vec<usize>>>()?;
-    if raw.keyword == "align" {
-        return Ok(nodes.windows(2).map(|pair| Hint::SameRank(pair[0], pair[1])).collect());
-    }
-    let (a, b) = (nodes[0], nodes[1]);
-    Ok(vec![match (raw.keyword.as_str(), direction) {
-        ("left-of", Direction::Right) => Hint::Main(a, b),
-        ("right-of", Direction::Right) => Hint::Main(b, a),
-        ("above", Direction::Right) => Hint::Cross(a, b),
-        ("below", Direction::Right) => Hint::Cross(b, a),
-        ("above", Direction::Down) => Hint::Main(a, b),
-        ("below", Direction::Down) => Hint::Main(b, a),
-        ("left-of", Direction::Down) => Hint::Cross(a, b),
-        _ => Hint::Cross(b, a),
-    }])
+/// The hints of a diagram that hold together, in order, and a warning for each
+/// that is left out.
+#[derive(Default)]
+pub(super) struct Resolved {
+    pub hints: Vec<Hint>,
+    pub warnings: Vec<Diagnostic>,
 }
 
-/// The hints of all raw hints, in order. The first unknown name is the error.
-pub(super) fn resolve_hints(direction: Direction, names: &Names, raw: &[RawHint]) -> Res<Vec<Hint>> {
-    let hints = raw.iter().map(|raw| resolve_hint(direction, names, raw)).collect::<Res<Vec<Vec<Hint>>>>()?;
-    Ok(hints.into_iter().flatten().collect())
+/// The hint `a <word> b`, in a diagram that flows in `direction`.
+fn placed(direction: Direction, word: &str, a: usize, b: usize) -> Hint {
+    match (word, direction) {
+        ("left-of", Direction::Right) | ("above", Direction::Down) => Hint::Main(a, b),
+        ("right-of", Direction::Right) | ("below", Direction::Down) => Hint::Main(b, a),
+        ("above", Direction::Right) | ("left-of", Direction::Down) => Hint::Cross(a, b),
+        _ => Hint::Cross(b, a),
+    }
+}
+
+/// Adds what a raw hint stands for to `resolved`, where it agrees with the
+/// hints before it. An `align` leaves out only the elements that cannot share
+/// the rank of those before them.
+fn resolve_hint(
+    direction: Direction,
+    names: &Names,
+    raw: &RawHint,
+    tiled: &Agreement,
+    agreement: &mut Agreement,
+    resolved: &mut Resolved,
+) -> Res<()> {
+    let nodes = raw.refs.iter().map(|tok| lookup(names, tok)).collect::<Res<Vec<usize>>>()?;
+    let mut takes = |hint: Hint, at: Span, otherwise: &str| {
+        let constraint = hint_constraint(&hint);
+        let agrees = agreement.takes(constraint);
+        if agrees {
+            resolved.hints.push(hint);
+        } else {
+            let tiled = !tiled.clone().takes(constraint);
+            let message = if tiled { "regions keep the order they are written in, so this hint is left out" } else { otherwise };
+            resolved.warnings.push(Diagnostic::warning(Code::ConflictingHint, Some(at), message));
+        }
+        agrees
+    };
+    if raw.keyword == "align" {
+        let mut elements = nodes.into_iter().zip(&raw.refs);
+        let Some((mut last, _)) = elements.next() else { return Ok(()) };
+        for (node, tok) in elements {
+            let name = name_of(tok).unwrap_or_default();
+            if takes(Hint::SameRank(last, node), tok.into(), &format!("aligning `{name}` contradicts an earlier hint, so it is left out")) {
+                last = node;
+            }
+        }
+    } else {
+        let start = (raw.refs[0].line, raw.refs[0].col);
+        let hint = placed(direction, &raw.keyword, nodes[0], nodes[1]);
+        takes(hint, start.into(), "this hint contradicts an earlier one and is left out");
+    }
+    Ok(())
+}
+
+/// What all raw hints stand for. `parents` is indexed by node, and `tiled` lists
+/// the pairs whose places no hint changes: the regions of a state. The first
+/// unknown name is the error.
+pub(super) fn resolve_hints(
+    direction: Direction,
+    names: &Names,
+    raw: &[RawHint],
+    parents: Vec<Option<usize>>,
+    tiled: &[Hint],
+) -> Res<Resolved> {
+    let mut agreement = Agreement::new(parents);
+    for hint in tiled {
+        agreement.takes(hint_constraint(hint));
+    }
+    let tiled = agreement.clone();
+    let mut resolved = Resolved::default();
+    for raw in raw {
+        resolve_hint(direction, names, raw, &tiled, &mut agreement, &mut resolved)?;
+    }
+    Ok(resolved)
 }
 
 #[cfg(test)]
@@ -217,6 +274,22 @@ mod tests {
 
     fn pairs(hints: &[Hint]) -> Vec<String> {
         hints.iter().map(|hint| format!("{hint:?}")).collect()
+    }
+
+    /// The hints and the warnings among siblings A, B and C.
+    fn resolve(direction: Direction, raw: &[RawHint], tiled: &[Hint]) -> Res<(Vec<String>, Vec<String>)> {
+        let resolved = resolve_hints(direction, &names(), raw, vec![None, Some(0), Some(0), Some(0)], tiled)?;
+        Ok((pairs(&resolved.hints), resolved.warnings.iter().map(|w| w.to_string()).collect()))
+    }
+
+    /// The raw hint of a line such as `A left-of B`.
+    fn hint(line: &str) -> RawHint {
+        let toks = toks(line);
+        if line.starts_with("align") {
+            align(&toks)
+        } else {
+            placement(&name_of(&toks[1]).unwrap(), toks[0].clone(), toks[2].clone())
+        }
     }
 
     #[test]
@@ -256,17 +329,15 @@ mod tests {
 
     #[test]
     fn placements_follow_the_flow() {
-        let line = toks("A B");
-        let hint = |word: &str| placement(word, line[0].clone(), line[1].clone());
-        let all = ["left-of", "right-of", "above", "below"].map(hint);
-        assert_eq!(
-            pairs(&resolve_hints(Direction::Right, &names(), &all).unwrap()),
-            ["Main(1, 2)", "Main(2, 1)", "Cross(1, 2)", "Cross(2, 1)"]
-        );
-        assert_eq!(
-            pairs(&resolve_hints(Direction::Down, &names(), &all).unwrap()),
-            ["Cross(1, 2)", "Cross(2, 1)", "Main(1, 2)", "Main(2, 1)"]
-        );
+        let one = |direction: Direction, word: &str| resolve(direction, &[hint(&format!("A {word} B"))], &[]).unwrap().0;
+        for (word, right, down) in [
+            ("left-of", "Main(1, 2)", "Cross(1, 2)"),
+            ("right-of", "Main(2, 1)", "Cross(2, 1)"),
+            ("above", "Cross(1, 2)", "Main(1, 2)"),
+            ("below", "Cross(2, 1)", "Main(2, 1)"),
+        ] {
+            assert_eq!((one(Direction::Right, word), one(Direction::Down, word)), (vec![right.to_string()], vec![down.to_string()]));
+        }
         assert!(PLACEMENTS.iter().all(|word| is_placement(word)) && !is_placement("align"));
     }
 
@@ -276,8 +347,8 @@ mod tests {
         for good in ["align A B C", "align A, B, C", "align A B, C", "align A"] {
             assert_eq!(list(good), Ok(()), "{good}");
         }
-        let found = resolve_hints(Direction::Down, &names(), &[align(&toks("align A, B, C"))]).unwrap();
-        assert_eq!(pairs(&found), ["SameRank(1, 2)", "SameRank(2, 3)"]);
+        let (found, _) = resolve(Direction::Down, &[hint("align A, B, C")], &[]).unwrap();
+        assert_eq!(found, ["SameRank(1, 2)", "SameRank(2, 3)"]);
         assert_eq!(list("align , A"), Err("1:7: error: expected a name, found `,`".to_string()));
         assert_eq!(list("align A,, B"), Err("1:9: error: expected a name, found `,`".to_string()));
         assert_eq!(list("align A,"), Err("1:8: error: expected a name after `,`".to_string()));
@@ -285,12 +356,32 @@ mod tests {
 
     #[test]
     fn align_ranks_neighbours_together_and_reports_the_first_unknown() {
-        let hints = resolve_hints(Direction::Down, &names(), &[align(&toks("align A B C"))]).unwrap();
-        assert_eq!(pairs(&hints), ["SameRank(1, 2)", "SameRank(2, 3)"]);
-        let raw = [align(&toks("align A X")), align(&toks("align Y A"))];
+        let (hints, _) = resolve(Direction::Down, &[hint("align A B C")], &[]).unwrap();
+        assert_eq!(hints, ["SameRank(1, 2)", "SameRank(2, 3)"]);
         assert_eq!(
-            said(resolve_hints(Direction::Down, &names(), &raw).map(|hints| pairs(&hints))),
+            said(resolve(Direction::Down, &[hint("align A X"), hint("align Y A")], &[])),
             Err("1:9: error: unknown element `X`; did you mean `A`?".to_string())
         );
+    }
+
+    #[test]
+    fn a_hint_that_contradicts_earlier_ones_is_left_out_with_a_warning() {
+        let refused = |raw: &[&str]| resolve(Direction::Down, &raw.iter().map(|line| hint(line)).collect::<Vec<_>>(), &[]).unwrap();
+        let warning = "1:1: warning: this hint contradicts an earlier one and is left out";
+        for raw in [["A left-of B", "B left-of A"], ["A above B", "B above A"], ["A above B", "A left-of B"], ["A left-of B", "A above B"]]
+        {
+            let (hints, warnings) = refused(&raw);
+            assert_eq!((hints.len(), &warnings[..]), (1, &[warning.to_string()][..]), "{raw:?}");
+        }
+        let (hints, warnings) = refused(&["A above B", "align A B C"]);
+        assert_eq!(hints, ["Main(1, 2)", "SameRank(1, 3)"], "the rest of the row stays aligned");
+        assert_eq!(warnings, ["1:9: warning: aligning `B` contradicts an earlier hint, so it is left out"]);
+    }
+
+    #[test]
+    fn no_hint_moves_a_region() {
+        let (hints, warnings) = resolve(Direction::Down, &[hint("B left-of A"), hint("A left-of B")], &[Hint::Cross(1, 2)]).unwrap();
+        assert_eq!(hints, ["Cross(1, 2)"]);
+        assert_eq!(warnings, ["1:1: warning: regions keep the order they are written in, so this hint is left out"]);
     }
 }

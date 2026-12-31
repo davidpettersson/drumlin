@@ -4,6 +4,7 @@
 //! Resolved package diagram model. All references are indices.
 
 use crate::core::geometry::{Direction, Side};
+use crate::diagnostic::Diagnostic;
 use crate::diagrams::engine::LayoutEngine;
 
 pub use crate::diagrams::boxes::Hint;
@@ -64,6 +65,8 @@ pub struct Diagram {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub hints: Vec<Hint>,
+    /// Hints left out, because they contradict earlier ones.
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl Diagram {

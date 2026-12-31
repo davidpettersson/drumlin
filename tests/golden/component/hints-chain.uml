@@ -1,0 +1,10 @@
+// A chain of hints holds whatever the order of its lines, and the last hint,
+// which contradicts the chain, is left out.
+diagram component "Pipeline stages"
+direction down
+component Publish
+component Test
+component Build
+Build left-of Test
+Test left-of Publish
+Publish left-of Build

@@ -452,12 +452,16 @@ impl Parser {
         self.declare_implicit(&raw_edges)?;
         let edges = raw_edges.into_iter().map(|raw| self.resolve_edge(raw)).collect::<Res<Vec<Edge>>>()?;
         let Common { heading, direction, engine, style, names, hints, notes, .. } = self.common;
-        let mut diagram = Diagram { style, title: heading.title, direction, engine, nodes: self.nodes, edges, hints: Vec::new() };
+        let mut diagram =
+            Diagram { style, title: heading.title, direction, engine, nodes: self.nodes, edges, hints: Vec::new(), warnings: Vec::new() };
         check_vertices(&diagram)?;
         for (target, text) in notes {
             attach_note(&mut diagram, &names, &target, text)?;
         }
-        diagram.hints.extend(box_grammar::resolve_hints(direction, &names, &hints)?);
+        let parents = diagram.nodes.iter().map(|node| node.parent).collect();
+        let resolved = box_grammar::resolve_hints(direction, &names, &hints, parents, &diagram.tiles())?;
+        diagram.hints.extend(resolved.hints);
+        diagram.warnings = resolved.warnings;
         Ok(diagram)
     }
 }

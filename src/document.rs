@@ -156,6 +156,14 @@ pub(crate) fn named_options(options: &crate::Options) -> Res<RenderOptions> {
     Ok(RenderOptions { layout: layout.transpose().map_err(bare)?, style: style.transpose().map_err(bare)? })
 }
 
+impl Rendered {
+    /// The same drawing, with `earlier` warnings first: those found before
+    /// there was anything to draw.
+    pub(crate) fn after(self, earlier: &[Diagnostic]) -> Rendered {
+        Rendered { warnings: earlier.iter().cloned().chain(self.warnings).collect(), ..self }
+    }
+}
+
 /// A drawing with a warning for each line, by index, that the router found no
 /// clear way for. `what` names the line as the kind calls it.
 pub(crate) fn drawn(svg: String, what: &str, unrouted: &[usize]) -> Rendered {
@@ -203,6 +211,56 @@ mod tests {
         assert_eq!(named_options(&named), Ok(typed));
         let rendered = Document::parse(source).unwrap().render(&typed).unwrap();
         assert_eq!((Ok(rendered.svg), rendered.warnings), (crate::render_with(source, &named), vec![]));
+    }
+
+    /// With nothing to draw, the document is its margins and any title, in
+    /// every kind that may be empty and every style.
+    #[test]
+    fn an_empty_diagram_is_a_small_valid_document() {
+        let bare = ["", "diagram component", "diagram package", "diagram state"].map(String::from);
+        let titled = ["component", "package", "state"].map(|kind| format!("diagram {kind} \"Nothing yet\""));
+        for (source, has_title) in bare.iter().map(|s| (s, false)).chain(titled.iter().map(|s| (s, true))) {
+            for style in Style::ALL {
+                let svg = Document::parse(source).unwrap().render(&RenderOptions::default().with_style(style)).unwrap().svg;
+                let (w, h) = crate::core::svg::frame(&svg).unwrap();
+                assert!(!svg.contains("inf") && !svg.contains("NaN"), "{source} in {}: {svg}", style.name());
+                assert_eq!((w > 48.0, h), if has_title { (true, 80.0) } else { (false, 48.0) }, "{source} in {}", style.name());
+                assert_eq!(svg.contains("Nothing yet"), has_title, "{source} in {}", style.name());
+            }
+        }
+    }
+
+    #[test]
+    fn a_hint_left_out_is_a_warning_at_its_place() {
+        for (kind, element) in [("component", "component"), ("package", "package"), ("state", "state")] {
+            let source = format!("diagram {kind}\ndirection right\n{element} A\n{element} B\nA left-of B\n  align B A");
+            let rendered = Document::parse(&source).unwrap().render(&RenderOptions::default()).unwrap();
+            let [warning] = &rendered.warnings[..] else { panic!("{kind}: {:?}", rendered.warnings) };
+            assert_eq!((warning.severity, warning.code), (Severity::Warning, Code::ConflictingHint));
+            assert_eq!(warning.to_string(), "6:11: warning: aligning `A` contradicts an earlier hint, so it is left out");
+        }
+    }
+
+    /// XML 1.0 forbids most control characters, however they are written, so
+    /// none may reach the drawing from a name, a label or a title.
+    #[test]
+    fn no_control_character_reaches_the_drawing() {
+        let bad: String = (0..0x20).map(char::from).filter(|c| !c.is_whitespace()).chain(['\u{fffe}', '\u{ffff}']).collect();
+        let sources = [
+            format!("diagram component \"T{bad}\"\ncomponent \"A{bad}\" as a\ncomponent B\na --> B : go{bad}\nnote a: see{bad}"),
+            format!("diagram package \"T{bad}\"\npackage \"A{bad}\" as a\npackage B\na ..> B"),
+            format!("diagram state \"T{bad}\"\nstate \"A{bad}\" as a\na --> B : go{bad}\na --> a : again{bad}"),
+            format!("diagram sequence \"T{bad}\"\nparticipant \"A{bad}\" as a\nparticipant B\na -> B : go{bad}"),
+            format!("diagram activity \"T{bad}\"\nstart\naction \"A{bad}\"\nstop"),
+        ];
+        for source in &sources {
+            for style in Style::ALL {
+                let svg = Document::parse(source).unwrap().render(&RenderOptions::default().with_style(style)).unwrap().svg;
+                let forbidden = |c: char| (c < ' ' && !"\t\n\r".contains(c)) || matches!(c, '\u{fffe}' | '\u{ffff}');
+                assert!(!svg.contains(forbidden), "{source:?} in {}", style.name());
+                assert!(svg.contains('\u{fffd}'), "{source:?} in {}", style.name());
+            }
+        }
     }
 
     #[test]

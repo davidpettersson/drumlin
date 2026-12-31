@@ -1,0 +1,14 @@
+// A name tab nearly as long as its package covers the box in it, and leaves
+// little of the package's top. Lines from above reach the box round the ends of
+// the tab, and meet the package beside it.
+diagram component "Long package name"
+direction down
+component Shop
+component Returns
+component Carrier
+package "Fulfilment and delivery tracking" {
+  component Picking
+}
+Shop --> Picking
+Returns --> "Fulfilment and delivery tracking"
+Carrier --> Picking

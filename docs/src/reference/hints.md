@@ -9,7 +9,7 @@ Most diagrams need no hints: add one only when the drawing needs help.
 |---|---|
 | `a left-of b`, `a right-of b` | Horizontal order |
 | `a above b`, `a below b` | Vertical order |
-| `align a b c` | Places elements in the same rank |
+| `align a b c`, `align a, b, c` | Places elements in the same rank; the commas are optional |
 
 ## Same rank
 
@@ -71,6 +71,27 @@ package "Serve" { component Query }
 package "Admin" { component Console }
 Reader left-of Query
 Console left-of Query
+```
+
+## Several hints
+
+Hints hold together: `a left-of b` and `b left-of c` put three elements in a row, in whichever order
+you write the two lines.
+
+When hints contradict each other, the earlier one wins. drumlin leaves the later one out, draws the
+rest and prints a warning with the place of the hint. Three kinds of hint contradict earlier ones:
+
+- one that turns an order back, such as `c left-of a` after the two hints above;
+- one that puts two elements in one rank when earlier hints order them along the diagram direction,
+  such as `align a b` after `a left-of b` in a diagram with `direction right`;
+- the reverse, an order along the diagram direction between elements that earlier hints put in one
+  rank.
+
+An `align` leaves out only the elements that cannot join the row. The orthogonal regions of a state
+keep the order they are written in, so a hint that would move one is left out too.
+
+```text
+orders.uml:9:1: warning: this hint contradicts an earlier one and is left out
 ```
 
 ## See also

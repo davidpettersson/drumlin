@@ -11,6 +11,9 @@
 //! rounder shape gives its bounding box. An edge whose ends lie under one child
 //! of a container affects no layout at that level, and self-loops are ignored.
 //!
+//! Before the first stage, order constraints that contradict earlier ones are
+//! left out (`Agreement`).
+//!
 //! The stages live in submodules: `rank` (lifting, ranking and dummies),
 //! `simplex` (network simplex ranking), `order` (crossing reduction), `across`
 //! (cross-axis placement and columns), `notes`, and `along` (main-axis
@@ -23,6 +26,7 @@
 //! their own names to a `Strategy`.
 
 mod across;
+mod agree;
 mod along;
 mod notes;
 mod order;
@@ -32,6 +36,8 @@ mod simplex;
 mod tests;
 
 use super::geometry::{to_flow, Direction, Point, Rect};
+pub use agree::Agreement;
+
 use across::{align_pendants, columns, hold_columns, place_across, straighten_chains};
 use along::{compose, label_spots, place_along, place_along_labelled};
 use notes::{place_notes, with_notes, without_notes};
@@ -224,7 +230,7 @@ pub struct Graph {
     pub direction: Direction,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
-    /// Applied in order. An earlier constraint wins when they conflict, and all
+    /// An earlier constraint wins when they conflict (`Agreement`), and all
     /// constraints win over edges.
     pub constraints: Vec<Constraint>,
     pub spacing: Spacing,
@@ -243,6 +249,9 @@ pub struct Layout {
 
 /// Lays out the graph with its root at the origin.
 pub fn layout(graph: &Graph) -> Layout {
+    let mut agreement = Agreement::new(graph.nodes.iter().map(|node| node.parent).collect());
+    let constraints = graph.constraints.iter().copied().filter(|&c| agreement.takes(c)).collect();
+    let graph = &Graph { constraints, ..graph.clone() };
     let children = child_lists(graph);
     let tree = arrange(graph, &children, 0);
     let mut placed = flatten(&tree, (0.0, 0.0));

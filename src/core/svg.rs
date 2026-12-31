@@ -212,12 +212,11 @@ pub fn frame(document: &str) -> Option<(f64, f64)> {
 /// Assembles a standalone SVG document in `style`. `extras` names the classes
 /// beyond the shared ones that the marks use.
 pub fn document(style: Style, marks: &[Mark], title: Option<&str>, extras: &[Extra]) -> String {
-    let (min, max) = marks
-        .iter()
-        .flat_map(|mark| &mark.extents)
-        .fold(((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)), |(min, max): (Point, Point), &(x, y)| {
-            ((min.0.min(x), min.1.min(y)), (max.0.max(x), max.1.max(y)))
-        });
+    let points = || marks.iter().flat_map(|mark| mark.extents.iter().copied());
+    // A drawing with nothing in it is just its margins, around the origin.
+    let first = points().next().unwrap_or_default();
+    let (min, max) =
+        points().fold((first, first), |(min, max): (Point, Point), (x, y)| ((min.0.min(x), min.1.min(y)), (max.0.max(x), max.1.max(y))));
     let left = min.0 - MARGIN;
     let (top, title_svg, right) = match title {
         None => (min.1 - MARGIN, String::new(), max.0),
