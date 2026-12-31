@@ -342,9 +342,10 @@ fn loop_box(points: &[Point]) -> Rect {
 }
 
 /// The layout with chains of states in columns (Drawing principles, Flow:
-/// keep a column), unless it draws with more failures, crossings or overlaps
-/// than the layout without: a long line back up past a column can find no
-/// clear way round a state beside it. When columns route worse with every
+/// keep a column), unless it stands worse than the layout without in failures,
+/// then crossings, then overlaps (`Standing::flaws`: fewer failures outweigh
+/// more crossings): a long line back up past a column can find no clear way
+/// round a state beside it. When columns route worse with every
 /// label reserved, both layouts are drawn with their labels settled
 /// (`hybrid::settle`), which may straighten what the reserved labels tangled.
 pub fn arranged(d: &Diagram) -> Geometry {

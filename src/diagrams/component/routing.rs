@@ -717,9 +717,10 @@ fn frame(d: &Diagram) -> Frame {
 
 /// The aligned layout with chains in columns (Drawing principles, Flow: keep a
 /// column) when it routes with fewer bends and no more failures, crossings,
-/// overlaps, uncentred parents or cramped heads than the layout without; otherwise the layout without. Long lines
-/// back past a column can need more room than the column leaves, and a column
-/// that straightens nothing is not worth moving boxes that were placed well.
+/// overlaps, uncentred parents or cramped heads than the layout without, each
+/// count on its own; otherwise the layout without. Long lines back past a column
+/// can need more room than the column leaves, and a column that straightens
+/// nothing is not worth moving boxes that were placed well.
 pub fn arranged(d: &Diagram) -> Layout {
     let tight = arranged_with(d, false);
     if !super::layout::ends_need_room(d) {

@@ -105,11 +105,18 @@ keep the order of their ends, and a bar (`Constraint::Spread`) starts no column 
 onward (a join). In the median solve a
 partner's position is the target, with a weight above everything else, and the dummies of the edge
 between two partners follow it; afterwards each column moves onto one line where its rows have room
-(`hold_columns`). A state diagram is laid out with and without columns and keeps them unless they route
-with more crossings, overlaps or failed lines, first with every label reserved and, if that is worse,
-with labels settled. Component and package diagrams keep columns only when they route with fewer bends
-and no more crossings, overlaps, uncentred parents or cramped heads. See
-[Keep a column](../principles/flow.md#keep-a-column).
+(`hold_columns`).
+
+Each kind is laid out with and without columns, and the better layout is kept
+([Comparing layouts](#comparing-layouts)):
+
+- **State diagrams** keep columns unless the layout with them has worse flaws, first with every label
+  reserved and, if that is worse, with labels settled.
+- **Package diagrams** keep columns when that layout has fewer bends and no worse flaws.
+- **Component diagrams** keep columns when that layout has fewer bends and no more failed lines,
+  crossings, overlaps, uncentred parents or cramped heads, each count on its own.
+
+See [Keep a column](../principles/flow.md#keep-a-column).
 
 ### Notes
 
@@ -156,12 +163,13 @@ A moved box pushes the neighbours in its way along with it, never comes nearer a
 item gap (or the gap it already had), and stays inside its container's content area; the root grows to
 hold what moved. Notes move with their anchors. No routing is needed for the moves. The diagram is then
 routed three ways: unaligned, aligned with leaders (trains allowed), and aligned with every family a
-balanced fan and boxes moving one at a time (alignment without leaders). Neither aligned layout may fail a
-route or add a crossing; the leaders' layout may also add no bends and leave no more ends nearer than
-16px to a corner of their box than the unaligned layout did, and where the leaders' layout has more such
-ends than the balanced fans, the fans win. Of the two, the one with fewer bends
-wins; on a tie, both layouts are grown ([Box growth](#box-growth)) and the one with fewer bends after
-growth wins, the leaders on a further tie. See [Meet the middle](../principles/lines.md#meet-the-middle),
+balanced fan and boxes moving one at a time (alignment without leaders). An aligned layout may not fail
+more routes than the unaligned one, or fail as many and cross more; the leaders' layout may also add no
+bends. Of the two, the one with fewer bends wins, and in package diagrams the fans win a tie. Component
+diagrams add two rules. The leaders' layout may leave no more ends nearer than 16px to a corner of their
+box than the unaligned layout did, and where it has more such ends than the balanced fans, the fans win.
+A tie in bends is broken after both layouts are grown ([Box growth](#box-growth)): the one with fewer
+bends then wins, the leaders on a further tie. See [Meet the middle](../principles/lines.md#meet-the-middle),
 [Centre the parent](../principles/flow.md#centre-the-parent) and
 [Line up the main branch](../principles/flow.md#line-up-the-main-branch).
 
@@ -170,6 +178,18 @@ flow under a transition to or from an entry or exit point, and the state after a
 state before its fork when every branch of the fork meets that join. Lines that already run between two
 middles, and lines that meet a bar anywhere along it, hold. The moved layout is kept when it routes with
 no more failures, crossings, overlaps or bends.
+
+### Comparing layouts
+
+Several steps lay a diagram out more than one way, route each and keep the better one. They count failed
+lines, crossings, overlaps and bends (`metrics::Standing`) and compare them in one of two ways:
+
+- **By the gravest flaw** (`Standing::flaws`): failed lines first, then crossings, then overlaps. A line
+  with no clear route is drawn straight through whatever is in the way, so one failure fewer outweighs
+  any number of crossings. Alignment (failures and crossings only) and the column choice in package and
+  state diagrams compare this way.
+- **Count by count** (`Standing::no_worse`): no count may rise. The column choice in component diagrams,
+  taller component boxes, longer stems and the moves of `points_lined_up` compare this way.
 
 ### Box growth
 

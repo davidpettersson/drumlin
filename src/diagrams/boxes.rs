@@ -95,11 +95,14 @@ pub(super) fn fans(room: &Align, rects: &[Rect], links: &[(usize, usize)]) -> Al
 }
 
 /// The layout to keep of `start`, the one with leaders lined up and the one
-/// with balanced fans. Alignment cannot see routes, so neither may fail a
-/// route or cross more. Lining up leaders must also add no bends; a fan may, to
-/// meet the middles. `led_fits` is the kind's own condition on the leaders,
+/// with balanced fans. Alignment cannot see routes, so neither may fail more
+/// routes, or fail as many and cross more; a layout that fails fewer may cross
+/// more, since a line with no clear route is drawn straight through whatever is
+/// in the way. Lining up leaders must also add no bends; a fan may, to meet the
+/// middles. `led_fits` is the kind's own condition on the leaders,
 /// and `fan_first` settles which of two good ones is drawn.
 pub(super) fn keep_aligned(start: (Layout, Standing), led: (Layout, Standing), fan: (Layout, Standing), led_fits: bool, fan_first: impl FnOnce(&Layout, &Layout) -> bool) -> Layout {
+    // Compared as a tuple: failures first, then crossings.
     let graver = |s: &Standing| (s.failed, s.crossings);
     let holds = |s: &Standing| graver(s) <= graver(&start.1);
     match (led_fits && holds(&led.1) && led.1.bends <= start.1.bends, holds(&fan.1)) {

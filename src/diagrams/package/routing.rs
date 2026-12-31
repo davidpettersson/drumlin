@@ -406,8 +406,9 @@ pub fn aligned(d: &Diagram, g: Layout) -> Layout {
 }
 
 /// The aligned layout with chains in columns (Drawing principles, Flow: keep a
-/// column) when it routes with fewer bends and no more failures, crossings or
-/// overlaps than the layout without; otherwise the layout without. Long lines
+/// column) when it routes with fewer bends and stands no worse than the layout
+/// without in failures, then crossings, then overlaps (`Standing::flaws`: fewer
+/// failures outweigh more crossings); otherwise the layout without. Long lines
 /// back past a column can need more room than the column leaves, and a column
 /// that straightens nothing is not worth moving boxes that were placed well.
 pub fn arranged(d: &Diagram) -> Layout {

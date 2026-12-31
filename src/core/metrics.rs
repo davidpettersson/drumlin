@@ -40,7 +40,8 @@ impl std::iter::Sum for Metrics {
 
 /// What two drawings of one diagram are compared by. It has no order on
 /// purpose: a caller says whether each count must hold (`no_worse`) or a
-/// graver flaw outweighs a lighter one (`flaws`, compared as a tuple).
+/// graver flaw outweighs any number of lighter ones (`flaws`, compared as a
+/// tuple).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Standing {
     /// Lines with no clear route.
@@ -56,7 +57,9 @@ impl Standing {
         Standing { failed: failed.len(), crossings, overlaps, bends }
     }
 
-    /// The counts other than bends, gravest first.
+    /// The counts other than bends, in the order layouts are compared by:
+    /// one failed route outweighs any number of crossings, and one crossing
+    /// any number of overlaps.
     pub fn flaws(&self) -> (usize, usize, usize) {
         (self.failed, self.crossings, self.overlaps)
     }
